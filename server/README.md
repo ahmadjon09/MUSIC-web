@@ -3,8 +3,10 @@ title: Auralis API
 emoji: 🎧
 colorFrom: yellow
 colorTo: gray
-sdk: docker
-app_port: 7860
+sdk: gradio
+sdk_version: "6.31.0"
+python_version: "3.13"
+app_file: app.py
 pinned: false
 license: mit
 short_description: Streaming API for the Auralis music web app
@@ -16,25 +18,44 @@ Backend for the Auralis web player: SoundCloud catalogue search, track metadata,
 signed audio streaming with byte-range support, synced lyrics and mic-based song
 recognition. No accounts, no uploads, no persistent audio.
 
-The root path serves a static "in deployment" status sheet. The real surface is
-under `/api/v1`, documented in [`../docs/API.md`](../docs/API.md).
+The root path serves a static "in deployment" status sheet (a Gradio page
+mounted on the FastAPI app). The real surface is under `/api/v1`.
+
+## Space configuration
+
+This Space runs the **Gradio SDK** (not Docker), which is what makes it
+eligible for **ZeroGPU** hardware — select it under
+*Space → Settings → Hardware → ZeroGPU* after the Space builds.
+ZeroGPU is only available on Gradio SDK Spaces; a `sdk: docker` Space that
+requests ZeroGPU fails configuration with exactly that error.
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `sdk` | `gradio` | Required for ZeroGPU |
+| `sdk_version` | `6.31.0` | Matches `gradio==6.31.0` in requirements.txt |
+| `app_file` | `app.py` | The Space runs `python app.py` |
+| `python_version` | `3.13` | Matches the version the app is tested on |
+
+System packages come from `packages.txt` (`ffmpeg`, needed by yt-dlp
+transcoding); Python packages from `requirements.txt`. The optional
+`Dockerfile` in this repo is for local/self-hosted container runs only —
+the Space never reads it.
 
 ## Port ownership
 
-This Space is built on the Docker SDK and always binds `7860` (`app_port` above).
-
-That is deliberate. Gradio bakes `server_port=7860` into the config it serves to
-the browser and its queued-event routes POST back to that exact port. On a
-Gradio-SDK Space the relauncher picks the port, so a container that comes back on
-a different port — or one where a previous process still holds 7860 — leaves the
-browser calling a dead or stale listener: the page renders, the status dot never
-turns green, and requests disappear into a process nobody is watching.
+Gradio bakes `server_port=7860` into the config it serves to the browser and
+its queued-event routes POST back to that exact port. If the process came up
+on another port — or a previous process still holds 7860 — the browser would
+call a dead or stale listener: the page renders, the status dot never turns
+green, and requests disappear into a process nobody is watching. So
+`app.py` does not use `Blocks.launch()`; it starts one uvicorn server itself,
+on the port this process owns, and Gradio is mounted onto it.
 
 Defences in code, regardless of how the process is started:
 
 | Layer | Behaviour |
 | --- | --- |
-| `main.py` | single uvicorn server on `PORT` (default 7860) |
+| `app.py` / `main.py` | single uvicorn server on `PORT` (default 7860) |
 | `src/core/process_control.pick_port` | if `PORT` is already held, take the next free port and log it, rather than failing or contending |
 | `normalize_advertised_port` | rewrites Gradio's served config so it never advertises a port the process does not own |
 | `verify_bound` | after startup, logs an error if nothing is listening on the advertised port |
@@ -60,7 +81,7 @@ No Node process is started either: the shell is mounted with `ssr_mode=False`.
 ```bash
 pip install -r requirements.txt
 sudo apt-get install -y ffmpeg          # or: bash ../scripts/dev_setup.sh
-SESSION_SECRET=dev-secret PORT=7860 python main.py
+SESSION_SECRET=dev-secret PORT=7860 python app.py
 ```
 
 `GET /api/v1/healthz` should return `{"status": "ok", ...}`.
@@ -72,15 +93,13 @@ SESSION_SECRET=dev-secret PORT=7860 python main.py
 | `SESSION_SECRET` | — | HMAC key for session tokens and stream links (required in production) |
 | `ALLOWED_ORIGINS` | `http://localhost:4321` | CORS allow-list for the web client |
 | `TURNSTILE_SECRET` | — | Enables Cloudflare Turnstile on session issue |
-| `AUDIO_CACHE_DIR` | `/tmp/auralis-audio` | Transcode output; evicted by size and age |
+| `AUDIO_CACHE_DIR` | `/home/user/.cache/auralis-audio` | Transcode output; evicted by size and age |
 | `PORT` | `7860` | HTTP port |
-
-Full list in [`../docs/DEPLOY.md`](../docs/DEPLOY.md).
 
 ## Tests
 
 ```bash
-python -m pytest tests/          # 68 tests, no network required
+python -m pytest tests/          # 93 tests, no network required
 ```
 
 The suite runs the whole HTTP contract against in-memory fakes: sessions, signed

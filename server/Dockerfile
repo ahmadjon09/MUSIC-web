@@ -1,4 +1,7 @@
-# Auralis API — Hugging Face Space (Docker SDK)
+# Auralis API — optional container image for local / self-hosted runs ONLY.
+# The Hugging Face Space uses the Gradio SDK (see README.md frontmatter:
+# sdk: gradio, app_file: app.py) so it can run on ZeroGPU hardware; the
+# Space never reads this Dockerfile.
 #
 # Why Docker rather than the Gradio SDK: the Space must own its port outright.
 # The Gradio SDK relauncher starts the app on a port of its choosing and then

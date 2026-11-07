@@ -1,7 +1,11 @@
 """Auralis API — FastAPI application with the Gradio status page mounted at "/".
 
-Run locally:   uvicorn app:app --host 0.0.0.0 --port 7860
-On the Space:  the same command is used by the Gradio SDK.
+This file is the Space entrypoint (``app_file: app.py`` in README.md, Gradio
+SDK). The Space runs ``python app.py``; the ``__main__`` block at the bottom
+starts the single uvicorn server on port 7860, which serves both the API
+(/api/v1) and the mounted Gradio status page (/).
+
+Run locally:   python app.py          (or: python main.py — identical server)
 
 Notes
 -----

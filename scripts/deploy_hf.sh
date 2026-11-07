@@ -22,6 +22,7 @@ echo "→ Syncing server/ → space/"
 rsync -a --delete \
   --exclude '.git/' --exclude '__pycache__/' --exclude '.pytest_cache/' \
   --exclude '.venv/' --exclude '*.pyc' --exclude 'tests/' \
+  --exclude 'Dockerfile' --exclude '.dockerignore' \
   "$ROOT/server/" "$TMP/space/"
 
 cd "$TMP/space"

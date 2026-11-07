@@ -1,9 +1,9 @@
-"""Entrypoint for the Hugging Face Space (Gradio SDK).
+"""Alternative entrypoint — same server as ``app.py``, for local/Docker runs.
 
-The Space calls ``main.py`` (``app_file`` in README.md). Everything real lives in
-``app.py``; this file only makes the launch explicit so the Space's port, host and
-proxy headers are fixed in one readable place instead of inheriting whatever the
-relauncher decides.
+The Space entrypoint is ``app.py`` (``app_file`` in README.md, Gradio SDK);
+everything real lives there. This file only makes the launch explicit so the
+port, host and proxy headers are fixed in one readable place instead of
+inheriting whatever the relauncher decides.
 
 Why not ``gr.Blocks.launch()``: that would start a second HTTP server and let
 Gradio pick its own port, which is how a Space ends up advertising 7860 while a

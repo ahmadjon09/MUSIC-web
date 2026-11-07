@@ -88,9 +88,11 @@ jobs:
           rsync -a --delete \
             --exclude '.git/' --exclude '__pycache__/' --exclude '.pytest_cache/' \
             --exclude '.venv/' --exclude '*.pyc' --exclude 'tests/' \
+            --exclude 'Dockerfile' --exclude '.dockerignore' \
             server/ space/
           # Never let a stray .gitignore/.dockerignore drop the app entrypoints.
-          ls space/main.py space/app.py space/Dockerfile space/requirements.txt space/README.md
+          # (Dockerfile is repo-only: the Space is Gradio SDK, app_file app.py.)
+          ls space/main.py space/app.py space/requirements.txt space/README.md space/packages.txt
 
       - name: Commit & push (no-op when unchanged)
         id: push
