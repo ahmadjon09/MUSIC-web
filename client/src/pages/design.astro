@@ -1,0 +1,142 @@
+---
+/** The design system, rendered from the same tokens the app uses. */
+import Base from '../layouts/Base.astro';
+
+const surfaces: [string, string, string][] = [
+  ['surface-0', '#12110f', 'Page background'],
+  ['surface-1', '#191815', 'Cards, panels'],
+  ['surface-2', '#211f1b', 'Rows, inputs, hover'],
+  ['surface-3', '#2a2722', 'Artwork placeholders'],
+  ['surface-4', '#3a362f', 'Borders on emphasis'],
+];
+
+const inks: [string, string, string][] = [
+  ['ink-0', '#f5f0e6', 'Primary text'],
+  ['ink-1', '#c3bcae', 'Secondary text'],
+  ['ink-2', '#8e887d', 'Tertiary, metadata'],
+];
+
+const accents: [string, string, string][] = [
+  ['accent', '#e8a33d', 'The one accent: actions, active state'],
+  ['accent-soft', 'rgba(232,163,61,0.12)', 'Wash behind active lyrics / rows'],
+  ['accent-ink', '#12110f', 'Text on accent'],
+];
+
+const type: [string, string, string][] = [
+  ['Display', 'text-[36px] font-semibold tracking-[-0.03em]', 'Page titles'],
+  ['Heading', 'text-[19px] font-semibold tracking-[-0.01em]', 'Section headings'],
+  ['Body', 'text-[13.5px] leading-relaxed', 'Prose, descriptions'],
+  ['Meta', 'text-[11px] uppercase tracking-[0.14em]', 'Eyebrows, labels'],
+  ['Numeric', 'text-[12.5px] nums', 'Durations, counts, times'],
+];
+
+const radii: [string, string, string][] = [
+  ['8px', 'rounded-[8px]', 'Chips, tiny controls'],
+  ['10px', 'rounded-[10px]', 'Inputs, rows'],
+  ['12px', 'rounded-[12px]', 'Cards'],
+  ['16px', 'rounded-[16px]', 'Panels, hero blocks'],
+  ['full', 'rounded-full', 'Pills, play buttons'],
+];
+---
+<Base
+  title="Design system — Auralis"
+  description="The tokens, type scale and components Auralis is built from: warm-neutral dusk surfaces, one saffron accent, and a self-hosted variable typeface."
+  canonicalPath="/design"
+>
+  <div class="mx-auto max-w-[1100px] px-4 pb-14 pt-8 sm:px-6 lg:px-8">
+    <header class="mb-8">
+      <p class="mb-1 text-[11px] uppercase tracking-[0.14em] text-ink-2">Design</p>
+      <h1 class="text-[28px] font-semibold leading-tight tracking-[-0.025em] sm:text-[36px]">The system</h1>
+      <p class="mt-2 max-w-[68ch] text-[13.5px] leading-relaxed text-ink-1">
+        Everything below is rendered from the live tokens in <code class="text-[12px] text-accent">global.css</code>, so this page
+        cannot drift from the app. The rules: warm neutrals rather than blue-grey, exactly one accent hue, artwork carries the
+        colour, and motion is short and purposeful.
+      </p>
+    </header>
+
+    <section class="mb-9">
+      <h2 class="mb-3 text-[15px] font-semibold">Surfaces</h2>
+      <ul class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+        {surfaces.map(([name, hex, use]) => (
+          <li class="overflow-hidden rounded-[10px] border border-line">
+            <div style={`background:${hex}`} class="h-14 w-full" />
+            <div class="bg-surface-1 px-3 py-2">
+              <p class="text-[12.5px] text-ink-0">--color-{name}</p>
+              <p class="text-[11.5px] text-ink-2">{hex} · {use}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+
+    <section class="mb-9">
+      <h2 class="mb-3 text-[15px] font-semibold">Ink and accent</h2>
+      <ul class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+        {inks.map(([name, hex, use]) => (
+          <li class="rounded-[10px] border border-line bg-surface-1 p-3">
+            <div style={`background:${hex}`} class="mb-2 h-8 w-full rounded-[6px]" />
+            <p class="text-[12.5px] text-ink-0">--color-{name}</p>
+            <p class="text-[11.5px] text-ink-2">{hex} · {use}</p>
+          </li>
+        ))}
+        {accents.map(([name, value, use]) => (
+          <li class="rounded-[10px] border border-line bg-surface-1 p-3">
+            <div style={`background:${value}`} class="mb-2 h-8 w-full rounded-[6px]" />
+            <p class="text-[12.5px] text-ink-0">--color-{name}</p>
+            <p class="text-[11.5px] text-ink-2">{value} · {use}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+
+    <section class="mb-9">
+      <h2 class="mb-3 text-[15px] font-semibold">Type</h2>
+      <div class="space-y-3 rounded-[12px] border border-line bg-surface-1 p-4">
+        {type.map(([name, className, use]) => (
+          <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-line pb-2.5 last:border-0 last:pb-0">
+            <span class:list={['text-ink-0', className]}>{name === 'Display' ? 'A player, not a platform' : name}</span>
+            <span class="text-[11.5px] text-ink-2">{use}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+
+    <section class="mb-9">
+      <h2 class="mb-3 text-[15px] font-semibold">Radii</h2>
+      <ul class="flex flex-wrap gap-2.5">
+        {radii.map(([name, className, use]) => (
+          <li class="rounded-[10px] border border-line bg-surface-1 px-3 py-2">
+            <div class:list={['mb-2 h-8 w-16 bg-surface-3', className]} />
+            <p class="text-[12px] text-ink-0">{name}</p>
+            <p class="text-[11px] text-ink-2">{use}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+
+    <section class="mb-9">
+      <h2 class="mb-3 text-[15px] font-semibold">Controls</h2>
+      <div class="flex flex-wrap items-center gap-2.5 rounded-[12px] border border-line bg-surface-1 p-4">
+        <button type="button" class="inline-flex h-10 items-center gap-2 rounded-full bg-accent px-4 text-[13px] font-semibold text-[var(--color-accent-ink)]">
+          <svg width="14" height="14" aria-hidden="true"><use href="#a-play" /></svg> Primary
+        </button>
+        <button type="button" class="inline-flex h-10 items-center gap-2 rounded-full border border-line px-4 text-[13px] text-ink-1">
+          <svg width="14" height="14" aria-hidden="true"><use href="#a-queue-add" /></svg> Secondary
+        </button>
+        <button type="button" class="inline-flex h-10 items-center gap-2 rounded-full px-3 text-[13px] text-ink-2">
+          Tertiary
+        </button>
+        <span class="rounded-full border border-accent/40 bg-accent/10 px-3 py-1.5 text-[12px] text-accent">Active chip</span>
+        <span class="rounded-full border border-line px-3 py-1.5 text-[12px] text-ink-2">Idle chip</span>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="mb-3 text-[15px] font-semibold">Motion</h2>
+      <div class="rounded-[12px] border border-line bg-surface-1 p-4 text-[13px] leading-relaxed text-ink-1">
+        <p>Transitions run 120–160 ms with a standard ease. Nothing loops except the skeleton shimmer and the equaliser,
+        and both stop under <code class="text-[12px] text-accent">prefers-reduced-motion</code>.</p>
+      </div>
+    </section>
+  </div>
+</Base>

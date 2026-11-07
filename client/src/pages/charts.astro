@@ -1,0 +1,91 @@
+---
+/** Charts: the catalogue's current top tracks, server-rendered for crawlers. */
+import Base from '../layouts/Base.astro';
+import PageHeader from '../components/PageHeader.astro';
+import Shelf from '../components/Shelf.astro';
+import EmptyState from '../components/EmptyState.astro';
+import { serverApi } from '../lib/server-api';
+import { breadcrumbNode, collectionPageNode } from '../lib/seo';
+import { formatCount } from '../lib/format';
+
+
+const charts = await serverApi.charts(50);
+const items = charts.items;
+const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace(/\/$/, '');
+
+// Astro 7's compiler only accepts an inline JSX expression inside {...} — a
+// block-bodied arrow (`(item) => { return ... }`) is a syntax error there. Keep
+// mapped markup on one expression, or pass through a component.
+const rest = items.slice(25);
+const totalPlays = items.reduce((sum, track) => sum + track.playback_count, 0);
+const genres = Array.from(new Set(items.map((t) => t.genre).filter((g): g is string => Boolean(g)))).slice(0, 8);
+
+const jsonLd = [
+  collectionPageNode(
+    site,
+    'Charts',
+    'The most-played tracks on Auralis right now, from SoundCloud.',
+    '/charts',
+    items.slice(0, 20),
+  ),
+  breadcrumbNode(site, [
+    { name: 'Home', path: '/' },
+    { name: 'Charts', path: '/charts' },
+  ]),
+];
+---
+
+<Base
+  title="Charts — what is playing right now | Auralis"
+  description={`The ${items.length} most-played tracks on Auralis, refreshed continuously. ${items[0] ? `Now at number one: ${items[0].title} by ${items[0].artist.username}.` : ''}`}
+  canonicalPath="/charts"
+  jsonLd={jsonLd}
+>
+  <div class="mx-auto max-w-[1600px] px-4 pb-10 pt-6 sm:px-6 lg:px-8">
+    <PageHeader
+      eyebrow="Charts"
+      title="What is playing right now"
+      description="Ranked by plays on the original SoundCloud uploads. The order is recomputed as the catalogue moves, so this page is a snapshot rather than a fixed list."
+    >
+      <aside class="flex flex-wrap gap-x-6 gap-y-1 text-[12px] text-ink-2 nums">
+        <span><span class="text-ink-0">{items.length}</span> tracks</span>
+        {totalPlays > 0 && <span><span class="text-ink-0">{formatCount(totalPlays)}</span> combined plays</span>}
+        {genres.length > 0 && <span>{genres.slice(0, 3).join(' · ')}</span>}
+      </aside>
+    </PageHeader>
+
+    {
+      items.length === 0 ? (
+        <EmptyState
+          title="The chart is empty right now"
+          body="SoundCloud did not return a chart. This is usually momentary — try again in a moment."
+          actionLabel="Back to home"
+          actionHref="/"
+          icon="charts"
+        />
+      ) : (
+        <>
+          <Shelf title="Top 12" tracks={items.slice(0, 12)} label="Charts — top 12" ranked={true} eager={true} href="/charts" />
+          <Shelf title="13–25" tracks={items.slice(12, 25)} label="Charts — 13 to 25" ranked={true} />
+          {items.length > 25 && (
+            <section aria-labelledby="rest-heading">
+              <h2 id="rest-heading" class="mb-3 text-[19px] font-semibold tracking-[-0.01em]">The rest of the chart</h2>
+              <ol class="divide-y divide-line overflow-hidden rounded-[12px] border border-line bg-surface-1">
+                {rest.map((track, index) => (
+                  <li class="flex items-center gap-3 px-3 py-2.5 transition hover:bg-surface-2">
+                    <span class="w-8 text-right text-[12.5px] text-ink-2 nums">{index + 26}</span>
+                    <a href={`/track/${track.id}`} class="min-w-0 flex-1">
+                      <span class="block truncate text-[13.5px] text-ink-0">{track.title}</span>
+                      <span class="block truncate text-[12px] text-ink-2">{track.artist.username}</span>
+                    </a>
+                    <span class="hidden text-right text-[12px] text-ink-2 nums sm:block">{formatCount(track.playback_count)} plays</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+        </>
+      )
+    }
+  </div>
+</Base>

@@ -1,0 +1,96 @@
+"""CORS for the Cloudflare-hosted client.
+
+The origin policy in ``security.origin_allowed`` guards which pages may spend the
+API; CORS is what makes the browser able to send the request at all. They read the
+same allow-list so a page can never pass one check and fail the other.
+
+Two details are deliberate:
+
+* **Stream URLs are read by ``<audio>``**, which follows redirects and sends no
+  custom headers, so ``/stream`` must answer ``Access-Control-Allow-Origin`` for
+  the media request itself — that is why the header is applied to every route
+  rather than only to ``/api/v1``.
+* ``Range`` and ``If-Range`` are exposed so the player can read ``Content-Range``
+  and decide whether a seek needs a new request.
+"""
+
+from __future__ import annotations
+
+from starlette.datastructures import MutableHeaders
+from starlette.requests import Request
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+
+def _origin_from_headers(headers: MutableHeaders | dict[str, str]) -> str | None:
+    return headers.get("origin") or headers.get("referer")
+
+
+class CorsMiddleware:
+    """Minimal, dependency-free CORS layer driven by ``Settings.allowed_origins``.
+
+    Written by hand rather than using ``CORSMiddleware`` because the allow-list
+    already exists in settings as normalised origins and because preflights must
+    be answered *before* session auth, which the auth dependency would otherwise
+    reject with 401 and break every non-simple request.
+    """
+
+    PREFLIGHT_HEADERS = "authorization,content-type,x-session-token,x-turnstile-token"
+    EXPOSE_HEADERS = "content-range,accept-ranges,content-length,retry-after,x-request-id"
+
+    def __init__(self, app: ASGIApp, *, origins: tuple[str, ...], allow_any_local: bool) -> None:
+        self.app = app
+        self.origins = {o.rstrip("/").lower() for o in origins if o.strip()}
+        self.allow_any_local = allow_any_local
+
+    def _allowed(self, origin: str | None) -> bool:
+        if not origin:
+            return False
+        normalised = origin.rstrip("/").lower()
+        if normalised in self.origins:
+            return True
+        if self.allow_any_local and ("://localhost:" in normalised or "://127.0.0.1:" in normalised):
+            return True
+        return False
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope)
+        headers = request.headers
+        origin = headers.get("origin")
+
+        # A preflight is answered here and never reaches routing or auth.
+        if request.method == "OPTIONS" and headers.get("access-control-request-method"):
+            if self._allowed(origin):
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 204,
+                        "headers": [
+                            (b"access-control-allow-origin", str(origin).encode()),
+                            (b"access-control-allow-methods", b"GET,POST,OPTIONS"),
+                            (b"access-control-allow-headers", self.PREFLIGHT_HEADERS.encode()),
+                            (b"access-control-max-age", b"86400"),
+                            (b"vary", b"Origin, Access-Control-Request-Headers"),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": b""})
+                return
+            await send({"type": "http.response.start", "status": 403, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+            return
+
+        allow = self._allowed(origin)
+
+        async def send_with_cors(message: Message) -> None:
+            if message["type"] == "http.response.start" and allow:
+                out = MutableHeaders(scope=message)
+                out["access-control-allow-origin"] = str(origin)
+                out["access-control-expose-headers"] = self.EXPOSE_HEADERS
+                out["vary"] = "Origin"
+            await send(message)
+
+        await self.app(scope, receive, send_with_cors)

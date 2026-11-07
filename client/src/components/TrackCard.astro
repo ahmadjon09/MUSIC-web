@@ -1,0 +1,82 @@
+---
+/**
+ * Art-forward card: square artwork, a play button that rises on hover/focus,
+ * and exactly the metadata that helps someone decide to press play.
+ *
+ * The card is a server-rendered <a>; the play button is a small island
+ * (TrackActions) so the whole grid stays static HTML.
+ */
+import Artwork from './Artwork.astro';
+import TrackActions from '../islands/TrackActions';
+import { formatCount, formatDuration, truncate } from '../lib/format';
+import type { Track } from '../lib/types';
+
+interface Props {
+  track: Track;
+  /** Queue context handed to the player so "next" walks this shelf. */
+  contextLabel: string;
+  contextHref?: string;
+  /** All ids in this shelf, in display order. */
+  contextIds: string[];
+  eager?: boolean;
+  rank?: number;
+}
+
+const { track, contextLabel, contextHref, contextIds, eager = false, rank } = Astro.props;
+const href = `/track/${track.id}-${slugOf(track.title)}`;
+const contextKey = `${contextLabel}:${track.id}`;
+
+function slugOf(title: string): string {
+  return title
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+}
+---
+
+<article class="group relative flex flex-col gap-3" data-track-id={track.id}>
+  <div class="relative">
+    <a href={href} class="block overflow-hidden rounded-[12px] focus-visible:outline-offset-4">
+      <div class="relative transition-transform duration-200 ease-[var(--ease-out-quint)] group-hover:scale-[1.015]">
+        <Artwork src={track.artwork.medium ?? track.artwork.large} alt={`${track.title} artwork`} size="md" eager={eager} class="!h-auto !w-full aspect-square" />
+        <span class="pointer-events-none absolute inset-0 rounded-[12px] ring-1 ring-inset ring-white/5"></span>
+      </div>
+    </a>
+    {rank !== undefined && (
+      <span class="pointer-events-none absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-semibold tabular text-ink-0 backdrop-blur-sm">
+        #{rank}
+      </span>
+    )}
+    <div class="absolute bottom-2 right-2 translate-y-2 opacity-0 transition-all duration-200 ease-[var(--ease-out-quint)] group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100">
+      <TrackActions
+        client:visible
+        track={track}
+        contextIds={contextIds}
+        contextLabel={contextLabel}
+        contextHref={contextHref}
+        variant="fab"
+        contextKey={contextKey}
+      />
+    </div>
+  </div>
+
+  <div class="min-w-0">
+    <a href={href} class="line-clamp-2 text-sm font-medium leading-5 text-ink-0 hover:text-accent">
+      {truncate(track.title, 52)}
+    </a>
+    <a
+      href={`/artist/${track.artist.id}-${track.artist.permalink || 'artist'}`}
+      class="mt-1 block truncate text-[13px] text-ink-1 hover:text-ink-0"
+    >{track.artist.username}</a>
+    <p class="mt-1 flex items-center gap-1.5 text-[12px] text-ink-2 nums" aria-label={`${formatCount(track.playback_count)} plays, ${formatDuration(track.duration_ms)}`}>
+      <svg width="12" height="12" aria-hidden="true"><use href="#a-play" /></svg>
+      {formatCount(track.playback_count)}
+      <span aria-hidden="true">·</span>
+      {formatDuration(track.duration_ms)}
+      {!track.playable && <span class="text-danger">· unavailable</span>}
+    </p>
+  </div>
+</article>

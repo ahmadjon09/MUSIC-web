@@ -1,0 +1,163 @@
+"""Errors: one shape for every failure, stable machine codes, no stack traces to clients."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import ORJSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+class AppError(Exception):
+    """Base class for all domain errors.
+
+    ``status`` is the HTTP status; ``code`` is a stable string the client may
+    branch on; ``message`` is safe to show to a human.
+    """
+
+    status = 500
+    code = "internal_error"
+
+    def __init__(
+        self,
+        message: str = "Something went wrong.",
+        *,
+        status: int | None = None,
+        code: str | None = None,
+        headers: dict[str, str] | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        if status is not None:
+            self.status = status
+        if code is not None:
+            self.code = code
+        self.headers = headers or {}
+        self.detail = detail or {}
+
+
+class NotFound(AppError):
+    status = 404
+    code = "not_found"
+
+    def __init__(self, message: str = "Not found.", **kw: Any) -> None:
+        super().__init__(message, **kw)
+
+
+class InvalidRequest(AppError):
+    status = 400
+    code = "invalid_request"
+
+
+class ForbiddenOrigin(AppError):
+    status = 403
+    code = "forbidden_origin"
+
+
+class SessionRequired(AppError):
+    status = 401
+    code = "session_required"
+
+
+class SessionInvalid(AppError):
+    status = 401
+    code = "session_invalid"
+
+
+class StreamLinkInvalid(AppError):
+    status = 403
+    code = "stream_link_invalid"
+
+
+class RateLimited(AppError):
+    status = 429
+    code = "rate_limited"
+
+    def __init__(self, retry_after: int = 30, message: str = "Too many requests. Slow down.") -> None:
+        super().__init__(
+            message,
+            headers={"Retry-After": str(retry_after)},
+            detail={"retry_after": retry_after},
+        )
+        self.retry_after = retry_after
+
+
+class TrackUnavailable(AppError):
+    status = 422
+    code = "track_unavailable"
+
+
+class DrmProtected(AppError):
+    status = 422
+    code = "drm_protected"
+
+    def __init__(self, message: str = "This track is DRM-protected and cannot be played here.") -> None:
+        super().__init__(message)
+
+
+class UpstreamError(AppError):
+    status = 502
+    code = "upstream_error"
+
+
+class UpstreamTimeout(AppError):
+    status = 504
+    code = "upstream_timeout"
+
+
+class Overloaded(AppError):
+    status = 503
+    code = "overloaded"
+
+    def __init__(self, retry_after: int = 5) -> None:
+        super().__init__(
+            "The server is at capacity. Retry shortly.",
+            headers={"Retry-After": str(retry_after)},
+            detail={"retry_after": retry_after},
+        )
+
+
+def error_payload(code: str, message: str, detail: dict[str, Any] | None = None) -> dict[str, Any]:
+    body: dict[str, Any] = {"error": {"code": code, "message": message}}
+    if detail:
+        body["error"].update(detail)
+    return body
+
+
+def register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(AppError)
+    async def _app_error(_: Request, exc: AppError) -> ORJSONResponse:
+        return ORJSONResponse(
+            error_payload(exc.code, exc.message, exc.detail),
+            status_code=exc.status,
+            headers=exc.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(_: Request, exc: RequestValidationError) -> ORJSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        loc = ".".join(str(p) for p in first.get("loc", ()) if p != "body")
+        message = f"Invalid parameter: {loc}" if loc else "Invalid request."
+        return ORJSONResponse(
+            error_payload("invalid_request", message), status_code=400
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http(_: Request, exc: StarletteHTTPException) -> ORJSONResponse:
+        code = {401: "session_required", 403: "forbidden", 404: "not_found", 405: "method_not_allowed"}.get(
+            exc.status_code, "http_error"
+        )
+        detail = exc.detail if isinstance(exc.detail, str) else None
+        return ORJSONResponse(
+            error_payload(code, detail or "Request failed."), status_code=exc.status_code
+        )
+
+    @app.exception_handler(Exception)
+    async def _unhandled(_: Request, __: Exception) -> ORJSONResponse:
+        # Never leak internals; the logger records the traceback server-side.
+        return ORJSONResponse(
+            error_payload("internal_error", "An unexpected error occurred."), status_code=500
+        )

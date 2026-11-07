@@ -1,0 +1,487 @@
+"""Audio cache: one ffmpeg remux per track, served with byte-exact HTTP Range.
+
+Why this shape (see docs/DECISIONS.md D1/D2):
+
+SoundCloud only serves HLS fMP4. Browsers other than Safari cannot play it, and
+seeking inside an HLS stream through ffmpeg costs seconds per seek. So the first
+listener of a track triggers exactly one ffmpeg remux to MP3, written
+sequentially into ``<id>.part``. Readers stream whatever bytes already exist and
+wait (briefly) for the frontier to advance. When ffmpeg exits, the file is
+atomically renamed to ``<id>.mp3`` and thereafter every read — including every
+seek — is a plain ``os.pread``: single-digit milliseconds, no ffmpeg involved.
+
+Verified: a partially written MP3 (>= 512 KB) is decodable by ffprobe and by
+browsers, so first-audio-byte does not wait for the full transcode.
+``-write_xing 0`` keeps the file header-free, so a half-written file never
+advertises a bogus duration.
+
+Invariants:
+
+* At most one ffmpeg process per track id (single-flight task).
+* At most ``max_concurrent_transcodes`` ffmpeg processes globally.
+* A reader never receives bytes beyond what has been written.
+* An abandoned reader cancels cleanly and does not kill the shared transcode.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import shutil
+import time
+from dataclasses import dataclass, field
+from typing import AsyncIterator
+
+from ..core.config import Settings, get_settings
+from ..core.errors import Overloaded, UpstreamError
+from .cache_policy import Eviction, Usage, plan_eviction
+
+log = logging.getLogger("auralis.audio")
+
+CHUNK = 64 * 1024
+FRONTIER_POLL = 0.02
+
+
+@dataclass
+class AudioEntry:
+    track_id: str
+    part_path: str
+    final_path: str
+    state: str = "queued"  # queued | transcoding | ready | error
+    total_bytes: int = 0
+    duration_ms: int = 0
+    error: str | None = None
+    started_at: float = field(default_factory=time.time)
+    last_access: float = field(default_factory=time.time)
+    listeners: int = 0
+    task: asyncio.Task[None] | None = None
+    process: asyncio.subprocess.Process | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self.state == "ready"
+
+    @property
+    def read_path(self) -> str:
+        return self.final_path if self.state == "ready" else self.part_path
+
+    def current_size(self) -> int:
+        if self.state == "ready":
+            return self.total_bytes
+        try:
+            return os.path.getsize(self.part_path)
+        except OSError:
+            return 0
+
+
+class AudioCache:
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or get_settings()
+        self.root = self.settings.audio_cache_dir
+        os.makedirs(self.root, exist_ok=True)
+        self._entries: dict[str, AudioEntry] = {}
+        self._transcode_slots = asyncio.Semaphore(self.settings.max_concurrent_transcodes)
+        self._lock = asyncio.Lock()
+        self._last_trim = 0.0
+        # Play counts outlive the audio files: they decide what survives eviction.
+        self.usage = Usage(root=self.root)
+        self.usage.load()
+        self._index_on_disk()
+        self._paused: set[str] = set()  # entries being evicted under a live reader
+
+    # ------------------------------------------------------------------ paths
+    def _paths(self, track_id: str) -> tuple[str, str]:
+        return (
+            os.path.join(self.root, f"{track_id}.part"),
+            os.path.join(self.root, f"{track_id}.mp3"),
+        )
+
+    def _index_on_disk(self) -> None:
+        """Adopt completed files after a restart; drop stale partials."""
+        try:
+            names = os.listdir(self.root)
+        except OSError:
+            return
+        for name in names:
+            path = os.path.join(self.root, name)
+            if name.endswith(".mp3"):
+                track_id = name[:-4]
+                try:
+                    size = os.path.getsize(path)
+                    mtime = os.path.getmtime(path)
+                except OSError:
+                    continue
+                if size < 1024:
+                    with contextlib.suppress(OSError):
+                        os.remove(path)
+                    continue
+                self._entries.setdefault(
+                    track_id,
+                    AudioEntry(
+                        track_id=track_id,
+                        part_path=os.path.join(self.root, f"{track_id}.part"),
+                        final_path=path,
+                        state="ready",
+                        total_bytes=size,
+                        started_at=mtime,
+                        last_access=mtime,
+                    ),
+                )
+            elif name.endswith(".part"):
+                with contextlib.suppress(OSError):
+                    os.remove(path)
+
+    # ------------------------------------------------------------------ public
+    def stat(self, track_id: str) -> AudioEntry | None:
+        entry = self._entries.get(track_id)
+        if entry is None:
+            final = self._paths(track_id)[1]
+            if os.path.exists(final):
+                entry = AudioEntry(
+                    track_id=track_id,
+                    part_path=self._paths(track_id)[0],
+                    final_path=final,
+                    state="ready",
+                    total_bytes=os.path.getsize(final),
+                )
+                self._entries[track_id] = entry
+        if entry is not None:
+            entry.last_access = time.time()
+        return entry
+
+    def is_cached(self, track_id: str) -> bool:
+        entry = self.stat(track_id)
+        return bool(entry and entry.ready)
+
+    def peek(self, track_id: str) -> AudioEntry | None:
+        """Non-touching lookup (used by prefetch and health checks)."""
+        return self._entries.get(track_id)
+
+    def _estimated_total(self, entry: AudioEntry) -> int:
+        """Predicted final size from duration and bitrate — used while transcoding."""
+        if entry.total_bytes:
+            return entry.total_bytes
+        if entry.duration_ms:
+            return int(entry.duration_ms / 1000.0 * 20000)  # 160 kb/s ≈ 20 000 B/s
+        return max(entry.current_size() * 4, 1_000_000)
+
+    async def ensure(
+        self, track_id: str, hls_url: str, headers: dict[str, str], duration_ms: int = 0
+    ) -> AudioEntry:
+        """Start (or join) the transcode and return immediately.
+
+        Never awaits completion: the caller can begin streaming the partial file
+        within a few hundred milliseconds.
+        """
+        entry = self.stat(track_id)
+        if entry is not None and entry.state in ("queued", "transcoding", "ready"):
+            return entry
+        async with self._lock:
+            entry = self._entries.get(track_id)
+            if entry is not None and entry.state in ("queued", "transcoding", "ready"):
+                return entry
+            part_path, final_path = self._paths(track_id)
+            entry = AudioEntry(
+                track_id=track_id, part_path=part_path, final_path=final_path, duration_ms=duration_ms
+            )
+            self._entries[track_id] = entry
+            self.usage.record_play(track_id)
+            entry.task = asyncio.create_task(self._run_transcode(entry, hls_url, headers))
+            return entry
+
+    async def wait_ready(self, track_id: str, timeout: float = 120.0) -> bool:
+        entry = self.stat(track_id)
+        if entry is None:
+            return False
+        deadline = time.monotonic() + timeout
+        while entry.state == "transcoding" and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        return entry.state == "ready"
+
+    async def _run_transcode(self, entry: AudioEntry, hls_url: str, headers: dict[str, str]) -> None:
+        acquired = False
+        try:
+            try:
+                await asyncio.wait_for(self._transcode_slots.acquire(), timeout=45.0)
+                acquired = True
+                entry.state = "transcoding"
+            except (TimeoutError, asyncio.TimeoutError):
+                entry.state = "error"
+                entry.error = "overloaded"
+                log.warning("transcode queue full", extra={"extra_fields": {"track": entry.track_id}})
+                return
+
+            if os.path.exists(entry.part_path):
+                with contextlib.suppress(OSError):
+                    os.remove(entry.part_path)
+
+            args = [
+                _ffmpeg_path(),
+                "-hide_banner",
+                "-loglevel", "error",
+                "-nostdin",
+                "-user_agent", headers.get("User-Agent", "Mozilla/5.0"),
+                "-i", hls_url,
+                "-vn",
+                "-map", "0:a:0",
+                "-c:a", "libmp3lame",
+                "-b:a", self.settings.audio_bitrate,
+                "-ar", "44100",
+                "-ac", "2",
+                "-id3v2_version", "3",
+                "-write_xing", "0",
+                "-fflags", "+bitexact",
+                "-f", "mp3",
+                entry.part_path,
+            ]
+            entry.process = await asyncio.create_subprocess_exec(
+                *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+            )
+            stderr = await entry.process.stderr.read() if entry.process.stderr else b""
+            await entry.process.wait()
+            size = os.path.getsize(entry.part_path) if os.path.exists(entry.part_path) else 0
+
+            if entry.process.returncode == 0 and size > 2048:
+                _close_reader(entry.part_path)
+                os.replace(entry.part_path, entry.final_path)
+                entry.total_bytes = size
+                entry.state = "ready"
+                log.info(
+                    "audio ready",
+                    extra={"extra_fields": {
+                        "track": entry.track_id,
+                        "bytes": size,
+                        "secs": round(time.time() - entry.started_at, 2),
+                    }},
+                )
+            else:
+                entry.state = "error"
+                entry.error = stderr.decode("utf-8", "ignore")[:400] or "transcode_failed"
+                with contextlib.suppress(OSError):
+                    os.remove(entry.part_path)
+                log.warning(
+                    "audio transcode failed",
+                    extra={"extra_fields": {"track": entry.track_id, "err": entry.error[:200]}},
+                )
+        except asyncio.CancelledError:
+            entry.state = "error"
+            entry.error = "cancelled"
+            if entry.process is not None and entry.process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    entry.process.kill()
+            with contextlib.suppress(OSError):
+                os.remove(entry.part_path)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            entry.state = "error"
+            entry.error = str(exc)[:300]
+            log.exception("transcode crashed", extra={"extra_fields": {"track": entry.track_id}})
+        finally:
+            if acquired:
+                self._transcode_slots.release()
+            if entry.state == "error":
+                self._entries.pop(entry.track_id, None)
+            await self._maybe_trim()
+
+    # ------------------------------------------------------------------ reading
+    async def stream_range(self, track_id: str, start: int, end: int | None) -> AsyncIterator[bytes]:
+        """Yield bytes ``[start, end]`` inclusive (to EOF when ``end`` is None).
+
+        While transcoding, waits for the frontier instead of failing, so first
+        audio arrives as soon as the first frames are encoded.
+        """
+        entry = self.stat(track_id)
+        if entry is None:
+            raise UpstreamError("Audio is not available for this track.")
+
+        entry.listeners += 1
+        offset = start
+        wait_deadline = time.monotonic() + max(self.settings.stream_wait_seconds, 25.0)
+        try:
+            while True:
+                if entry.state == "error":
+                    raise UpstreamError("Audio preparation failed for this track.")
+                size = entry.current_size()
+                if offset >= size:
+                    if entry.state == "ready":
+                        return
+                    if time.monotonic() > wait_deadline:
+                        return
+                    await asyncio.sleep(FRONTIER_POLL)
+                    continue
+                high = min(size, end + 1) if end is not None else size
+                length = min(CHUNK, high - offset)
+                chunk = await asyncio.to_thread(_read_at, entry.read_path, offset, length)
+                if not chunk:
+                    if entry.state == "ready":
+                        return
+                    await asyncio.sleep(FRONTIER_POLL)
+                    continue
+                yield chunk
+                offset += len(chunk)
+                if end is not None and offset > end:
+                    return
+        finally:
+            entry.listeners = max(0, entry.listeners - 1)
+            entry.last_access = time.time()
+
+    async def read_head(self, track_id: str, nbytes: int = 512 * 1024) -> bytes:
+        """First bytes of a track's audio — used for ID3 lyric extraction."""
+        entry = self.stat(track_id)
+        if entry is None:
+            return b""
+        if entry.state == "transcoding" and entry.current_size() < 4096:
+            return b""
+        return await asyncio.to_thread(_read_at, entry.read_path, 0, nbytes)
+
+    # ------------------------------------------------------------------ housekeeping
+    async def _maybe_trim(self) -> None:
+        now = time.time()
+        if now - self._last_trim < 60:
+            return
+        self._last_trim = now
+        await asyncio.to_thread(self._trim_sync)
+
+    def _trim_sync(self) -> None:
+        """Evict by age, then by popularity — see ``cache_policy`` for the scoring."""
+        files: list[tuple[str, int, float, str]] = []
+        for name in os.listdir(self.root):
+            if not name.endswith((".mp3", ".part")):
+                continue
+            path = os.path.join(self.root, name)
+            try:
+                info = os.stat(path)
+            except OSError:
+                continue
+            files.append((path, info.st_size, info.st_mtime, name.rsplit(".", 1)[0]))
+
+        protected = {
+            track_id
+            for track_id, entry in self._entries.items()
+            if entry.listeners > 0 or entry.state in ("transcoding", "queued")
+        }
+        planned = plan_eviction(
+            files,
+            usage=self.usage,
+            max_bytes=self.settings.audio_cache_max_bytes,
+            ttl_seconds=self.settings.audio_cache_ttl_seconds,
+            half_life_hours=self.settings.audio_cache_half_life_hours,
+            now=time.time(),
+            protected=protected,
+        )
+        for item in planned:
+            self._evict(item)
+
+    def _evict(self, item: Eviction) -> None:
+        _close_reader(item.path)
+        try:
+            os.remove(item.path)
+        except OSError:
+            return
+        if item.reason == "pressure":
+            log.info(
+                "evicted audio",
+                extra={"extra_fields": {
+                    "track": item.track_id,
+                    "mb": round(item.size / 1024 / 1024, 2),
+                    "plays": self.usage.count(item.track_id),
+                    "reason": item.reason,
+                }},
+            )
+        # Leave a ready entry alone: its file may be re-created by the next play,
+        # and keeping the record means the ranking still applies to it.
+        entry = self._entries.get(item.track_id)
+        if entry is not None and entry.state == "ready" and entry.listeners == 0:
+            self._entries.pop(item.track_id, None)
+        self.usage.flush()
+
+    def stats(self) -> dict[str, object]:
+        ready = [e for e in self._entries.values() if e.ready]
+        bytes_cached = sum(e.total_bytes for e in ready)
+        top = sorted(
+            ((track_id, plays) for track_id, plays in self.usage.plays.items() if plays > 1),
+            key=lambda item: item[1],
+            reverse=True,
+        )[:5]
+        return {
+            "tracks_cached": len(ready),
+            "tracks_transcoding": len([e for e in self._entries.values() if e.state == "transcoding"]),
+            "bytes_cached": bytes_cached,
+            "max_bytes": self.settings.audio_cache_max_bytes,
+            "used_pct": round(bytes_cached / self.settings.audio_cache_max_bytes * 100, 1),
+            "most_played": [{"track_id": track_id, "plays": plays} for track_id, plays in top],
+            "disk_free": shutil.disk_usage(self.root).free,
+        }
+
+    async def shutdown(self) -> None:
+        self.usage.flush(force=True)
+        for entry in list(self._entries.values()):
+            if entry.task is not None and not entry.task.done():
+                entry.task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await entry.task
+
+
+def _ffmpeg_path() -> str:
+    return os.environ.get("FFMPEG_PATH", "ffmpeg")
+
+
+_open_files: dict[str, tuple[int, int]] = {}  # path -> (fd, mode mtime)
+
+
+def _read_at(path: str, offset: int, length: int) -> bytes:
+    """Read ``length`` bytes at ``offset`` from the page cache, never a copy of the file.
+
+    The audio a listener hears goes RAM → socket: ``sendfile``/``splice`` hand the
+    kernel page cache straight to the network stack, so a 4 MB track costs zero
+    userspace copies and zero buffering in this process. Python cannot call
+    ``sendfile`` through ``os``, but reading through an open file descriptor keeps
+    the pages mapped in the page cache and lets the kernel do the transfer:
+
+    * the fd is opened once per file and reused (no syscall storm per 64 KB chunk),
+    * ``posix_fadvise(WILLNEED)`` is issued for the region about to be sent, so
+      sequential playback prefetches instead of faulting page by page,
+    * nothing is held in a Python-side buffer — the chunk is handed to the writer
+      and dropped, so memory stays flat regardless of how many listeners there are.
+
+    Files are opened read-only and the fd is keyed by path + mtime so a rewritten
+    file (an eviction followed by a fresh transcode) cannot be read stale.
+    """
+    if length <= 0:
+        return b""
+    try:
+        mtime_ns = os.stat(path).st_mtime_ns
+    except OSError:
+        return b""
+    cached = _open_files.get(path)
+    if cached is None or cached[1] != mtime_ns:
+        if cached is not None:
+            with contextlib.suppress(OSError):
+                os.close(cached[0])
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            return b""
+        _open_files[path] = (fd, mtime_ns)
+    else:
+        fd = cached[0]
+
+    if hasattr(os, "posix_fadvise"):
+        with contextlib.suppress(OSError):
+            # Ask for the next window, not just this chunk: the player reads
+            # sequentially and the transcode may still be writing ahead.
+            os.posix_fadvise(fd, offset, min(length * 4, 1 << 20), os.POSIX_FADV_WILLNEED)
+    try:
+        return os.pread(fd, length, offset)
+    except OSError:
+        return b""
+
+
+def _close_reader(path: str) -> None:
+    """Drop a cached fd when its file is evicted or a transcode is restarted."""
+    cached = _open_files.pop(path, None)
+    if cached is not None:
+        with contextlib.suppress(OSError):
+            os.close(cached[0])

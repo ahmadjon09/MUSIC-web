@@ -1,0 +1,51 @@
+---
+import LegalPage from '../components/LegalPage.astro';
+---
+<LegalPage
+  title="Privacy"
+  intro="Auralis has no accounts, no analytics products and no advertising. This page says exactly what is collected, why, and for how long."
+  path="/privacy"
+>
+  <h2>The short version</h2>
+  <p>
+    Listening requires nothing from you. There is no sign-up, no email address, no password, no profile. What you
+    like and play stays in your browser. The server keeps request metadata briefly so it can rate-limit abuse, and
+    keeps a cache of transcoded audio so the next play is instant.
+  </p>
+
+  <h2>What the server sees</h2>
+  <ul>
+    <li><strong>IP address and User-Agent</strong> — used to bind a short-lived session token to the client that created it, and to apply rate limits. Both are held in memory for the life of the session (30 minutes by default) and are never written to a database.</li>
+    <li><strong>Session token</strong> — an HMAC-signed value stored in your browser's sessionStorage. It carries no personal data.</li>
+    <li><strong>Request paths and timings</strong> — logged without identifiers for debugging and performance work. Logs rotate and are discarded.</li>
+    <li><strong>Recognised audio samples</strong> — held in memory for the duration of the request, sent to Shazam for fingerprinting, then discarded. They are never written to disk.</li>
+  </ul>
+
+  <h2>What stays in your browser</h2>
+  <ul>
+    <li><strong>Likes, playlists and listening history</strong> — localStorage, key <code class="text-[12px]">auralis.library.v1</code>. Never transmitted. Delete it any time from the library page or by clearing site data.</li>
+    <li><strong>Recent searches</strong> — localStorage, key <code class="text-[12px]">auralis.recentSearches.v1</code>. Also local only.</li>
+    <li><strong>Playback preferences</strong> — volume, repeat and shuffle mode, persisted so the player does not reset.</li>
+  </ul>
+
+  <h2>Third parties</h2>
+  <ul>
+    <li><strong>SoundCloud</strong> — track metadata and audio are fetched from SoundCloud's public endpoints. Their terms and privacy policy apply to that traffic.</li>
+    <li><strong>Shazam</strong> — only if you use the recognition feature, and only the audio sample you actively record.</li>
+    <li><strong>LRCLIB</strong> — lyric lookups send the track title and artist name.</li>
+    <li><strong>Cloudflare</strong> — the site is served from Cloudflare Pages, which sees normal HTTP request metadata.</li>
+    <li><strong>Hugging Face</strong> — the API runs on a Hugging Face Space, which sees normal HTTP request metadata.</li>
+  </ul>
+
+  <h2>Cookies</h2>
+  <p>None. Auralis sets no cookies at all — no analytics, no advertising, no consent banner, because there is nothing to consent to.</p>
+
+  <h2>Children</h2>
+  <p>
+    Auralis is not directed at children under 13. Since no account or personal data is collected, there is nothing
+    to delete on request beyond the local data you control yourself.
+  </p>
+
+  <h2>Changes</h2>
+  <p>If this policy changes materially, the date at the top changes with it. There is no mailing list to notify.</p>
+</LegalPage>

@@ -1,0 +1,29 @@
+---
+/** What a page shows instead of a blank column when there is nothing to list. */
+interface Props {
+  title: string;
+  body?: string;
+  actionLabel?: string;
+  actionHref?: string;
+  icon?: string;
+}
+const { title, body, actionLabel, actionHref, icon = 'search' } = Astro.props;
+---
+<div class="rounded-[14px] border border-dashed border-line bg-surface-1/40 px-5 py-10 text-center">
+  <div class="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-full bg-surface-2 text-ink-2">
+    <svg width="18" height="18" aria-hidden="true"><use href={`#a-${icon}`}></use></svg>
+  </div>
+  <p class="text-[15px] font-medium text-ink-0">{title}</p>
+  {body && <p class="mx-auto mt-1 max-w-[52ch] text-[13px] leading-relaxed text-ink-2">{body}</p>}
+  {
+    actionLabel && actionHref && (
+      <a
+        href={actionHref}
+        class="mt-4 inline-flex items-center gap-2 rounded-full border border-line px-3.5 py-1.5 text-[12.5px] text-ink-1 transition hover:border-line-strong hover:text-ink-0"
+      >
+        {actionLabel}
+        <svg width="12" height="12" aria-hidden="true"><use href="#a-chevron-right"></use></svg>
+      </a>
+    )
+  }
+</div>

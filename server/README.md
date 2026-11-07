@@ -1,0 +1,87 @@
+---
+title: Auralis API
+emoji: 🎧
+colorFrom: yellow
+colorTo: gray
+sdk: docker
+app_port: 7860
+pinned: false
+license: mit
+short_description: Streaming API for the Auralis music web app
+---
+
+# Auralis API
+
+Backend for the Auralis web player: SoundCloud catalogue search, track metadata,
+signed audio streaming with byte-range support, synced lyrics and mic-based song
+recognition. No accounts, no uploads, no persistent audio.
+
+The root path serves a static "in deployment" status sheet. The real surface is
+under `/api/v1`, documented in [`../docs/API.md`](../docs/API.md).
+
+## Port ownership
+
+This Space is built on the Docker SDK and always binds `7860` (`app_port` above).
+
+That is deliberate. Gradio bakes `server_port=7860` into the config it serves to
+the browser and its queued-event routes POST back to that exact port. On a
+Gradio-SDK Space the relauncher picks the port, so a container that comes back on
+a different port — or one where a previous process still holds 7860 — leaves the
+browser calling a dead or stale listener: the page renders, the status dot never
+turns green, and requests disappear into a process nobody is watching.
+
+Defences in code, regardless of how the process is started:
+
+| Layer | Behaviour |
+| --- | --- |
+| `main.py` | single uvicorn server on `PORT` (default 7860) |
+| `src/core/process_control.pick_port` | if `PORT` is already held, take the next free port and log it, rather than failing or contending |
+| `normalize_advertised_port` | rewrites Gradio's served config so it never advertises a port the process does not own |
+| `verify_bound` | after startup, logs an error if nothing is listening on the advertised port |
+
+## Idle cost
+
+Gradio's queue runners poll every 1 ms and 10 ms while nothing is queued, which
+costs ~5 % of a core permanently. The status page has no queued events, so
+`quiesce_queue` parks both loops once the app is serving and restarts them if an
+event ever arrives.
+
+Measured on the Space's Python 3.13 runtime, 15 s idle sample:
+
+| State | Idle CPU |
+| --- | --- |
+| Gradio mounted, defaults | 4.93 % |
+| Gradio mounted, queue quiesced, SSR off | **0.13 %** |
+
+No Node process is started either: the shell is mounted with `ssr_mode=False`.
+
+## Run locally
+
+```bash
+pip install -r requirements.txt
+sudo apt-get install -y ffmpeg          # or: bash ../scripts/dev_setup.sh
+SESSION_SECRET=dev-secret PORT=7860 python main.py
+```
+
+`GET /api/v1/healthz` should return `{"status": "ok", ...}`.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SESSION_SECRET` | — | HMAC key for session tokens and stream links (required in production) |
+| `ALLOWED_ORIGINS` | `http://localhost:4321` | CORS allow-list for the web client |
+| `TURNSTILE_SECRET` | — | Enables Cloudflare Turnstile on session issue |
+| `AUDIO_CACHE_DIR` | `/tmp/auralis-audio` | Transcode output; evicted by size and age |
+| `PORT` | `7860` | HTTP port |
+
+Full list in [`../docs/DEPLOY.md`](../docs/DEPLOY.md).
+
+## Tests
+
+```bash
+python -m pytest tests/          # 68 tests, no network required
+```
+
+The suite runs the whole HTTP contract against in-memory fakes: sessions, signed
+stream URLs, the 200/206/416/403 range matrix, rate limits and recognition.

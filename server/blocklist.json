@@ -1,0 +1,6 @@
+{
+  "_comment": "Rights-holder blocklist. Track or artist ids listed here are refused at lookup and at stream resolve. See /dmca and docs/DECISIONS.md.",
+  "tracks": [],
+  "artists": [],
+  "reasons": {}
+}

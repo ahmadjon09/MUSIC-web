@@ -1,0 +1,292 @@
+/**
+ * API client: one place that knows about sessions, signed stream URLs,
+ * retries, cancellation and the error envelope.
+ *
+ * The session token is fetched once and reused; it is refreshed transparently
+ * when the server says it expired, so a listener who leaves a tab open all day
+ * never sees an error.
+ */
+
+import type {
+  Artist,
+  ArtistList,
+  Genre,
+  Health,
+  Lyrics,
+  Playlist,
+  PlaylistList,
+  RecognitionResponse,
+  Session,
+  StreamTicket,
+  Track,
+  TrackList,
+  TrackList as _TrackList,
+} from './types';
+
+/**
+ * Origin the browser calls.
+ *
+ * Empty string means "same origin": requests go to /api/v1/... and are proxied by
+ * the app (see src/pages/api/[...path].ts). That is the local-preview and
+ * single-origin-demo case. In production this is the Space origin set in
+ * PUBLIC_API_BASE and the API answers CORS directly.
+ */
+const API_BASE = (import.meta.env.PUBLIC_API_BASE ?? '').replace(/\/$/, '');
+const TURNSTILE_KEY = (import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '').trim();
+const SESSION_STORAGE = 'auralis.session.v1';
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+  retryAfter?: number;
+
+  constructor(message: string, code: string, status: number, retryAfter?: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+
+  get isAuthError(): boolean {
+    return this.code === 'session_required' || this.code === 'session_invalid';
+  }
+}
+
+interface SessionState {
+  token: string;
+  expiresAt: number;
+}
+
+let session: SessionState | null = null;
+let sessionPromise: Promise<SessionState> | null = null;
+
+function readStoredSession(): SessionState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_STORAGE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SessionState;
+    if (!parsed.token || parsed.expiresAt * 1000 < Date.now() + 15_000) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function storeSession(state: SessionState | null): void {
+  session = state;
+  if (typeof window === 'undefined') return;
+  try {
+    if (state) window.sessionStorage.setItem(SESSION_STORAGE, JSON.stringify(state));
+    else window.sessionStorage.removeItem(SESSION_STORAGE);
+  } catch {
+    /* private mode / quota — the in-memory copy still works */
+  }
+}
+
+/** Load Turnstile lazily, only when a site key is configured. */
+async function getTurnstileToken(): Promise<string> {
+  if (!TURNSTILE_KEY) return '';
+  const w = window as unknown as {
+    turnstile?: { render: (el: HTMLElement, opts: Record<string, unknown>) => string };
+  };
+  if (!w.turnstile) {
+    await new Promise<void>((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error('turnstile_load_failed'));
+      document.head.appendChild(script);
+    });
+  }
+  return new Promise<string>((resolve) => {
+    const holder = document.createElement('div');
+    holder.style.position = 'fixed';
+    holder.style.insetBlockEnd = '-9999px';
+    document.body.appendChild(holder);
+    const timer = window.setTimeout(() => resolve(''), 12_000);
+    window.turnstile!.render(holder, {
+      sitekey: TURNSTILE_KEY,
+      size: 'invisible',
+      callback: (token: string) => {
+        window.clearTimeout(timer);
+        holder.remove();
+        resolve(token);
+      },
+      'error-callback': () => {
+        window.clearTimeout(timer);
+        holder.remove();
+        resolve('');
+      },
+    });
+  });
+}
+
+export async function ensureSession(force = false): Promise<SessionState> {
+  if (!force && session && session.expiresAt * 1000 > Date.now() + 30_000) return session;
+  if (!force && !session) {
+    const stored = readStoredSession();
+    if (stored) {
+      session = stored;
+      return stored;
+    }
+  }
+  if (sessionPromise) return sessionPromise;
+
+  sessionPromise = (async () => {
+    const turnstileToken = await getTurnstileToken();
+    const response = await fetch(`${API_BASE}/api/v1/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ turnstile_token: turnstileToken }),
+    });
+    if (!response.ok) {
+      const payload = await safeJson(response);
+      throw new ApiError(
+        payload?.error?.message ?? 'Could not open a session.',
+        payload?.error?.code ?? 'session_failed',
+        response.status,
+      );
+    }
+    const data = (await response.json()) as Session;
+    const state: SessionState = { token: data.token, expiresAt: data.expires_at };
+    storeSession(state);
+    return state;
+  })();
+
+  try {
+    return await sessionPromise;
+  } finally {
+    sessionPromise = null;
+  }
+}
+
+async function safeJson(response: Response): Promise<{ error?: { code?: string; message?: string; retry_after?: number } } | null> {
+  try {
+    return (await response.json()) as { error?: { code?: string; message?: string; retry_after?: number } };
+  } catch {
+    return null;
+  }
+}
+
+interface RequestOptions {
+  signal?: AbortSignal;
+  /** Internal: prevents infinite refresh loops. */
+  _retried?: boolean;
+}
+
+export async function apiGet<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return request<T>('GET', path, undefined, options);
+}
+
+export async function apiPost<T>(path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  return request<T>('POST', path, body, options);
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body: unknown,
+  options: RequestOptions,
+): Promise<T> {
+  const { token } = await ensureSession();
+  const headers: Record<string, string> = { 'X-Session-Token': token };
+  if (body !== undefined && !(body instanceof Blob)) headers['Content-Type'] = 'application/json';
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
+      signal: options.signal,
+    });
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') throw error;
+    throw new ApiError('The server is unreachable. Check your connection.', 'network_error', 0);
+  }
+
+  if (response.status === 401 && !options._retried) {
+    storeSession(null);
+    await ensureSession(true);
+    return request<T>(method, path, body, { ...options, _retried: true });
+  }
+
+  if (response.status === 429) {
+    const payload = await safeJson(response);
+    throw new ApiError(
+      payload?.error?.message ?? 'Slow down a moment.',
+      'rate_limited',
+      429,
+      Number(response.headers.get('Retry-After') ?? payload?.error?.retry_after ?? 30),
+    );
+  }
+
+  if (!response.ok) {
+    const payload = await safeJson(response);
+    throw new ApiError(
+      payload?.error?.message ?? 'That request failed.',
+      payload?.error?.code ?? 'request_failed',
+      response.status,
+    );
+  }
+
+  return (await response.json()) as T;
+}
+
+/** Absolute URL for a signed, relative stream path. */
+export function absoluteStreamUrl(path: string): string {
+  return path.startsWith('http') ? path : `${API_BASE}${path}`;
+}
+
+/* ------------------------------------------------------------------ endpoints */
+
+export const api = {
+  health: () => apiGet<Health>('/api/v1/healthz'),
+
+  searchTracks: (q: string, cursor?: string | null, limit = 24, signal?: AbortSignal) =>
+    apiGet<TrackList>(
+      `/api/v1/search?q=${encodeURIComponent(q)}&type=tracks&limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`,
+      { signal },
+    ),
+
+  searchArtists: (q: string, cursor?: string | null, limit = 24) =>
+    apiGet<ArtistList>(
+      `/api/v1/search?q=${encodeURIComponent(q)}&type=artists&limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`,
+    ),
+
+  searchPlaylists: (q: string, cursor?: string | null, limit = 24) =>
+    apiGet<PlaylistList>(
+      `/api/v1/search?q=${encodeURIComponent(q)}&type=playlists&limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`,
+    ),
+
+  suggestions: (q: string, signal?: AbortSignal) =>
+    apiGet<{ tracks: Track[]; artists: Artist[] }>(`/api/v1/search/suggest?q=${encodeURIComponent(q)}`, { signal }),
+
+  track: (id: string) => apiGet<{ track: Track }>(`/api/v1/tracks/${id}`),
+  related: (id: string, limit = 12) => apiGet<TrackList>(`/api/v1/tracks/${id}/related?limit=${limit}`),
+  waveform: (id: string) => apiGet<{ peaks: number[] }>(`/api/v1/tracks/${id}/waveform`),
+
+  artist: (id: string) => apiGet<Artist>(`/api/v1/artists/${id}`),
+  artistTracks: (id: string, cursor?: string | null, limit = 24) =>
+    apiGet<TrackList>(`/api/v1/artists/${id}/tracks?limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`),
+
+  playlist: (id: string) => apiGet<Playlist>(`/api/v1/playlists/${id}`),
+
+  charts: (limit = 20) => apiGet<TrackList>(`/api/v1/charts?limit=${limit}`),
+  genres: () => apiGet<Genre[]>('/api/v1/genres'),
+  genre: (slug: string, limit = 24) => apiGet<TrackList>(`/api/v1/genres/${slug}?limit=${limit}`),
+
+  resolve: (id: string) => apiGet<StreamTicket>(`/api/v1/resolve/${id}`),
+  prefetch: (id: string) => apiPost<{ status: string }>(`/api/v1/prefetch/${id}`).catch(() => ({ status: 'skipped' })),
+  streamStatus: (id: string) => apiGet<{ state: string; available_bytes: number; total_bytes: number }>(`/api/v1/stream/${id}/status`),
+
+  lyrics: (id: string) => apiGet<Lyrics>(`/api/v1/lyrics/${id}`),
+
+  recognize: (blob: Blob) =>
+    apiPost<RecognitionResponse>('/api/v1/recognize', blob, {}),
+};
+
+export { API_BASE, TURNSTILE_KEY };

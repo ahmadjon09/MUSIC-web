@@ -1,0 +1,512 @@
+"""Unit tests: primitives with no network dependency."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import socket
+import time
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+os.environ.setdefault("SESSION_SECRET", "test-secret-0123456789")
+os.environ.setdefault("ENVIRONMENT", "test")
+os.environ.setdefault("LOG_JSON", "false")
+os.environ.setdefault("AUDIO_CACHE_DIR", "/tmp/auralis-test-cache")
+
+from src.core.config import Settings, get_settings  # noqa: E402
+from src.core.errors import (  # noqa: E402
+    AppError,
+    RateLimited,
+    SessionInvalid,
+    StreamLinkInvalid,
+    register_error_handlers,
+)
+from src.core.ratelimit import ByteBudget, ConcurrencyGuard, TokenBucketLimiter  # noqa: E402
+from src.core.security import (  # noqa: E402
+    SessionStore,
+    client_ip,
+    fingerprint,
+    ip_prefix,
+    make_stream_url,
+    origin_allowed,
+    stream_signature,
+    verify_stream_link,
+)
+from src.api.routes_media import parse_range  # noqa: E402
+from src.services.lyrics import LyricsService  # noqa: E402
+from src.services.soundcloud import artwork_variants, decode_cursor, upgrade_artwork  # noqa: E402
+
+
+def settings(**overrides: object) -> Settings:
+    base = Settings(session_secret="unit-test-secret", environment="test")
+    return Settings(**{**base.__dict__, **overrides})
+
+
+# --------------------------------------------------------------------------- #
+# sessions
+# --------------------------------------------------------------------------- #
+class TestSessions:
+    def test_issue_and_decode(self) -> None:
+        store = SessionStore(settings())
+        token, session = store.issue("203.0.113.7", "pytest-agent", verified=True)
+        decoded = store.decode(token, "203.0.113.7", "pytest-agent")
+        assert decoded.sid == session.sid
+        assert decoded.verified is True
+
+    def test_rejects_tampered_signature(self) -> None:
+        store = SessionStore(settings())
+        token, _ = store.issue("203.0.113.7", "pytest-agent", verified=False)
+        body, signature = token.rsplit(".", 1)
+        forged = f"{body}.{signature[:-4]}AAAA"
+        with pytest.raises(SessionInvalid):
+            store.decode(forged, "203.0.113.7", "pytest-agent")
+
+    def test_rejects_other_user_agent(self) -> None:
+        store = SessionStore(settings())
+        token, _ = store.issue("203.0.113.7", "pytest-agent", verified=False)
+        with pytest.raises(SessionInvalid):
+            store.decode(token, "203.0.113.7", "different-agent")
+
+    def test_rejects_other_subnet(self) -> None:
+        store = SessionStore(settings())
+        token, _ = store.issue("203.0.113.7", "pytest-agent", verified=False)
+        # Same /24 is allowed (mobile networks rotate within a prefix)…
+        assert store.decode(token, "203.0.113.99", "pytest-agent")
+        # …a different /24 is not.
+        with pytest.raises(SessionInvalid):
+            store.decode(token, "198.51.100.4", "pytest-agent")
+
+    def test_revocation_is_immediate(self) -> None:
+        store = SessionStore(settings())
+        token, session = store.issue("203.0.113.7", "pytest-agent", verified=False)
+        store.revoke(session.sid)
+        with pytest.raises(SessionInvalid):
+            store.decode(token, "203.0.113.7", "pytest-agent")
+
+    def test_expiry(self) -> None:
+        store = SessionStore(settings(session_ttl_seconds=-1))
+        token, _ = store.issue("203.0.113.7", "pytest-agent", verified=False)
+        with pytest.raises(SessionInvalid):
+            store.decode(token, "203.0.113.7", "pytest-agent")
+
+
+# --------------------------------------------------------------------------- #
+# stream links
+# --------------------------------------------------------------------------- #
+class TestStreamLinks:
+    def test_valid_link_verifies(self) -> None:
+        cfg = settings()
+        url = make_stream_url(cfg, "12345", "sid-abc")
+        query = dict(part.split("=", 1) for part in url.split("?")[1].split("&"))
+        verify_stream_link(cfg, "12345", query["s"], query["exp"], query["sig"])
+
+    def test_expired_link_rejected(self) -> None:
+        cfg = settings()
+        past = int(time.time()) - 10
+        sig = stream_signature(cfg.session_secret, "12345", "sid-abc", past)
+        with pytest.raises(StreamLinkInvalid):
+            verify_stream_link(cfg, "12345", "sid-abc", str(past), sig)
+
+    def test_track_substitution_rejected(self) -> None:
+        cfg = settings()
+        future = int(time.time()) + 600
+        sig = stream_signature(cfg.session_secret, "12345", "sid-abc", future)
+        with pytest.raises(StreamLinkInvalid):
+            verify_stream_link(cfg, "99999", "sid-abc", str(future), sig)
+
+    def test_session_substitution_rejected(self) -> None:
+        cfg = settings()
+        future = int(time.time()) + 600
+        sig = stream_signature(cfg.session_secret, "12345", "sid-abc", future)
+        with pytest.raises(StreamLinkInvalid):
+            verify_stream_link(cfg, "12345", "sid-other", str(future), sig)
+
+
+# --------------------------------------------------------------------------- #
+# client ip / origin
+# --------------------------------------------------------------------------- #
+class TestClientIp:
+    def test_uses_rightmost_forwarded_entry(self) -> None:
+        # A client that prepends a fake address must not be believed.
+        headers = {"x-forwarded-for": "1.2.3.4, 203.0.113.7"}
+        assert client_ip(headers, "10.0.0.1") == "203.0.113.7"
+
+    def test_falls_back_to_peer(self) -> None:
+        assert client_ip({}, "203.0.113.9") == "203.0.113.9"
+
+    def test_garbage_header_ignored(self) -> None:
+        assert client_ip({"x-forwarded-for": "not-an-ip"}, "203.0.113.9") == "203.0.113.9"
+
+    def test_prefix_grouping(self) -> None:
+        assert ip_prefix("203.0.113.7") == "203.0.113.0/24"
+        assert ip_prefix("2001:db8:1234:5678::1") == "2001:db8:1234::/48"
+
+    def test_fingerprint_is_stable_across_subnet(self) -> None:
+        assert fingerprint("203.0.113.7", "ua") == fingerprint("203.0.113.200", "ua")
+
+
+class TestOriginPolicy:
+    def test_allows_listed_origin(self) -> None:
+        cfg = settings(allowed_origins=("https://music.example.org",))
+        assert origin_allowed(cfg, "https://music.example.org", None) is True
+
+    def test_rejects_unlisted_origin(self) -> None:
+        cfg = settings(allowed_origins=("https://music.example.org",))
+        assert origin_allowed(cfg, "https://evil.example", None) is False
+
+    def test_referer_can_stand_in(self) -> None:
+        cfg = settings(allowed_origins=("https://music.example.org",))
+        assert origin_allowed(cfg, None, "https://music.example.org/track/1") is True
+
+    def test_enforcement_off_allows_everything(self) -> None:
+        cfg = settings(allowed_origins=(), enforce_origin=False)
+        assert origin_allowed(cfg, "https://anything.example", None) is True
+
+
+# --------------------------------------------------------------------------- #
+# rate limiting
+# --------------------------------------------------------------------------- #
+class TestRateLimit:
+    def test_bucket_drains_then_blocks(self) -> None:
+        limiter = TokenBucketLimiter(per_minute=60, burst=3)
+        for _ in range(3):
+            limiter.check("key")
+        with pytest.raises(RateLimited):
+            limiter.check("key")
+
+    def test_keys_are_independent(self) -> None:
+        limiter = TokenBucketLimiter(per_minute=60, burst=1)
+        limiter.check("a")
+        limiter.check("b")  # must not raise
+
+    def test_retry_after_is_sane(self) -> None:
+        limiter = TokenBucketLimiter(per_minute=6, burst=1)
+        limiter.check("k")
+        try:
+            limiter.check("k")
+        except RateLimited as exc:
+            assert 1 <= exc.retry_after <= 60
+
+    def test_byte_budget(self) -> None:
+        budget = ByteBudget(limit_bytes=1000)
+        budget.charge("ip", 600)
+        assert budget.would_exceed("ip", 500) is True
+        assert budget.would_exceed("ip", 300) is False
+
+    def test_concurrency_guard(self) -> None:
+        guard = ConcurrencyGuard(limit=2)
+        assert guard.acquire("s") is True
+        assert guard.acquire("s") is True
+        assert guard.acquire("s") is False
+        guard.release("s")
+        assert guard.acquire("s") is True
+
+
+# --------------------------------------------------------------------------- #
+# range parsing
+# --------------------------------------------------------------------------- #
+class TestRangeParsing:
+    @pytest.mark.parametrize(
+        ("header", "size", "expected"),
+        [
+            ("bytes=0-499", 1000, (0, 499)),
+            ("bytes=500-", 1000, (500, None)),
+            ("bytes=-200", 1000, (800, 999)),
+            ("bytes=0-", 1000, (0, None)),
+            ("bytes=999-999", 1000, (999, 999)),
+        ],
+    )
+    def test_valid(self, header: str, size: int, expected: tuple[int, int | None]) -> None:
+        assert parse_range(header, size) == expected
+
+    def test_absent_header(self) -> None:
+        assert parse_range(None, 1000) is None
+
+    @pytest.mark.parametrize("header", ["bytes=5-1", "items=0-10", "bytes=abc-def", "bytes=-", "bytes=1000-"])
+    def test_invalid(self, header: str) -> None:
+        assert parse_range(header, 1000) is None
+
+    def test_suffix_unknown_size(self) -> None:
+        assert parse_range("bytes=-100", None) is None
+
+
+# --------------------------------------------------------------------------- #
+# lyrics cleaning / parsing
+# --------------------------------------------------------------------------- #
+class TestLyrics:
+    def test_strips_noise_from_titles(self) -> None:
+        service = LyricsService(settings())
+        assert service.clean_title("Blinding Lights (Official Video)") == "Blinding Lights"
+        assert service.clean_title("Song [Free Download]") == "Song"
+        assert service.clean_title("Track (feat. Someone)") == "Track"
+
+    def test_splits_artist_from_title(self) -> None:
+        service = LyricsService(settings())
+        artist, title = service.split_artist("The Weeknd - Blinding Lights", "uploader")
+        assert artist == "The Weeknd"
+        assert title == "Blinding Lights"
+
+    def test_keeps_plain_titles(self) -> None:
+        service = LyricsService(settings())
+        assert service.split_artist("Blinding Lights", "The Weeknd") == ("The Weeknd", "Blinding Lights")
+
+    def test_parses_lrc(self) -> None:
+        lrc = "[00:12.50]First line\n[00:15.00]Second line\n[01:02.25]Third"
+        lines = LyricsService._parse_lrc(lrc)
+        assert [round(line["t"], 2) for line in lines] == [12.5, 15.0, 62.25]
+        assert lines[0]["text"] == "First line"
+
+    def test_lrc_without_timestamps_is_empty(self) -> None:
+        assert LyricsService._parse_lrc("no timestamps here") == []
+
+    def test_similarity_scoring_prefers_same_song(self) -> None:
+        exact = {"trackName": "Blinding Lights", "artistName": "The Weeknd", "duration": 200}
+        wrong = {"trackName": "Different Song", "artistName": "Other", "duration": 200}
+        good = LyricsService._score(exact, "Blinding Lights", "The Weeknd", 200_000)
+        bad = LyricsService._score(wrong, "Blinding Lights", "The Weeknd", 200_000)
+        assert good > bad
+
+
+# --------------------------------------------------------------------------- #
+# soundcloud helpers
+# --------------------------------------------------------------------------- #
+class TestSoundCloudHelpers:
+    def test_artwork_variants(self) -> None:
+        variants = artwork_variants("https://i1.sndcdn.com/artworks-abc-large.jpg")
+        assert variants["large"].endswith("-t500x500.jpg")
+        assert variants["small"].endswith("-t120x120.jpg")
+
+    def test_upgrade_artwork(self) -> None:
+        assert upgrade_artwork("https://i1.sndcdn.com/artworks-abc-large.jpg") == (
+            "https://i1.sndcdn.com/artworks-abc-t500x500.jpg"
+        )
+        assert upgrade_artwork(None) is None
+
+    def test_cursor_round_trip(self) -> None:
+        from src.services.soundcloud import _cursor_from_next
+
+        cursor = _cursor_from_next("https://api-v2.soundcloud.com/search/tracks?offset=48&limit=24", 24)
+        assert decode_cursor(cursor) == 48
+        assert decode_cursor(None) == 0
+        assert decode_cursor("garbage") == 0
+
+
+# --------------------------------------------------------------------------- ports
+class TestProcessControl:
+    """The Space must own the port it advertises — see src/core/process_control.py."""
+
+    def test_pick_port_returns_preferred_when_free(self) -> None:
+        from src.core.process_control import pick_port
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            free = probe.getsockname()[1]
+        probe.close()  # released again
+        assert pick_port(free) == free
+
+    def test_pick_port_moves_off_a_taken_port(self) -> None:
+        from src.core.process_control import pick_port
+
+        holder = socket.socket()
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        holder.bind(("0.0.0.0", 0))
+        holder.listen(1)
+        taken = holder.getsockname()[1]
+        try:
+            chosen = pick_port(taken)
+            assert chosen != taken
+            assert chosen > taken
+        finally:
+            holder.close()
+
+    def test_verify_bound_sees_a_real_listener(self) -> None:
+        from src.core.process_control import verify_bound
+
+        holder = socket.socket()
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        holder.bind(("0.0.0.0", 0))
+        holder.listen(1)
+        port = holder.getsockname()[1]
+        try:
+            assert verify_bound(port) is True
+        finally:
+            holder.close()
+
+    def test_normalize_advertised_port_rewrites_both_fields(self) -> None:
+        from src.core.process_control import normalize_advertised_port
+
+        class Fake:
+            server_port = 7860
+            config = {"root": "http://0.0.0.0:7860"}
+
+        fake = Fake()
+        normalize_advertised_port(fake, 9000)
+        assert fake.server_port == 9000
+        assert fake.config["root"] == "http://0.0.0.0:9000"
+
+
+@pytest.mark.asyncio
+async def test_quiesce_queue_stops_idle_polling() -> None:
+    """Gradio's 1 ms idle poll costs ~5 % of a core; the parker must stop it."""
+
+    from src.core.process_control import quiesce_queue
+
+    class FakeQueue:
+        stopped = False
+        started = 0
+
+        def __len__(self) -> int:
+            return 0
+
+        def start(self) -> None:
+            FakeQueue.started += 1
+
+    class FakeBlocks:
+        _queue = FakeQueue()
+
+    blocks = FakeBlocks()
+    task = asyncio.create_task(quiesce_queue(blocks, initial_delay=0.0))
+    await asyncio.sleep(0.2)
+    assert blocks._queue.stopped is True
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+# ---------------------------------------------------------------------------- cors
+class TestCors:
+    """The browser client lives on a different origin; preflights must pass."""
+
+    def _app(self):
+        from src.core.cors import CorsMiddleware
+
+        seen = {}
+
+        async def endpoint(scope, receive, send):
+            seen["method"] = scope["method"]
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        return CorsMiddleware(
+            endpoint, origins=("http://localhost:4321",), allow_any_local=False
+        ), seen
+
+    @pytest.mark.asyncio
+    async def test_preflight_is_answered_without_reaching_the_app(self) -> None:
+        app, seen = self._app()
+        messages = []
+
+        scope = {
+            "type": "http",
+            "method": "OPTIONS",
+            "headers": [
+                (b"origin", b"http://localhost:4321"),
+                (b"access-control-request-method", b"GET"),
+            ],
+            "path": "/api/v1/search",
+        }
+
+        async def receive():
+            return {"type": "http.request"}
+
+        async def send(message):
+            messages.append(message)
+
+        await app(scope, receive, send)
+        assert messages[0]["status"] == 204
+        headers = dict(messages[0]["headers"])
+        assert headers[b"access-control-allow-origin"] == b"http://localhost:4321"
+        assert b"x-session-token" in headers[b"access-control-allow-headers"]
+        assert "method" not in seen  # endpoint never ran
+
+    @pytest.mark.asyncio
+    async def test_unlisted_origin_preflight_is_refused(self) -> None:
+        app, _ = self._app()
+        messages = []
+
+        scope = {
+            "type": "http",
+            "method": "OPTIONS",
+            "headers": [
+                (b"origin", b"https://evil.example"),
+                (b"access-control-request-method", b"GET"),
+            ],
+            "path": "/api/v1/search",
+        }
+
+        async def receive():
+            return {"type": "http.request"}
+
+        async def send(message):
+            messages.append(message)
+
+        await app(scope, receive, send)
+        assert messages[0]["status"] == 403
+
+    @pytest.mark.asyncio
+    async def test_actual_response_carries_the_header(self) -> None:
+        app, _ = self._app()
+        messages = []
+
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "headers": [(b"origin", b"http://localhost:4321")],
+            "path": "/api/v1/stream/1",
+        }
+
+        async def receive():
+            return {"type": "http.request"}
+
+        async def send(message):
+            messages.append(message)
+
+        await app(scope, receive, send)
+        headers = dict(messages[0]["headers"])
+        assert headers[b"access-control-allow-origin"] == b"http://localhost:4321"
+        assert b"content-range" in headers[b"access-control-expose-headers"]
+
+
+# ----------------------------------------------------------------------- blocklist
+class TestBlocklist:
+    """A rights-holder block must stop streaming, not just hide a link."""
+
+    def test_missing_file_is_an_empty_list(self, tmp_path) -> None:
+        from src.core.blocklist import load_blocklist
+
+        assert load_blocklist(str(tmp_path / "nope.json")).empty
+
+    def test_artist_block_covers_their_tracks(self, tmp_path) -> None:
+        from src.core.blocklist import load_blocklist
+
+        path = tmp_path / "blocklist.json"
+        path.write_text('{"tracks": ["1"], "artists": ["99"]}')
+        blocklist = load_blocklist(str(path))
+        assert blocklist.blocks("1")
+        assert blocklist.blocks("2", "99")
+        assert not blocklist.blocks("2", "100")
+
+    def test_ids_compare_as_strings_not_ints(self, tmp_path) -> None:
+        from src.core.blocklist import load_blocklist
+
+        path = tmp_path / "blocklist.json"
+        path.write_text('{"tracks": ["123456"]}')
+        blocklist = load_blocklist(str(path))
+        assert blocklist.blocks(123456)  # int from upstream JSON
+
+    def test_malformed_file_does_not_take_the_api_down(self, tmp_path) -> None:
+        from src.core.blocklist import load_blocklist
+
+        path = tmp_path / "blocklist.json"
+        path.write_text("{oops")
+        assert load_blocklist(str(path)).empty
+
+    def test_shipped_blocklist_parses(self) -> None:
+        from src.core.blocklist import default_path, load_blocklist
+
+        blocklist = load_blocklist(default_path())
+        assert isinstance(blocklist.tracks, frozenset)

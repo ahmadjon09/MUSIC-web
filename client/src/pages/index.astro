@@ -1,0 +1,166 @@
+---
+/**
+ * Home: server-rendered shelves, so the page is useful with JavaScript off.
+ * The two library shelves hydrate client-side from local storage.
+ */
+import Base from '../layouts/Base.astro';
+import Shelf from '../components/Shelf.astro';
+import RecentlyPlayed from '../islands/RecentlyPlayed';
+import { serverApi } from '../lib/server-api';
+import { organizationNode, websiteNode, breadcrumbNode } from '../lib/seo';
+import type { Genre } from '../lib/types';
+
+const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace(/\/$/, '');
+
+const [trending, genres, lofi, house] = await Promise.all([
+  serverApi.charts(18),
+  serverApi.genres(),
+  serverApi.genre('lofi', 12),
+  serverApi.genre('house', 12),
+]);
+
+const trendingItems = trending.items;
+const trendingIds = new Set(trendingItems.map((track) => track.id));
+const lofiItems = lofi.items.filter((track) => !trendingIds.has(track.id)).slice(0, 10);
+const houseItems = house.items.filter((track) => !trendingIds.has(track.id)).slice(0, 10);
+const hero = trendingItems[0] ?? null;
+const genreList = (genres as Genre[]).slice(0, 8);
+
+const title = 'Auralis — stream independent music, no account needed';
+const description =
+  'Search and play music from SoundCloud in a fast, distraction-free player. Synced lyrics, instant seeking and song recognition — no sign-up, ever.';
+
+const jsonLd = [
+  organizationNode(site),
+  websiteNode(site),
+  breadcrumbNode(site, [{ name: 'Home', path: '/' }]),
+];
+---
+
+<Base title={title} description={description} canonicalPath="/" jsonLd={jsonLd}>
+  <div class="mx-auto max-w-[1600px] px-4 pb-10 pt-6 sm:px-6 lg:px-8">
+    <header class="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <p class="mb-1 text-[11px] uppercase tracking-[0.14em] text-ink-2">Auralis</p>
+        <h1 class="text-[28px] font-semibold leading-tight tracking-[-0.025em] sm:text-[34px]">
+          <span id="greeting">Good listening</span>
+        </h1>
+        <p class="mt-1.5 max-w-[58ch] text-[13.5px] leading-relaxed text-ink-1">
+          Independent music from SoundCloud, in a player that takes it seriously. No account, no paywall,
+          no download buttons — just press play.
+        </p>
+      </div>
+      <div class="flex items-center gap-2 text-[12px] text-ink-2">
+        <span class="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1">
+          <svg width="13" height="13" aria-hidden="true"><use href="#a-headphones"></use></svg>
+          Stream only
+        </span>
+        <span class="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1">
+          <svg width="13" height="13" aria-hidden="true"><use href="#a-lyrics"></use></svg>
+          Synced lyrics
+        </span>
+      </div>
+    </header>
+
+    {hero && (
+      <section class="relative mb-10 overflow-hidden rounded-[18px] border border-line bg-surface-1" aria-labelledby="hero-title">
+        <div class="grid gap-0 sm:grid-cols-[220px_minmax(0,1fr)]">
+          <div class="relative aspect-square sm:aspect-auto">
+            {hero.artwork.large && (
+              <img
+                src={hero.artwork.large}
+                alt={`${hero.title} cover artwork`}
+                width={440}
+                height={440}
+                fetchpriority="high"
+                decoding="async"
+                class="h-full w-full object-cover"
+              />
+            )}
+          </div>
+          <div class="flex flex-col justify-center gap-2.5 p-5 sm:p-7">
+            <p class="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-accent">Trending right now</p>
+            <h2 id="hero-title" class="text-[22px] font-semibold leading-tight tracking-[-0.02em] sm:text-[28px]">
+              <a href={`/track/${hero.id}`} class="hover:text-accent">{hero.title}</a>
+            </h2>
+            <p class="text-[13.5px] text-ink-1">
+              <a href={`/artist/${hero.artist.id}-${hero.artist.permalink || 'artist'}`} class="hover:text-ink-0">{hero.artist.username}</a>
+              {hero.genre && <span class="text-ink-2"> · {hero.genre}</span>}
+            </p>
+            <div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-2 nums">
+              <span>{new Intl.NumberFormat('en-US').format(hero.playback_count)} plays</span>
+              <span>{new Intl.NumberFormat('en-US').format(hero.likes_count)} likes</span>
+              <span>{Math.max(1, Math.round(hero.duration_ms / 60000))} min</span>
+            </div>
+            <div class="mt-3">
+              <a
+                href={`/track/${hero.id}`}
+                class="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-[13px] font-semibold text-[var(--color-accent-ink)] transition hover:brightness-105"
+              >
+                <svg width="14" height="14" aria-hidden="true"><use href="#a-play"></use></svg>
+                Open track
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    )}
+
+    <RecentlyPlayed client:visible />
+
+    <Shelf title="Trending now" href="/charts" tracks={trendingItems.slice(0, 12)} label="Trending now" ranked={true} eager={true} />
+
+    {genreList.length > 0 && (
+      <section class="mb-10" aria-labelledby="genres-heading">
+        <div class="mb-3 flex items-baseline justify-between">
+          <h2 id="genres-heading" class="text-[19px] font-semibold tracking-[-0.01em]">Browse by genre</h2>
+          <a href="/genres" class="text-[12px] text-ink-2 transition hover:text-ink-0">All genres</a>
+        </div>
+        <ul class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+          {genreList.map((genre) => <li>
+              <a
+                href={`/genre/${genre.slug}`}
+                class="group flex min-h-[84px] flex-col justify-between rounded-[12px] border border-line bg-surface-2 p-3 transition hover:border-line-strong hover:bg-surface-3"
+              >
+                <span class="text-[14px] font-medium text-ink-0 group-hover:text-accent">{genre.name}</span>
+                <span class="line-clamp-2 text-[11px] leading-snug text-ink-2">{genre.blurb}</span>
+              </a>
+            </li>)}
+        </ul>
+      </section>
+    )}
+
+    <Shelf title="Lo-fi for long hours" href="/genre/lofi" tracks={lofiItems} label="Lo-fi for long hours" />
+    <Shelf title="House, all night" href="/genre/house" tracks={houseItems} label="House, all night" />
+
+    <section class="mt-12 rounded-[16px] border border-line bg-surface-1 p-6 sm:p-8" aria-labelledby="about-heading">
+      <h2 id="about-heading" class="text-[17px] font-semibold tracking-[-0.01em]">A player, not a platform</h2>
+      <div class="mt-3 grid gap-5 text-[13px] leading-relaxed text-ink-1 sm:grid-cols-2">
+        <p>
+          Auralis streams music that artists and labels publish publicly on SoundCloud. Every track page links
+          back to the original upload, and nothing is kept — audio is transcoded on demand for playback and
+          evicted afterwards.
+        </p>
+        <p>
+          Search is instant, seeking is exact, and the player keeps playing while you browse. Your likes,
+          playlists and history live in this browser and nowhere else. There is no account, because there is
+          nothing of yours for us to keep.
+        </p>
+      </div>
+      <div class="mt-4 flex flex-wrap gap-2 text-[12px]">
+        <a href="/genres" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Explore genres</a>
+        <a href="/recognize" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Identify a song</a>
+        <a href="/about" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">How it works</a>
+      </div>
+    </section>
+  </div>
+</Base>
+
+<script>
+  // Time-aware greeting: the server cannot know the visitor's clock.
+  const hour = new Date().getHours();
+  const greeting =
+    hour < 5 ? 'Still up?' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const node = document.getElementById('greeting');
+  if (node) node.textContent = greeting;
+</script>

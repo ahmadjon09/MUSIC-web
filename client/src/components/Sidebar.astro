@@ -1,0 +1,157 @@
+---
+/** Desktop rail: wordmark, search, primary nav, local playlists, legal footer. */
+import CommandSearch from '../islands/CommandSearch';
+
+interface Props {
+  current: string;
+}
+const { current } = Astro.props;
+
+const nav = [
+  { href: '/', label: 'Home', icon: 'home', match: (p: string) => p === '/' },
+  { href: '/search', label: 'Search', icon: 'search', match: (p: string) => p.startsWith('/search') },
+  { href: '/charts', label: 'Charts', icon: 'charts', match: (p: string) => p.startsWith('/charts') },
+  { href: '/genres', label: 'Genres', icon: 'spark', match: (p: string) => p.startsWith('/genre') },
+  { href: '/library', label: 'Library', icon: 'library', match: (p: string) => p.startsWith('/library') },
+  { href: '/recognize', label: 'Recognize', icon: 'mic', match: (p: string) => p.startsWith('/recognize') },
+];
+
+const path = current.split('?')[0].split('#')[0] || '/';
+---
+
+<aside
+  class="fixed inset-y-0 left-0 z-30 hidden w-[var(--sidebar-w)] flex-col border-r border-line bg-surface-1 lg:flex"
+  aria-label="Primary"
+>
+  <div class="px-4 pb-3 pt-5">
+    <a href="/" class="flex items-center gap-2.5 rounded-lg" aria-label="Auralis home">
+      <span class="grid h-8 w-8 place-items-center rounded-[9px] bg-accent text-[var(--color-accent-ink)]">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 14v-4M8.5 17V7M13 20V4M17.5 16V8M22 13v-2" />
+        </svg>
+      </span>
+      <span class="text-[16px] font-semibold tracking-[-0.01em]">Auralis</span>
+    </a>
+  </div>
+
+  <div class="px-3 pb-3">
+    <CommandSearch client:load />
+  </div>
+
+  <nav class="px-2" aria-label="Main">
+    <ul class="space-y-0.5">
+      {
+        nav.map((item) => {
+          const active = item.match(path);
+          return (
+            <li>
+              <a
+                href={item.href}
+                aria-current={active ? 'page' : undefined}
+                class:list={[
+                  'flex items-center gap-3 rounded-[9px] px-3 py-2 text-[13.5px] transition',
+                  active ? 'bg-surface-2 font-medium text-ink-0' : 'text-ink-1 hover:bg-surface-2 hover:text-ink-0',
+                ]}
+              >
+                <span class:list={[active ? 'text-accent' : 'text-ink-2']}>
+                  <svg width="18" height="18" aria-hidden="true"><use href={`#a-${item.icon}`} /></svg>
+                </span>
+                {item.label}
+                {active && <span class="ml-auto h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />}
+              </a>
+            </li>
+          );
+        })
+      }
+    </ul>
+  </nav>
+
+  <div class="mx-4 my-4 h-px bg-line" role="presentation"></div>
+
+  <div class="min-h-0 flex-1 overflow-y-auto px-2" data-sidebar-playlists>
+    <div class="flex items-center justify-between px-3 pb-1.5">
+      <p class="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">Your playlists</p>
+      <a href="/library#playlists" class="rounded p-1 text-ink-2 transition hover:bg-surface-2 hover:text-ink-0" aria-label="Manage playlists">
+        <svg width="14" height="14" aria-hidden="true"><use href="#a-plus" /></svg>
+      </a>
+    </div>
+    <ul id="sidebar-playlist-list" class="space-y-0.5 text-[13px] text-ink-1">
+      <li class="px-3 py-1.5 text-[12px] text-ink-2" data-empty-hint>Playlists you create appear here.</li>
+    </ul>
+  </div>
+
+  <div class="border-t border-line px-4 py-3">
+    <div class="mb-2 flex items-center gap-2 text-[11px] text-ink-2">
+      <span
+        id="api-status-dot"
+        class="h-1.5 w-1.5 rounded-full bg-ink-2"
+        aria-hidden="true"></span>
+      <span id="api-status-text">Checking API…</span>
+    </div>
+    <nav class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-2" aria-label="Legal">
+      <a href="/about" class="hover:text-ink-0">About</a>
+      <a href="/privacy" class="hover:text-ink-0">Privacy</a>
+      <a href="/terms" class="hover:text-ink-0">Terms</a>
+      <a href="/dmca" class="hover:text-ink-0">DMCA</a>
+      <a href="/design" class="hover:text-ink-0">Design</a>
+    </nav>
+    <p class="mt-2 text-[10.5px] leading-relaxed text-ink-2">
+      Audio by its creators on SoundCloud. Stream only.
+    </p>
+  </div>
+</aside>
+
+<script>
+  // Sidebar is server-rendered; playlists and the status dot are filled in once
+  // the stores hydrate. Tiny script, no framework, no hydration cost.
+  import { useLibrary } from '../stores/library';
+  import { api } from '../lib/api';
+
+  function paintPlaylists() {
+    const list = document.getElementById('sidebar-playlist-list');
+    if (!list) return;
+    const { playlists } = useLibrary.getState();
+    if (playlists.length === 0) return;
+    list.innerHTML = '';
+    for (const playlist of playlists.slice(0, 12)) {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = `/library#playlist-${playlist.id}`;
+      a.className = 'flex items-center gap-2.5 rounded-[8px] px-3 py-1.5 text-ink-1 hover:bg-surface-2 hover:text-ink-0';
+      a.innerHTML = `<svg width="14" height="14" aria-hidden="true" class="text-ink-2"><use href="#a-library"/></svg><span class="truncate"></span><span class="ml-auto text-[10.5px] text-ink-2 nums">${playlist.trackIds.length}</span>`;
+      a.querySelector('span')!.textContent = playlist.name;
+      li.appendChild(a);
+      list.appendChild(li);
+    }
+  }
+
+  function markStatus(state: 'ok' | 'degraded' | 'down' | 'checking') {
+    const dot = document.getElementById('api-status-dot');
+    const text = document.getElementById('api-status-text');
+    if (!dot || !text) return;
+    const colours: Record<string, string> = {
+      ok: 'var(--color-ok)',
+      degraded: '#d9a13b',
+      down: 'var(--color-danger)',
+      checking: 'var(--color-ink-2)',
+    };
+    const labels: Record<string, string> = {
+      ok: 'API online',
+      degraded: 'API degraded',
+      down: 'API offline',
+      checking: 'Checking API…',
+    };
+    dot.style.background = colours[state];
+    text.textContent = labels[state];
+  }
+
+  useLibrary.getState().hydrate();
+  paintPlaylists();
+  useLibrary.subscribe(paintPlaylists);
+
+  markStatus('checking');
+  api
+    .health()
+    .then((health) => markStatus(health.status === 'ok' ? 'ok' : 'degraded'))
+    .catch(() => markStatus('down'));
+</script>

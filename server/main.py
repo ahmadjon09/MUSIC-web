@@ -1,0 +1,46 @@
+"""Entrypoint for the Hugging Face Space (Gradio SDK).
+
+The Space calls ``main.py`` (``app_file`` in README.md). Everything real lives in
+``app.py``; this file only makes the launch explicit so the Space's port, host and
+proxy headers are fixed in one readable place instead of inheriting whatever the
+relauncher decides.
+
+Why not ``gr.Blocks.launch()``: that would start a second HTTP server and let
+Gradio pick its own port, which is how a Space ends up advertising 7860 while a
+stale process still owns it. One server, one port, one owner.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+
+import uvicorn
+
+from app import app
+from src.core.config import get_settings
+from src.core.process_control import pick_port
+
+log = logging.getLogger("auralis.main")
+
+# The Space's `app_port`; overridable for a forwarded local session.
+PORT = pick_port(int(os.environ.get("PORT", get_settings().port)))
+
+
+def main() -> None:
+    if PORT != int(os.environ.get("PORT", get_settings().port)):
+        log.warning("requested port was busy; serving on %s instead", PORT)
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=PORT,
+        log_level=os.environ.get("LOG_LEVEL", "info").lower(),
+        proxy_headers=True,
+        forwarded_allow_ips="*",
+        timeout_keep_alive=30,
+        access_log=False,  # request logging is handled by RequestContextMiddleware
+    )
+
+
+if __name__ == "__main__":
+    main()

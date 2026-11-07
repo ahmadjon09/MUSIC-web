@@ -1,0 +1,254 @@
+"""Streaming proxy with full HTTP Range support, plus the recognition endpoint."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response, StreamingResponse
+
+from ..core.errors import InvalidRequest, Overloaded, RateLimited, StreamLinkInvalid, UpstreamError
+from ..core.security import verify_stream_link
+from ..models.schemas import RecognitionResponse, RecognitionResult, Track
+from ..services.soundcloud import validate_id
+from .deps import ClientDep, ServicesDep, require_origin_header
+
+log = logging.getLogger("auralis.stream")
+
+router = APIRouter(dependencies=[Depends(require_origin_header)])
+
+_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+def parse_range(header: str | None, size: int | None) -> tuple[int, int | None] | None:
+    """Parse a single byte range into (start, end_inclusive|None).
+
+    Returns ``None`` for an unparseable/unsatisfiable range so the caller can
+    answer 416. Multi-range requests are treated as unsatisfiable (serving the
+    whole file is also allowed by RFC 9110, but a 416 is simpler and correct for
+    a media element that never sends them).
+    """
+    if not header:
+        return None
+    match = _RANGE_RE.match(header.strip())
+    if not match:
+        return None
+    start_raw, end_raw = match.group(1), match.group(2)
+    if start_raw == "" and end_raw == "":
+        return None
+    if start_raw == "":
+        try:
+            suffix = int(end_raw)
+        except ValueError:
+            return None
+        if size is None or suffix <= 0:
+            return None
+        return max(0, size - suffix), size - 1
+    try:
+        start = int(start_raw)
+    except ValueError:
+        return None
+    if size is not None and start >= size:
+        return None
+    end: int | None = None
+    if end_raw != "":
+        try:
+            end = int(end_raw)
+        except ValueError:
+            return None
+        if end < start:
+            return None
+    return start, end
+
+
+@router.get("/stream/{track_id}")
+async def stream(
+    request: Request,
+    services: ServicesDep,
+    track_id: str,
+    s: str = "",
+    exp: str = "",
+    sig: str = "",
+) -> Response:
+    """Serve MP3 bytes for a track, honouring Range.
+
+    Authorisation is the signed link itself: ``sig`` covers track id, session id
+    and expiry, so the URL cannot be edited, shared beyond its expiry, or reused
+    after the session ends. ``<audio>`` cannot send custom headers, which is why
+    this endpoint does not use the session header like the JSON endpoints do.
+    """
+    track_id = validate_id(track_id)
+    verify_stream_link(services.settings, track_id, s, exp, sig)
+
+    if services.settings.require_session and s not in services.sessions._sessions:  # noqa: SLF001
+        raise StreamLinkInvalid("Stream link belongs to an ended session.")
+
+    link_key = s or "open"
+    if not services.stream_concurrency.acquire(link_key):
+        raise RateLimited(5, "Too many simultaneous streams. Close one player first.")
+
+    handed_off = False
+    try:
+        services.stream_limiter.check(f"stream:{link_key}", cost=0.2)
+
+        entry = services.audio.stat(track_id)
+        if entry is None:
+            resolved = await services.soundcloud.resolve_stream(track_id)
+            duration = 0
+            if resolved.get("duration_ms"):
+                duration = int(resolved["duration_ms"])
+            else:
+                try:
+                    duration = int((await services.soundcloud.get_track(track_id)).get("duration_ms") or 0)
+                except Exception:  # noqa: BLE001 - duration is a nicety, not a requirement
+                    duration = 0
+            entry = await services.audio.ensure(
+                track_id, resolved["hls_url"], resolved["http_headers"], duration
+            )
+
+        # Wait for the first encoded frames. A track still queued behind the
+        # transcode semaphore fails fast with 503 + Retry-After rather than
+        # holding the connection open and pretending to stream.
+        guard = asyncio.get_running_loop().time() + services.settings.stream_wait_seconds
+        while entry.current_size() < 16_384 and entry.state in ("queued", "transcoding"):
+            if asyncio.get_running_loop().time() > guard:
+                break
+            await asyncio.sleep(0.02)
+
+        if entry.state == "error":
+            raise UpstreamError("Audio preparation failed for this track.")
+        if entry.current_size() == 0:
+            raise Overloaded(3)
+
+        is_ready = entry.ready
+        total = entry.total_bytes if is_ready else services.audio._estimated_total(entry)  # noqa: SLF001
+        range_header = request.headers.get("range")
+        available = entry.current_size()
+
+        headers: dict[str, str] = {
+            "Content-Type": "audio/mpeg",
+            "Accept-Ranges": "bytes",
+            "Content-Disposition": "inline",
+            "X-Content-Type-Options": "nosniff",
+        }
+
+        if is_ready:
+            # Complete file: exact lengths, exact ranges, immutable-ish caching.
+            if range_header:
+                parsed = parse_range(range_header, total)
+                if parsed is None:
+                    return Response(
+                        status_code=416,
+                        headers={"Content-Range": f"bytes */{total}", "Accept-Ranges": "bytes"},
+                    )
+                start, end = parsed
+                if end is None or end >= total:
+                    end = total - 1
+                status = 206
+                headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+            else:
+                start, end = 0, total - 1
+                status = 200
+            headers["Content-Length"] = str(end - start + 1)
+            headers["Cache-Control"] = "private, max-age=300"
+            body = services.audio.stream_range(track_id, start, end if end < total - 1 else None)
+        else:
+            # Still transcoding. Never advertise bytes that do not exist yet —
+            # a short Content-Length would truncate the response, a long one
+            # would break HTTP framing. Serve exactly what is on disk.
+            if range_header:
+                parsed = parse_range(range_header, None)
+                if parsed is None:
+                    return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
+                start, requested_end = parsed
+                deadline = asyncio.get_running_loop().time() + services.settings.stream_wait_seconds
+                while entry.current_size() <= start and entry.state == "transcoding":
+                    if asyncio.get_running_loop().time() > deadline:
+                        return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
+                    await asyncio.sleep(0.02)
+                available = entry.current_size()
+                if available <= start:
+                    return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
+                end = available - 1 if requested_end is None else min(requested_end, available - 1)
+                status = 206
+                headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+            else:
+                start, end = 0, available - 1
+                status = 200
+            headers["Content-Length"] = str(end - start + 1)
+            headers["Cache-Control"] = "no-store"
+            body = services.audio.stream_range(track_id, start, end)
+        handed_off = True
+
+        async def _wrapped() -> Any:
+            try:
+                async for chunk in body:
+                    yield chunk
+            finally:
+                services.stream_concurrency.release(link_key)
+
+        return StreamingResponse(_wrapped(), status_code=status, headers=headers, media_type="audio/mpeg")
+    finally:
+        if not handed_off:
+            services.stream_concurrency.release(link_key)
+
+
+@router.get("/stream/{track_id}/status", response_model=dict)
+async def stream_status(services: ServicesDep, track_id: str) -> dict[str, Any]:
+    """Cheap readiness probe used by the player's buffering UI."""
+    track_id = validate_id(track_id)
+    entry = services.audio.peek(track_id)
+    if entry is None:
+        return {"state": "absent", "available_bytes": 0, "total_bytes": 0}
+    return {
+        "state": entry.state,
+        "available_bytes": entry.current_size(),
+        "total_bytes": entry.total_bytes or services.audio._estimated_total(entry),  # noqa: SLF001
+    }
+
+
+@router.post("/recognize", response_model=RecognitionResponse)
+async def recognize(
+    request: Request,
+    services: ServicesDep,
+    client: ClientDep,
+) -> RecognitionResponse:
+    """Identify a short clip and map the match back onto SoundCloud."""
+    session = client.session
+
+    ctype = request.headers.get("content-type", "application/octet-stream")
+    declared = int(request.headers.get("content-length") or 0)
+    if declared > services.settings.recognize_max_bytes:
+        raise InvalidRequest("That clip is too large. Record 8–10 seconds.")
+
+    services.recognize_limiter.check(f"sid:{session.sid}")
+    services.recognize_limiter.check(f"ip:{session.fingerprint[:12]}", cost=0.5)
+
+    body = await request.body()
+    if not body:
+        raise InvalidRequest("No audio was uploaded.")
+    if len(body) > services.settings.recognize_max_bytes:
+        raise InvalidRequest("That clip is too large. Record 8–10 seconds.")
+
+    outcome = await services.recognizer.identify(body, ctype)
+    if not outcome["matched"]:
+        return RecognitionResponse(matched=False, elapsed_ms=int(outcome.get("elapsed_ms", 0)))
+
+    result = RecognitionResult(**outcome["result"])
+    query = " ".join(part for part in [result.artist, result.title] if part)
+    matches: list[Track] = []
+    try:
+        items, _cursor, _total = await services.soundcloud.search_tracks(query, limit=6)
+        matches = [Track(**item) for item in items if item.get("playable", True)][:4]
+    except Exception:  # noqa: BLE001 - a catalogue hiccup must not fail recognition
+        log.warning("soundcloud mapping failed", extra={"extra_fields": {"q": query[:60]}})
+
+    return RecognitionResponse(
+        matched=True,
+        elapsed_ms=int(outcome.get("elapsed_ms", 0)),
+        result=result,
+        soundcloud_matches=matches,
+    )

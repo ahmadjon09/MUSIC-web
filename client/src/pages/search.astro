@@ -1,0 +1,229 @@
+---
+/**
+ * Search results. The query lives in the URL, so every result set is a real,
+ * shareable, indexable page — no client-side-only rendering.
+ */
+import Base from '../layouts/Base.astro';
+import Shelf from '../components/Shelf.astro';
+import TrackRow from '../components/TrackRow.astro';
+import EmptyState from '../components/EmptyState.astro';
+import { serverApi } from '../lib/server-api';
+import { breadcrumbNode } from '../lib/seo';
+import { formatCount } from '../lib/format';
+import type { Artist, Playlist } from '../lib/types';
+
+const params = Astro.url.searchParams;
+const query = (params.get('q') ?? '').trim().slice(0, 120);
+const type = (params.get('type') ?? 'tracks') as 'tracks' | 'artists' | 'playlists';
+const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace(/\/$/, '');
+
+const [trackResult, artistResult, playlistResult] = query
+  ? await Promise.all([
+      serverApi.searchTracks(query, 30),
+      serverApi.searchArtists(query, 8),
+      serverApi.searchPlaylists(query, 8),
+    ])
+  : [{ items: [], next_cursor: null }, { items: [], next_cursor: null }, { items: [], next_cursor: null }];
+
+const tracks = trackResult.items;
+const artists = artistResult.items as Artist[];
+const playlists = playlistResult.items as Playlist[];
+const contextIds = tracks.map((track) => track.id);
+const total = tracks.length + artists.length + playlists.length;
+
+const empty = query.length > 0 && total === 0;
+const jsonLd = query
+  ? [
+      breadcrumbNode(site, [
+        { name: 'Home', path: '/' },
+        { name: 'Search', path: '/search' },
+        { name: query, path: `/search?q=${encodeURIComponent(query)}` },
+      ]),
+    ]
+  : [breadcrumbNode(site, [{ name: 'Home', path: '/' }, { name: 'Search', path: '/search' }])];
+
+const tabs = [
+  { key: 'tracks', label: 'Tracks', count: tracks.length },
+  { key: 'artists', label: 'Artists', count: artists.length },
+  { key: 'playlists', label: 'Playlists', count: playlists.length },
+] as const;
+
+const queryHref = (nextType: string) =>
+  `/search?q=${encodeURIComponent(query)}${nextType === 'tracks' ? '' : `&type=${nextType}`}`;
+---
+
+<Base
+  title={query ? `“${query}” — search results` : 'Search music'}
+  description={query ? `Tracks, artists and playlists matching “${query}” on Auralis.` : 'Search the SoundCloud catalogue: tracks, artists and playlists, streamable instantly with no account.'}
+  canonicalPath={query ? `/search?q=${encodeURIComponent(query)}` : '/search'}
+  noindex={Boolean(query)}
+  jsonLd={jsonLd}
+>
+  <div class="mx-auto max-w-[1600px] px-4 pb-10 pt-6 sm:px-6 lg:px-8">
+    <form action="/search" method="get" role="search" class="mb-6">
+      <label for="q" class="mb-1.5 block text-[11px] uppercase tracking-[0.14em] text-ink-2">Search</label>
+      <div class="flex gap-2">
+        <div class="relative flex-1">
+          <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-2">
+            <svg width="15" height="15" aria-hidden="true"><use href="#a-search" /></svg>
+          </span>
+          <input
+            id="q"
+            name="q"
+            type="search"
+            value={query}
+            placeholder="Track, artist or playlist"
+            autocomplete="off"
+            enterkeyhint="search"
+            class="h-11 w-full rounded-[10px] border border-line bg-surface-1 pl-9 pr-3 text-[14px] text-ink-0 placeholder:text-ink-2 focus:border-line-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          />
+        </div>
+        <button
+          type="submit"
+          class="h-11 shrink-0 rounded-[10px] bg-accent px-5 text-[13.5px] font-semibold text-[var(--color-accent-ink)] transition hover:brightness-105"
+        >
+          Search
+        </button>
+      </div>
+      <p class="mt-1.5 text-[11.5px] text-ink-2">
+        Results come straight from SoundCloud. Press <kbd class="rounded border border-line px-1 text-[10.5px]">⌘K</kbd>
+        anywhere for the quick palette.
+      </p>
+    </form>
+
+    {
+      !query ? (
+        <section class="mt-10">
+          <h1 class="text-[22px] font-semibold tracking-[-0.02em]">Find something to play</h1>
+          <p class="mt-1.5 max-w-[60ch] text-[13px] leading-relaxed text-ink-1">
+            Search covers the public SoundCloud catalogue: millions of independent uploads, mixes and edits. Try a
+            genre, a mood, or an artist name.
+          </p>
+          <ul class="mt-5 flex flex-wrap gap-2 text-[12.5px]">
+            {['lo-fi', 'house', 'ambient', 'hip-hop', 'jazz', 'techno', 'soul', 'drum and bass'].map((seed) => (
+              <li>
+                <a
+                  href={`/search?q=${encodeURIComponent(seed)}`}
+                  class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0"
+                >
+                  {seed}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : empty ? (
+        <EmptyState
+          title={`Nothing matched “${query}”`}
+          body="SoundCloud returned no results for that. Check the spelling, try fewer words, or browse a genre instead."
+          actionLabel="Browse genres"
+          actionHref="/genres"
+        />
+      ) : (
+        <>
+          <div class="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+            <h1 class="text-[20px] font-semibold tracking-[-0.02em]">
+              Results for “{query}”
+              <span class="ml-1.5 text-[13px] font-normal text-ink-2 nums">{total} found</span>
+            </h1>
+            <nav aria-label="Result type" class="flex gap-1.5">
+              {tabs.map((tab) => (
+                <a
+                  href={queryHref(tab.key)}
+                  aria-current={type === tab.key ? 'page' : undefined}
+                  class:list={[
+                    'rounded-full border px-3 py-1.5 text-[12px] transition',
+                    type === tab.key
+                      ? 'border-accent/40 bg-accent/10 text-accent'
+                      : 'border-line text-ink-1 hover:border-line-strong hover:text-ink-0',
+                  ]}
+                >
+                  {tab.label} <span class="nums text-ink-2">{tab.count}</span>
+                </a>
+              ))}
+            </nav>
+          </div>
+
+          {tracks.length > 0 && (
+            <ol class="mb-9 overflow-hidden rounded-[12px] border border-line bg-surface-1">
+              {tracks.map((track, index) => (
+                <TrackRow
+                  track={track}
+                  index={index}
+                  contextIds={contextIds}
+                  contextLabel={`Search: ${query}`}
+                  contextHref={`/search?q=${encodeURIComponent(query)}`}
+                />
+              ))}
+            </ol>
+          )}
+
+          {artists.length > 0 && (
+            <section class="mb-9" aria-labelledby="artists-heading">
+              <h2 id="artists-heading" class="mb-3 text-[17px] font-semibold tracking-[-0.01em]">Artists</h2>
+              <ul class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+                {artists.map((artist) => (
+                  <li>
+                    <a
+                      href={`/artist/${artist.id}-${artist.permalink || 'artist'}`}
+                      class="group flex items-center gap-3 rounded-[12px] border border-line bg-surface-1 p-2.5 transition hover:border-line-strong hover:bg-surface-2"
+                    >
+                      {artist.avatar_url ? (
+                        <img
+                          src={artist.avatar_url}
+                          alt=""
+                          width="48"
+                          height="48"
+                          loading="lazy"
+                          class="h-12 w-12 shrink-0 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span class="h-12 w-12 shrink-0 rounded-full bg-surface-3" />
+                      )}
+                      <span class="min-w-0">
+                        <span class="block truncate text-[13.5px] text-ink-0 group-hover:text-accent">{artist.username}</span>
+                        <span class="block truncate text-[11.5px] text-ink-2 nums">
+                          {formatCount(artist.followers_count)} followers
+                        </span>
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {playlists.length > 0 && (
+            <section aria-labelledby="playlists-heading">
+              <h2 id="playlists-heading" class="mb-3 text-[17px] font-semibold tracking-[-0.01em]">Playlists and albums</h2>
+              <ul class="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                {playlists.map((playlist) => (
+                  <li>
+                    <div class="group">
+                      <div class="relative mb-2.5 aspect-square overflow-hidden rounded-[12px] bg-surface-3">
+                        {playlist.artwork ? (
+                          <img
+                            src={playlist.artwork}
+                            alt=""
+                            width="320"
+                            height="320"
+                            loading="lazy"
+                            class="h-full w-full object-cover"
+                          />
+                        ) : null}
+                      </div>
+                      <p class="line-clamp-2 text-[13px] font-medium leading-snug text-ink-0">{playlist.title}</p>
+                      <p class="mt-0.5 truncate text-[11.5px] text-ink-2">
+                        {playlist.artist.username} · {playlist.track_count} tracks
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      )
+    }
+  </div>
+</Base>

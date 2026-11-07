@@ -1,0 +1,64 @@
+---
+/**
+ * Auralis Icon Set — 22 icons on a 24px grid, 1.75px stroke, round caps.
+ * Rendered once as an inline symbol sprite: no icon font, no network request,
+ * no emoji, and every icon is a plain <svg><use href="#a-…"/></svg> at the call site.
+ */
+interface Props {
+  size?: number;
+}
+const { size = 22 } = Astro.props;
+---
+
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="1.75"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+  focusable="false"
+  style="position:absolute;width:0;height:0;overflow:hidden"
+>
+  <symbol id="a-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z" /></symbol>
+  <symbol id="a-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></symbol>
+  <symbol id="a-charts" viewBox="0 0 24 24"><path d="M4 19V9M9.5 19V5M15 19v-7M20.5 19v-4" /></symbol>
+  <symbol id="a-library" viewBox="0 0 24 24"><path d="M5 4v16M10 4v16M14.5 4.6l4.3 15.1" /></symbol>
+  <symbol id="a-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></symbol>
+  <symbol id="a-play" viewBox="0 0 24 24"><path d="M7.5 5.2v13.6a.8.8 0 0 0 1.22.68l10.6-6.8a.8.8 0 0 0 0-1.36L8.72 4.52a.8.8 0 0 0-1.22.68z" fill="currentColor" stroke="none" /></symbol>
+  <symbol id="a-pause" viewBox="0 0 24 24"><rect x="6.5" y="4.5" width="3.6" height="15" rx="1.1" fill="currentColor" stroke="none" /><rect x="13.9" y="4.5" width="3.6" height="15" rx="1.1" fill="currentColor" stroke="none" /></symbol>
+  <symbol id="a-prev" viewBox="0 0 24 24"><path d="M18.5 6.3v11.4a.7.7 0 0 1-1.07.6l-8.4-5.7a.7.7 0 0 1 0-1.2l8.4-5.7a.7.7 0 0 1 1.07.6z" fill="currentColor" stroke="none" /><rect x="4.5" y="5.5" width="2.4" height="13" rx="1" fill="currentColor" stroke="none" /></symbol>
+  <symbol id="a-next" viewBox="0 0 24 24"><path d="M5.5 6.3v11.4a.7.7 0 0 0 1.07.6l8.4-5.7a.7.7 0 0 0 0-1.2L6.57 5.7a.7.7 0 0 0-1.07.6z" fill="currentColor" stroke="none" /><rect x="17.1" y="5.5" width="2.4" height="13" rx="1" fill="currentColor" stroke="none" /></symbol>
+  <symbol id="a-shuffle" viewBox="0 0 24 24"><path d="M17 4.5 20 7l-3 2.5M17 14.5 20 17l-3 2.5" /><path d="M4 7h3.2c1.4 0 2.2.7 3 1.9l4.2 6.2c.8 1.2 1.6 1.9 3 1.9H20M20 7h-2.6c-1.4 0-2.2.7-3 1.9L13 11M4 17h3.2c1.4 0 2.2-.7 3-1.9" /></symbol>
+  <symbol id="a-repeat" viewBox="0 0 24 24"><path d="M17 3.5 20.5 7 17 10.5" /><path d="M20.5 7H7a3.5 3.5 0 0 0-3.5 3.5V12" /><path d="M7 20.5 3.5 17 7 13.5" /><path d="M3.5 17H17a3.5 3.5 0 0 0 3.5-3.5V12" /></symbol>
+  <symbol id="a-repeat-one" viewBox="0 0 24 24"><path d="M17 3.5 20.5 7 17 10.5" /><path d="M20.5 7H7a3.5 3.5 0 0 0-3.5 3.5V12" /><path d="M7 20.5 3.5 17 7 13.5" /><path d="M3.5 17H17a3.5 3.5 0 0 0 3.5-3.5V12" /><path d="M11 10.6l1.4-.8V15" stroke-width="1.6" /></symbol>
+  <symbol id="a-heart" viewBox="0 0 24 24"><path d="M12 20.2s-7.6-4.6-7.6-9.8a4.3 4.3 0 0 1 7.6-2.7 4.3 4.3 0 0 1 7.6 2.7c0 5.2-7.6 9.8-7.6 9.8z" /></symbol>
+  <symbol id="a-heart-filled" viewBox="0 0 24 24"><path d="M12 20.2s-7.6-4.6-7.6-9.8a4.3 4.3 0 0 1 7.6-2.7 4.3 4.3 0 0 1 7.6 2.7c0 5.2-7.6 9.8-7.6 9.8z" fill="currentColor" stroke="none" /></symbol>
+  <symbol id="a-queue" viewBox="0 0 24 24"><path d="M4 6.5h11M4 12h11M4 17.5h7" /><path d="M18.5 10.5v7.2" /><circle cx="17" cy="18.4" r="1.7" fill="currentColor" stroke="none" /></symbol>
+  <symbol id="a-volume" viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4z" /><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.6a7.6 7.6 0 0 1 0 10.8" /></symbol>
+  <symbol id="a-volume-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4z" /><path d="m16 9.5 5 5M21 9.5l-5 5" /></symbol>
+  <symbol id="a-lyrics" viewBox="0 0 24 24"><path d="M4 6.5h10M4 12h7M4 17.5h9" /><path d="M17.5 6v9.4" /><circle cx="16.2" cy="16.6" r="1.6" fill="currentColor" stroke="none" /></symbol>
+  <symbol id="a-expand" viewBox="0 0 24 24"><path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" /></symbol>
+  <symbol id="a-collapse" viewBox="0 0 24 24"><path d="M4.5 9H9V4.5M19.5 9H15V4.5M4.5 15H9v4.5M19.5 15H15v4.5" /></symbol>
+  <symbol id="a-chevron-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6" /></symbol>
+  <symbol id="a-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6" /></symbol>
+  <symbol id="a-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+  <symbol id="a-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+  <symbol id="a-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.5 7V5.2c0-.66.54-1.2 1.2-1.2h2.6c.66 0 1.2.54 1.2 1.2V7M7 7l.8 12.1c.04.5.46.9.96.9h6.48c.5 0 .92-.4.96-.9L17 7" /></symbol>
+  <symbol id="a-grip" viewBox="0 0 24 24"><circle cx="9" cy="7" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="7" r="1.2" fill="currentColor" stroke="none" /><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none" /><circle cx="9" cy="17" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="17" r="1.2" fill="currentColor" stroke="none" /></symbol>
+  <symbol id="a-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></symbol>
+  <symbol id="a-headphones" viewBox="0 0 24 24"><path d="M4.5 15v-3a7.5 7.5 0 0 1 15 0v3" /><rect x="3" y="14" width="4" height="6" rx="1.6" /><rect x="17" y="14" width="4" height="6" rx="1.6" /></symbol>
+  <symbol id="a-download" viewBox="0 0 24 24"><path d="M12 4.5v10M8 11l4 4 4-4M5 19.5h14" /></symbol>
+  <symbol id="a-upload" viewBox="0 0 24 24"><path d="M12 15.5v-10M8 9l4-4 4 4M5 19.5h14" /></symbol>
+  <symbol id="a-external" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-7.2 7.2" /><path d="M17 14.5V18a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 5 18V9a1.5 1.5 0 0 1 1.5-1.5H10" /></symbol>
+  <symbol id="a-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7" /></symbol>
+  <symbol id="a-alert" viewBox="0 0 24 24"><path d="M12 4.5 21 19.5H3z" /><path d="M12 10v4.5M12 17.2v.1" /></symbol>
+  <symbol id="a-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 11v5.5M12 8v.1" /></symbol>
+  <symbol id="a-queue-add" viewBox="0 0 24 24"><path d="M4 6.5h10M4 12h6M4 17.5h6" /><path d="M17.5 10.5v6M14.5 13.5h6" /></symbol>
+  <symbol id="a-spinner" viewBox="0 0 24 24"><path d="M12 4.5a7.5 7.5 0 1 1-7.5 7.5" stroke-width="2.2" /></symbol>
+  <symbol id="a-spark" viewBox="0 0 24 24"><path d="M12 4.5v4M12 15.5v4M4.5 12h4M15.5 12h4M6.9 6.9l2.5 2.5M14.6 14.6l2.5 2.5M17.1 6.9l-2.5 2.5M9.4 14.6l-2.5 2.5" /></symbol>
+</svg>

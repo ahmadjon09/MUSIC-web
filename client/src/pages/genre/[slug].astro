@@ -1,0 +1,82 @@
+---
+/** One genre: a live list, ranked by engagement, with the query shown honestly. */
+import Base from '../../layouts/Base.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import Shelf from '../../components/Shelf.astro';
+import EmptyState from '../../components/EmptyState.astro';
+import { serverApi } from '../../lib/server-api';
+import { breadcrumbNode, collectionPageNode } from '../../lib/seo';
+import type { Genre } from '../../lib/types';
+
+const { slug = '' } = Astro.params;
+const [genres, result] = await Promise.all([serverApi.genres(), serverApi.genre(slug, 40)]);
+const genre = (genres as Genre[]).find((item) => item.slug === slug);
+
+if (!genre) {
+  return Astro.redirect('/404', 302);
+}
+
+const items = result.items;
+const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace(/\/$/, '');
+const title = `${genre.name} — listen to ${genre.name.toLowerCase()} now`;
+
+const jsonLd = [
+  collectionPageNode(site, genre.name, genre.blurb, `/genre/${genre.slug}`, items.slice(0, 20)),
+  breadcrumbNode(site, [
+    { name: 'Home', path: '/' },
+    { name: 'Genres', path: '/genres' },
+    { name: genre.name, path: `/genre/${genre.slug}` },
+  ]),
+];
+---
+
+<Base title={`${title} | Auralis`} description={genre.blurb} canonicalPath={`/genre/${genre.slug}`} jsonLd={jsonLd}>
+  <div class="mx-auto max-w-[1600px] px-4 pb-10 pt-6 sm:px-6 lg:px-8">
+    <nav aria-label="Breadcrumb" class="mb-3 text-[12px] text-ink-2">
+      <ol class="flex items-center gap-1.5">
+        <li><a href="/" class="hover:text-ink-0">Home</a></li>
+        <li aria-hidden="true">/</li>
+        <li><a href="/genres" class="hover:text-ink-0">Genres</a></li>
+        <li aria-hidden="true">/</li>
+        <li aria-current="page" class="text-ink-1">{genre.name}</li>
+      </ol>
+    </nav>
+
+    <PageHeader
+      eyebrow="Genre"
+      title={genre.name}
+      description={genre.blurb}
+    >
+      <aside class="flex flex-wrap gap-2 text-[12px]">
+        <a
+          href={`/search?q=${encodeURIComponent(genre.name)}`}
+          class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0"
+        >
+          Search “{genre.name}”
+        </a>
+        <a href="/genres" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">
+          Other genres
+        </a>
+      </aside>
+    </PageHeader>
+
+    {
+      items.length === 0 ? (
+        <EmptyState
+          title={`Nothing in ${genre.name} right now`}
+          body="The catalogue query came back empty. This is usually momentary — the same query is retried on every visit."
+          actionLabel="Try the charts"
+          actionHref="/charts"
+          icon="spark"
+        />
+      ) : (
+        <>
+          <Shelf title={`Top ${Math.min(12, items.length)} in ${genre.name}`} tracks={items.slice(0, 12)} label={`${genre.name} — top`} ranked={true} eager={true} />
+          {items.length > 12 && (
+            <Shelf title="More in this genre" tracks={items.slice(12)} label={`${genre.name} — more`} />
+          )}
+        </>
+      )
+    }
+  </div>
+</Base>

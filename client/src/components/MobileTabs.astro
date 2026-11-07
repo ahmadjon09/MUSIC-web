@@ -1,0 +1,44 @@
+---
+/** Bottom tab bar on phones: five destinations, 44px targets, safe-area aware. */
+interface Props {
+  current: string;
+}
+const { current } = Astro.props;
+const path = current.split('?')[0].split('#')[0] || '/';
+
+const tabs = [
+  { href: '/', label: 'Home', icon: 'home', match: (p: string) => p === '/' },
+  { href: '/search', label: 'Search', icon: 'search', match: (p: string) => p.startsWith('/search') },
+  { href: '/charts', label: 'Charts', icon: 'charts', match: (p: string) => p.startsWith('/charts') },
+  { href: '/library', label: 'Library', icon: 'library', match: (p: string) => p.startsWith('/library') },
+  { href: '/recognize', label: 'Recognize', icon: 'mic', match: (p: string) => p.startsWith('/recognize') },
+];
+---
+
+<nav
+  class="fixed inset-x-0 bottom-[var(--player-h)] z-30 border-t border-line bg-surface-1/95 backdrop-blur-md lg:hidden"
+  aria-label="Main"
+>
+  <ul class="grid grid-cols-5">
+    {
+      tabs.map((tab) => {
+        const active = tab.match(path);
+        return (
+          <li>
+            <a
+              href={tab.href}
+              aria-current={active ? 'page' : undefined}
+              class:list={[
+                'flex min-h-[52px] flex-col items-center justify-center gap-1 text-[10.5px] transition',
+                active ? 'text-accent' : 'text-ink-2',
+              ]}
+            >
+              <svg width="20" height="20" aria-hidden="true"><use href={`#a-${tab.icon}`} /></svg>
+              {tab.label}
+            </a>
+          </li>
+        );
+      })
+    }
+  </ul>
+</nav>

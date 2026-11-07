@@ -1,0 +1,41 @@
+---
+/** Shared frame for the legal pages: one readable column, dated, honest. */
+import Base from '../layouts/Base.astro';
+import { breadcrumbNode } from '../lib/seo';
+
+interface Props {
+  title: string;
+  intro: string;
+  path: string;
+  updated?: string;
+}
+const { title, intro, path, updated = '7 November 2026' } = Astro.props;
+const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace(/\/$/, '');
+const jsonLd = [
+  breadcrumbNode(site, [
+    { name: 'Home', path: '/' },
+    { name: title, path },
+  ]),
+];
+---
+<Base title={`${title} — Auralis`} description={intro} canonicalPath={path} jsonLd={jsonLd}>
+  <div class="mx-auto max-w-[760px] px-4 pb-14 pt-8 sm:px-6 lg:px-8">
+    <header class="mb-7 border-b border-line pb-5">
+      <p class="mb-1 text-[11px] uppercase tracking-[0.14em] text-ink-2">Legal</p>
+      <h1 class="text-[27px] font-semibold leading-tight tracking-[-0.025em] sm:text-[33px]">{title}</h1>
+      <p class="mt-2 text-[13.5px] leading-relaxed text-ink-1">{intro}</p>
+      <p class="mt-3 text-[11.5px] text-ink-2">Last updated {updated}</p>
+    </header>
+
+    <div class="space-y-6 [&_a]:text-accent [&_a:hover]:underline [&_h2]:text-[15.5px] [&_h2]:font-semibold [&_h2]:tracking-[-0.01em] [&_li]:text-[13.5px] [&_li]:leading-relaxed [&_li]:text-ink-1 [&_p]:text-[13.5px] [&_p]:leading-relaxed [&_p]:text-ink-1 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5">
+      <slot />
+    </div>
+
+    <nav class="mt-10 flex flex-wrap gap-2 border-t border-line pt-5 text-[12.5px]">
+      <a href="/about" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">About</a>
+      <a href="/privacy" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Privacy</a>
+      <a href="/terms" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Terms</a>
+      <a href="/dmca" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Copyright</a>
+    </nav>
+  </div>
+</Base>

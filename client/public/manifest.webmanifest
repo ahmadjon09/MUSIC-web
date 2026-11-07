@@ -1,0 +1,15 @@
+{
+  "name": "Auralis",
+  "short_name": "Auralis",
+  "description": "Stream independent music from SoundCloud. No account needed.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#12110f",
+  "theme_color": "#12110f",
+  "orientation": "any",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

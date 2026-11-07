@@ -1,0 +1,45 @@
+---
+import LegalPage from '../components/LegalPage.astro';
+---
+<LegalPage
+  title="Terms of use"
+  intro="A short, plain agreement: listen to public music, do not abuse the service, and understand what Auralis is not responsible for."
+  path="/terms"
+>
+  <h2>What you are using</h2>
+  <p>
+    Auralis is a listening client for music published publicly on SoundCloud. It is provided free of charge, as is,
+    with no warranty of availability or fitness for any particular purpose.
+  </p>
+
+  <h2>Your side of it</h2>
+  <ul>
+    <li>Do not use the service to download, redistribute or re-upload audio. Auralis streams; it does not offer downloads, and it does not authorise you to make any.</li>
+    <li>Do not attempt to bypass rate limits, session requirements, or the signed stream links.</li>
+    <li>Do not use automated scraping against this service. If you need catalogue data, use SoundCloud's own API under their terms.</li>
+    <li>Do not use the recognition feature to record people who have not consented to being recorded.</li>
+  </ul>
+
+  <h2>Music and rights</h2>
+  <p>
+    All audio and metadata belong to the artists, labels and uploaders who published them. Auralis claims no rights
+    over any of it and hosts no catalogue of its own. Every track page credits and links to the original upload.
+    Rights holders can request removal — see <a href="/dmca">Copyright</a>.
+  </p>
+
+  <h2>Availability</h2>
+  <p>
+    The service depends on SoundCloud's public endpoints remaining reachable. When they change or throttle access,
+    parts of Auralis will stop working until they are updated. There is no SLA, no uptime guarantee and no support
+    contract.
+  </p>
+
+  <h2>Liability</h2>
+  <p>
+    To the extent permitted by law, Auralis is not liable for indirect or consequential loss arising from use of the
+    service. Nothing here limits liability that cannot be limited by law.
+  </p>
+
+  <h2>Changes</h2>
+  <p>These terms may be updated as the service changes; the date above reflects the current version.</p>
+</LegalPage>
