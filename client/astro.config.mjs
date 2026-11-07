@@ -13,6 +13,11 @@ const cloudflare = useCloudflare
 /** @type {import('astro/config').AstroUserConfig} */
 const config = {
   output: 'server',
+  // The app keeps its API session in the browser (see src/lib/api.ts) and never
+  // uses Astro sessions. Disabling them stops the Cloudflare adapter from
+  // requiring/auto-provisioning a "SESSION" KV namespace at deploy time,
+  // which is a needless failure point for this app.
+  session: false,
   site: process.env.PUBLIC_SITE_URL || 'http://localhost:4321',
   adapter: cloudflare
     ? cloudflare({ imageService: 'passthrough' })

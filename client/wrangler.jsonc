@@ -1,0 +1,23 @@
+{
+  // Auralis web — Cloudflare Workers settings merged into the build.
+  //
+  // IMPORTANT: do not add "main"/"assets.directory" here. At build time the
+  // @astrojs/cloudflare adapter validates this file before any output exists
+  // and generates the real deploy config at dist/server/wrangler.json
+  // (main = entry.mjs next to it, assets = ../client). Deploy with:
+  //   npm run build:cf && npx wrangler deploy -c dist/server/wrangler.json
+  // (or just: npm run deploy:cf). This file only carries what the generated
+  // config should inherit: worker name, compat date/flags, vars.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "auralis-client",
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    // Public site origin for canonical/OG/sitemap URLs. Override in the
+    // Cloudflare dashboard if you use a custom domain.
+    "PUBLIC_SITE_URL": "https://auralis-client.example.workers.dev"
+  }
+}

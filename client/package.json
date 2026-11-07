@@ -11,7 +11,9 @@
     "check": "astro check",
     "lint": "eslint src --ext .ts,.tsx,.astro",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "deploy:cf": "npm run build:cf && wrangler deploy -c dist/server/wrangler.json",
+    "preview:cf": "npm run build:cf && wrangler dev -c dist/server/wrangler.json"
   },
   "dependencies": {
     "@astrojs/node": "11.1.11",
@@ -30,6 +32,10 @@
     "@types/react-dom": "19.3.0",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
-    "vitest": "4.1.12"
+    "vitest": "4.1.12",
+    "wrangler": "^4.158.0"
+  },
+  "engines": {
+    "node": ">=22.23.4"
   }
 }
