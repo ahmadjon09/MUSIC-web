@@ -5,10 +5,13 @@ Space'ga `PUBLIC_API_BASE=https://<space-host>` bilan ulanadi.
 
 ## 1. Space yaratish (bir marta)
 
-1. huggingface.co → **New Space** → SDK: **Docker** → **Blank** template.
+1. huggingface.co → **New Space** → SDK: **Gradio** → **Blank** template.
+   (ZeroGPU faqat Gradio SDK'da ishlaydi — `sdk: docker` bo'lsa
+   "ZeroGPU is only available on Gradio SDK" xatosi chiqadi.)
 2. Nom: masalan `auralis-api` → Space id: `<username>/auralis-api`.
-3. `server/README.md` dagi frontmatter (`sdk: docker`, `app_port: 7860`)
-   aynan shu Space uchun yozilgan — o'zgartirmang.
+3. `server/README.md` dagi frontmatter (`sdk: gradio`, `sdk_version`,
+   `app_file: app.py`) aynan shu Space uchun yozilgan — o'zgartirmang.
+4. Space build bo'lgach: **Space → Settings → Hardware → ZeroGPU** ni tanlang.
 
 ## 2. GitHub sozlamalari (bir marta)
 
