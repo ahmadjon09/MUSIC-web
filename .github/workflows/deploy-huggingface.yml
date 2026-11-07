@@ -1,0 +1,130 @@
+name: Deploy server to Hugging Face Space
+
+# Server-only deploy: `server/` *is* the Space repo (Docker SDK, port 7860,
+# frontmatter in server/README.md). This workflow tests it, then syncs that
+# folder to the Space and waits until /api/v1/healthz answers.
+#
+# Required repo configuration (Settings → Secrets and variables → Actions):
+#   Secrets:  HF_TOKEN        — HF access token with *write* role
+#                               (huggingface.co/settings/tokens)
+#   Variables: HF_SPACE_ID    — e.g. "your-name/auralis-api"
+# Optional:
+#   Variables: HF_SPACE_HOST  — override health-check host if the Space uses a
+#                               custom domain (default: <user>-<name>.hf.space)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/deploy-huggingface.yml"
+  workflow_dispatch:
+    inputs:
+      space_id:
+        description: "HF Space id (user/name). Blank = use HF_SPACE_ID variable"
+        required: false
+        type: string
+
+concurrency:
+  group: deploy-huggingface
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  HF_SPACE_ID: ${{ inputs.space_id || vars.HF_SPACE_ID }}
+
+jobs:
+  test:
+    name: Test server
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            server/requirements.txt
+            server/requirements-dev.txt
+      - name: Install ffmpeg (runtime parity with the Space image)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest tests/ -q
+
+  deploy:
+    name: Sync server/ → HF Space
+    needs: test
+    runs-on: ubuntu-latest
+    environment: huggingface
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate configuration
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "${HF_TOKEN:-}" ] || { echo "::error::Secret HF_TOKEN is missing (HF token with write role)."; exit 1; }
+          [ -n "${HF_SPACE_ID:-}" ] || { echo "::error::Variable HF_SPACE_ID is missing (e.g. your-name/auralis-api) or pass space_id on manual run."; exit 1; }
+          case "$HF_SPACE_ID" in */*) ;; *) echo "::error::HF_SPACE_ID must look like 'user/space-name'"; exit 1;; esac
+
+      - name: Checkout the Space repo
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 "https://oauth2:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE_ID}" space
+          git -C space config user.name "github-actions[bot]"
+          git -C space config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Sync server/ into the Space
+        run: |
+          set -euo pipefail
+          rsync -a --delete \
+            --exclude '.git/' --exclude '__pycache__/' --exclude '.pytest_cache/' \
+            --exclude '.venv/' --exclude '*.pyc' --exclude 'tests/' \
+            server/ space/
+          # Never let a stray .gitignore/.dockerignore drop the app entrypoints.
+          ls space/main.py space/app.py space/Dockerfile space/requirements.txt space/README.md
+
+      - name: Commit & push (no-op when unchanged)
+        id: push
+        run: |
+          set -euo pipefail
+          cd space
+          git add -A
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Space already up to date — nothing to push."
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          git commit -m "deploy: ${GITHUB_SHA::7} (${GITHUB_REF_NAME})"
+          git push origin HEAD:main
+
+      - name: Wait for the Space to become healthy
+        if: steps.push.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          host="${{ vars.HF_SPACE_HOST }}"
+          if [ -z "$host" ]; then
+            host="$(echo "$HF_SPACE_ID" | tr '[:upper:]' '[:lower:]' | tr '/' '-').hf.space"
+          fi
+          url="https://${host}/api/v1/healthz"
+          echo "Polling $url (build + boot can take several minutes)…"
+          for i in $(seq 1 60); do
+            code="$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 10 "$url" || true)"
+            if [ "$code" = "200" ] && grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/health.json; then
+              echo "✅ Space is healthy:"; cat /tmp/health.json; exit 0
+            fi
+            echo "  attempt $i/60 — HTTP ${code:-none}, retrying in 15s…"
+            sleep 15
+          done
+          echo "::error::Space did not become healthy in ~15 min. Check https://huggingface.co/spaces/${HF_SPACE_ID} → Logs."
+          cat /tmp/health.json 2>/dev/null || true
+          exit 1
