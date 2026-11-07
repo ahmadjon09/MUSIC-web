@@ -1,8 +1,15 @@
 # Auralis server — pinned to the versions verified on 2026-11-07 (docs/RESEARCH.md)
+#
+# pydantic is capped by the Space builder, not by taste: Hugging Face installs
+# gradio[oauth,mcp]==<sdk_version> alongside this file, and gradio 6.31.0's
+# "mcp" extra requires pydantic>=2.11.10,<=2.12.5. A newer pin makes the whole
+# install ResolutionImpossible on the Space (it resolves fine locally, where
+# the bare gradio wheel has no such cap). Keep pydantic within that range
+# until sdk_version moves.
 fastapi==0.162.2
 uvicorn[standard]==0.54.0
 gradio==6.31.0
-pydantic==2.14.3
+pydantic==2.12.5
 httpx[http2]==0.28.1
 orjson==3.13.0
 mutagen==1.48.1
