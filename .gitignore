@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / Astro
+node_modules/
+dist/
+.astro/
+test-results/
+playwright-report/
+
+# Env & misc
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Wrangler local state
+.wrangler/

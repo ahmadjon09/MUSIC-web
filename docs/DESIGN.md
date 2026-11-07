@@ -65,7 +65,7 @@ Tabular numerals (`font-variant-numeric: tabular-nums`) on every time, count, an
 
 ## 3. Iconography
 
-**Auralis Icon Set** — 22 icons drawn on a 24 px grid, 1.75 px stroke, round caps and joins, static currentColor. Inline SVG `<symbol>` sprite in the layout (one HTTP request, zero icon-font risk). Every icon is paired with a text label or an `aria-label`.
+**Auralis Icon Set v2** — 48 icons drawn on a 24 px grid, 1.8 px stroke, round caps and joins, static currentColor. Inline SVG `<symbol>` sprite in the layout (one HTTP request, zero icon-font risk). Every icon is paired with a text label or an `aria-label`. Transport glyphs (play/pause/prev/next, heart-filled) are filled for legibility at 12–16 px; everything else stays outline. Active nav icons sit in an `accent-soft` pill (sidebar + mobile tabs); pressed icons scale to 0.92, liked hearts pop with the spring easing.
 
 ## 4. Components
 
