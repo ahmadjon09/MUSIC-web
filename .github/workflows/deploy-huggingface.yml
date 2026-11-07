@@ -1,23 +1,20 @@
 name: Deploy server to Hugging Face Space
 
-# Server-only deploy: `server/` *is* the Space repo (Docker SDK, port 7860,
-# frontmatter in server/README.md). This workflow tests it, then syncs that
-# folder to the Space and waits until /api/v1/healthz answers.
+# Every commit on main is synced to the Space, forcefully: `server/` replaces
+# the Space repo wholesale (rsync --delete) and is force-pushed, so HF always
+# rebuilds from exactly this tree. Only the newest commit matters —
+# cancel-in-progress keeps an older, half-finished deploy from blocking it.
 #
 # Required repo configuration (Settings → Secrets and variables → Actions):
-#   Secrets:  HF_TOKEN        — HF access token with *write* role
-#                               (huggingface.co/settings/tokens)
-#   Variables: HF_SPACE_ID    — e.g. "your-name/auralis-api"
+#   Secrets:   HF_TOKEN      — HF access token with *write* role
+#   Variables: HF_SPACE_ID   — e.g. "your-name/auralis-api"
 # Optional:
-#   Variables: HF_SPACE_HOST  — override health-check host if the Space uses a
-#                               custom domain (default: <user>-<name>.hf.space)
+#   Variables: HF_SPACE_HOST — health-check host override (custom domain);
+#                              default <user>-<name>.hf.space
 
 on:
   push:
     branches: [main]
-    paths:
-      - "server/**"
-      - ".github/workflows/deploy-huggingface.yml"
   workflow_dispatch:
     inputs:
       space_id:
@@ -27,7 +24,7 @@ on:
 
 concurrency:
   group: deploy-huggingface
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -46,18 +43,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: |
             server/requirements.txt
             server/requirements-dev.txt
-      - name: Install ffmpeg (runtime parity with the Space image)
+      - name: Install ffmpeg (runtime parity with the Space)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: python -m pytest tests/ -q
 
   deploy:
-    name: Sync server/ → HF Space
+    name: Force-sync server/ → HF Space
     needs: test
     runs-on: ubuntu-latest
     environment: huggingface
@@ -82,7 +79,7 @@ jobs:
           git -C space config user.name "github-actions[bot]"
           git -C space config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Sync server/ into the Space
+      - name: Sync server/ into the Space (full replace)
         run: |
           set -euo pipefail
           rsync -a --delete \
@@ -94,23 +91,21 @@ jobs:
           # (Dockerfile is repo-only: the Space is Gradio SDK, app_file app.py.)
           ls space/main.py space/app.py space/requirements.txt space/README.md space/packages.txt
 
-      - name: Commit & push (no-op when unchanged)
-        id: push
+      - name: Commit & force-push (every commit redeploys)
         run: |
           set -euo pipefail
           cd space
           git add -A
-          if git diff --cached --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Space already up to date — nothing to push."
-            exit 0
-          fi
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-          git commit -m "deploy: ${GITHUB_SHA::7} (${GITHUB_REF_NAME})"
-          git push origin HEAD:main
+          # --allow-empty: even a client-only commit produces a new Space
+          # commit, so HF rebuilds/redeploys on *every* main commit.
+          git commit --allow-empty -m "deploy: ${GITHUB_SHA} (${GITHUB_REF_NAME})"
+          # --force: the Space is a pure mirror of server/; its history is
+          # disposable and must never block a sync with a non-fast-forward.
+          git push --force origin HEAD:main
 
-      - name: Wait for the Space to become healthy
-        if: steps.push.outputs.changed == 'true'
+      - name: Wait for the Space to become healthy (max 20 checks)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set -euo pipefail
           host="${{ vars.HF_SPACE_HOST }}"
@@ -118,15 +113,26 @@ jobs:
             host="$(echo "$HF_SPACE_ID" | tr '[:upper:]' '[:lower:]' | tr '/' '-').hf.space"
           fi
           url="https://${host}/api/v1/healthz"
-          echo "Polling $url (build + boot can take several minutes)…"
-          for i in $(seq 1 60); do
+          api="https://huggingface.co/api/spaces/${HF_SPACE_ID}"
+          echo "Polling $url — at most 20 checks, failing fast on build/runtime errors…"
+          for i in $(seq 1 20); do
+            # Fail fast instead of polling a Space that already errored.
+            stage="$(curl -s --max-time 10 -H "Authorization: Bearer ${HF_TOKEN}" "$api" \
+              | grep -o '"stage":"[A-Z_]*"' | head -1 | cut -d'"' -f4 || true)"
+            case "$stage" in
+              BUILD_ERROR|RUNTIME_ERROR)
+                echo "::error::Space is in stage $stage — open https://huggingface.co/spaces/${HF_SPACE_ID} → Logs."
+                exit 1 ;;
+            esac
             code="$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 10 "$url" || true)"
             if [ "$code" = "200" ] && grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/health.json; then
-              echo "✅ Space is healthy:"; cat /tmp/health.json; exit 0
+              echo "✅ Space is healthy (check $i/20, stage ${stage:-?}):"
+              cat /tmp/health.json
+              exit 0
             fi
-            echo "  attempt $i/60 — HTTP ${code:-none}, retrying in 15s…"
+            echo "  check $i/20 — stage ${stage:-?}, HTTP ${code:-none}; next in 15s…"
             sleep 15
           done
-          echo "::error::Space did not become healthy in ~15 min. Check https://huggingface.co/spaces/${HF_SPACE_ID} → Logs."
+          echo "::error::Space not healthy after 20 checks (~5 min). Check https://huggingface.co/spaces/${HF_SPACE_ID} → Logs."
           cat /tmp/health.json 2>/dev/null || true
           exit 1
