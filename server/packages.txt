@@ -1,3 +1,1 @@
-# Native dependency for the transcoding step (see docs/DECISIONS.md).
-# yt-dlp resolves the audio; ffmpeg remuxes it into a seekable, byte-rangeable file.
 ffmpeg

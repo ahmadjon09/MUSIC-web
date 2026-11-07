@@ -5,7 +5,7 @@ colorFrom: yellow
 colorTo: gray
 sdk: gradio
 sdk_version: "6.31.0"
-python_version: "3.13"
+python_version: "3.12"
 app_file: app.py
 pinned: false
 license: mit
@@ -34,10 +34,13 @@ requests ZeroGPU fails configuration with exactly that error.
 | `sdk` | `gradio` | Required for ZeroGPU |
 | `sdk_version` | `6.31.0` | Matches `gradio==6.31.0` in requirements.txt |
 | `app_file` | `app.py` | The Space runs `python app.py` |
-| `python_version` | `3.13` | Matches the version the app is tested on |
+| `python_version` | `3.12` | Newest Python the Spaces builder provisions (code stays 3.10-compatible either way) |
 
 System packages come from `packages.txt` (`ffmpeg`, needed by yt-dlp
-transcoding); Python packages from `requirements.txt`. The optional
+transcoding); Python packages from `requirements.txt`. NOTE: `packages.txt`
+is fed word-by-word to `apt-get install` by the builder (`xargs -a`), so it
+may contain package names ONLY — no comments, or the build fails with
+"Unable to locate package # …". The optional
 `Dockerfile` in this repo is for local/self-hosted container runs only —
 the Space never reads it.
 
