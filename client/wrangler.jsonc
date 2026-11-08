@@ -18,6 +18,6 @@
   "vars": {
     // Public site origin for canonical/OG/sitemap URLs. Override in the
     // Cloudflare dashboard if you use a custom domain.
-    "PUBLIC_SITE_URL": "auralis-client.maxmudov8883.workers.dev"
+    "PUBLIC_SITE_URL": "https://auralis-client.maxmudov8883.workers.dev"
   }
 }

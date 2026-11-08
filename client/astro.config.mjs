@@ -4,8 +4,14 @@ import { defineConfig } from 'astro/config';
 import node from '@astrojs/node';
 import react from '@astrojs/react';
 import tailwindcss from '@tailwindcss/vite';
+import { loadEnv } from 'vite';
+import { deployment } from './deployment.mjs';
+
+const mode = process.argv.includes('dev') ? 'development' : 'production';
+const buildEnv = { ...loadEnv(mode, process.cwd(), ''), ...process.env };
 
 const useCloudflare = process.env.ADAPTER === 'cloudflare';
+const deploy = deployment(buildEnv, useCloudflare);
 const cloudflare = useCloudflare
   ? (await import('@astrojs/cloudflare')).default
   : null;
@@ -19,13 +25,20 @@ const config = {
   // requiring/auto-provisioning a "SESSION" KV namespace at deploy time,
   // which is a needless failure point for this app.
   session: false,
-  site: process.env.PUBLIC_SITE_URL || 'http://localhost:4321',
+  site: deploy.site,
   adapter: cloudflare
     ? cloudflare({ imageService: 'passthrough' })
     : node({ mode: 'standalone' }),
   integrations: [react()],
   vite: {
     plugins: [tailwindcss()],
+    // Explicit build-time constants: Wrangler runtime vars alone cannot change
+    // browser bundles or import.meta.env values. Never publish all of process.env.
+    define: {
+      'import.meta.env.PUBLIC_SITE_URL': JSON.stringify(deploy.site),
+      'import.meta.env.PUBLIC_API_BASE': JSON.stringify(deploy.publicApi),
+      'import.meta.env.API_BASE_INTERNAL': JSON.stringify(deploy.internalApi),
+    },
     ssr: { noExternal: [] },
     build: { cssMinify: 'lightningcss' },
     // The player calls the API from the browser, so in local development the
