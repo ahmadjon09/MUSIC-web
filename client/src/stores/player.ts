@@ -201,6 +201,7 @@ export const usePlayer = create<PlayerStore>()((set, get) => ({
   playQueueByIds: async (ids, startIndex, context) => {
     if (ids.length === 0) return;
     const start = ids[Math.min(Math.max(0, startIndex), ids.length - 1)];
+    if (!start) return;
     const { api } = await import('../lib/api');
     // Resolve only what is needed to start: the requested track first, then the
     // rest of the context in the background. Pressing play must not wait for 30

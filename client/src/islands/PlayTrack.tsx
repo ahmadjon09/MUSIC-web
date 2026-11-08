@@ -22,9 +22,8 @@ interface Props {
 }
 
 export default function PlayTrack({ track, contextIds, contextLabel, contextHref, variant = 'hero' }: Props) {
-  const playQueue = usePlayer((state) => state.playQueue);
   const playTrack = usePlayer((state) => state.playTrack);
-  const enqueue = usePlayer((state) => state.enqueue);
+  const enqueue = usePlayer((state) => state.addToQueue);
   const toggle = usePlayer((state) => state.toggle);
 
   const isCurrent = usePlayer((state) => state.queue[state.index]?.id === track.id);
@@ -74,7 +73,7 @@ export default function PlayTrack({ track, contextIds, contextLabel, contextHref
 
       <button
         type="button"
-        onClick={() => enqueue(track, context)}
+        onClick={() => enqueue(track)}
         className={`inline-flex items-center gap-2 rounded-full border border-line font-medium text-ink-1 transition hover:border-line-strong hover:text-ink-0 ${size}`}
       >
         <Icon name="queue-add" size={15} />

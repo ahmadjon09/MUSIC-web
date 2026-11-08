@@ -107,7 +107,7 @@ async function getTurnstileToken(): Promise<string> {
     holder.style.insetBlockEnd = '-9999px';
     document.body.appendChild(holder);
     const timer = window.setTimeout(() => resolve(''), 12_000);
-    window.turnstile!.render(holder, {
+    w.turnstile!.render(holder, {
       sitekey: TURNSTILE_KEY,
       size: 'invisible',
       callback: (token: string) => {

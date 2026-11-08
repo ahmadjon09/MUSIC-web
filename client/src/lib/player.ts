@@ -58,7 +58,7 @@ class AudioEngine {
     this.applyVolume();
     this.applyRate();
     this.installMediaSession();
-    this.subscribe();
+    this.subscribeToStore();
     this.syncToStore();
   }
 
@@ -88,7 +88,7 @@ class AudioEngine {
   }
 
   /** React to store intents. Called once; compares against the last rendered state. */
-  private subscribe(): void {
+  private subscribeToStore(): void {
     let lastIndex = this.state.index;
     let lastQueueLength = this.state.queue.length;
     let lastIsPlaying = this.state.isPlaying;

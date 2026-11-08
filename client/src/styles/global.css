@@ -14,7 +14,10 @@
   --color-line-strong: rgba(255, 244, 224, 0.14);
   --color-ink-0: #f5f0e6;
   --color-ink-1: #b9b2a3;
-  --color-ink-2: #8a8375;
+  /* Tertiary ink was #8a8375: 4.37:1 on surface-2, i.e. below AA for the 11px
+     metadata it is used for. #9a9384 clears 5.39:1 there and 4.87:1 on
+     surface-3 while staying visibly quieter than ink-1. */
+  --color-ink-2: #9a9384;
   --color-accent: #e8a33d;
   --color-accent-ink: #1a1408;
   --color-accent-soft: rgba(232, 163, 61, 0.12);
@@ -48,18 +51,52 @@
   --ease-spring: cubic-bezier(0.2, 1.6, 0.4, 1);
 }
 
-/* Runtime variables that change per track / per theme. */
+/* ---------------------------------------------------------------------------
+   Shell geometry.
+
+   Every fixed bar publishes its height so nothing has to hard-code it:
+     --topbar-h   mobile header (0 on desktop)
+     --tab-h      mobile tab bar (0 on desktop)
+     --player-h   player bar, including the iOS home-indicator inset
+     --sidebar-w  desktop rail: 260px expanded, 76px collapsed, 0 below lg
+
+   Content reserves --player-h + --tab-h + 24px at the bottom, so the last row
+   of a list is never trapped behind the player or the tabs.
+   --------------------------------------------------------------------------- */
 :root {
   --dyn: 232 163 61;
+  --topbar-h: 0px;
+  --tab-h: 0px;
   --player-h: 88px;
-  --sidebar-w: 248px;
-  --queue-w: 320px;
+  --sidebar-w: 260px;
+  --sidebar-w-expanded: 260px;
+  --sidebar-w-rail: 76px;
+
+  /* Layering scale — one place to reason about what covers what. */
+  --z-topbar: 30;
+  --z-sidebar: 30;
+  --z-tabbar: 30;
+  --z-player: 40;
+  --z-scrim: 45;
+  --z-drawer: 50;
+  --z-fullplayer: 60;
+  --z-palette: 70;
+  --z-toast: 80;
+
   color-scheme: dark;
+}
+
+[data-sidebar='collapsed'] {
+  --sidebar-w: var(--sidebar-w-rail);
 }
 
 @media (max-width: 1023px) {
   :root {
-    --player-h: 64px;
+    --topbar-h: 56px;
+    --tab-h: 56px;
+    --player-h: calc(64px + env(safe-area-inset-bottom, 0px));
+    /* The rail is an off-canvas drawer below lg; main carries no margin. */
+    --sidebar-w: 0px;
   }
 }
 
@@ -75,6 +112,11 @@ html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  /* Keep the scrollbar gutter reserved so locking the body (drawers, palette)
+     never shifts the page sideways. */
+  scrollbar-gutter: stable;
+  /* Anchors and in-page links clear the mobile header. */
+  scroll-padding-top: calc(var(--topbar-h) + 16px);
 }
 
 body {
@@ -89,6 +131,7 @@ body {
   );
   background-attachment: fixed;
   transition: background-image 600ms var(--ease-out-quint);
+  overflow-x: clip;
 }
 
 /* Tabular numerals everywhere numbers are compared or tick. */
@@ -97,6 +140,22 @@ time,
 .tabular {
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
+}
+
+/* Sprite icons used as <svg><use href="#a-…"/></svg>.
+   The presentation attributes live on the sprite's root <svg> in Icons.astro,
+   which the shadow tree of <use> does not inherit — so inline usages rendered
+   as solid black silhouettes (invisible on the dark surfaces). Setting the
+   geometry on <use> itself inherits into the symbol, and filled glyphs
+   (play/pause/prev/next/hearts) still override it on their own paths.
+   Icon.tsx sets stroke-width on the outer <svg>, so it is excluded here and
+   keeps honouring its `strokeWidth` prop. */
+svg:not([stroke-width]) use {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Focus: visible, brand-coloured, never removed. */
@@ -160,6 +219,71 @@ time,
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border-width: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   Interaction primitives. Small, shared, so hover/press/focus feel identical
+   on every control instead of being re-invented per component.
+   --------------------------------------------------------------------------- */
+
+/* A press response for anything tappable. */
+.press {
+  transition: transform 150ms var(--ease-out-quint), background-color 150ms ease,
+    color 150ms ease, border-color 150ms ease, opacity 150ms ease;
+}
+.press:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* 40px square icon button, the default control in bars and toolbars. */
+.icon-btn {
+  display: grid;
+  place-items: center;
+  height: 40px;
+  width: 40px;
+  border-radius: 999px;
+  color: var(--color-ink-1);
+  transition: background-color 150ms ease, color 150ms ease, transform 150ms var(--ease-out-quint);
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--color-surface-2);
+  color: var(--color-ink-0);
+}
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Input shell: border + focus ring live on the wrapper so the icon, the field
+   and the clear button share one visual boundary. */
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface-1);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+.field:hover {
+  border-color: var(--color-line-strong);
+}
+.field:focus-within {
+  border-color: var(--color-accent);
+  background: var(--color-surface-2);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+.field input::placeholder {
+  color: var(--color-ink-2);
+}
+/* One clear affordance only: ours, not WebKit's. */
+.field input[type='search']::-webkit-search-cancel-button,
+.field input[type='search']::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 /* Skeleton shimmer that matches real geometry. */
@@ -321,6 +445,93 @@ a:active .auralis-icon {
 .group:hover .art-lift,
 .group:focus-within .art-lift {
   box-shadow: 0 12px 32px -12px rgb(var(--dyn) / 0.35), 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+/* ---------------------------------------------------------------------------
+   Overlays: one slide/fade vocabulary for the mobile drawer, the queue, the
+   lyrics sheet and the command palette.
+   --------------------------------------------------------------------------- */
+@keyframes auralis-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes auralis-slide-in-right {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes auralis-slide-in-left {
+  from { opacity: 1; transform: translateX(-100%); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes auralis-rise {
+  from { opacity: 0; transform: translateY(12px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.animate-fade-in {
+  animation: auralis-fade-in 180ms var(--ease-out-quint) both;
+}
+.animate-slide-right {
+  animation: auralis-slide-in-right 260ms var(--ease-out-quint) both;
+}
+.animate-slide-left {
+  animation: auralis-slide-in-left 240ms var(--ease-out-quint) both;
+}
+.animate-rise {
+  animation: auralis-rise 200ms var(--ease-out-quint) both;
+}
+
+/* ---------------------------------------------------------------------------
+   Touch: anything that only appears on hover must be reachable without a
+   pointer. Card actions and row play buttons become permanent on touch.
+   --------------------------------------------------------------------------- */
+@media (hover: none) {
+  .touch-actions { display: flex; }
+  .touch-visible {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .group:hover .art-lift {
+    box-shadow: none;
+  }
+}
+
+/* Keep the last content row clear of the fixed player + tab bar. */
+.content-bottom {
+  padding-bottom: calc(var(--player-h) + var(--tab-h) + 24px);
+}
+
+/* ---------------------------------------------------------------------------
+   Desktop rail ↔ icon rail.
+
+   The state lives on <html data-sidebar="…"> so the correct width is applied
+   before first paint (an inline script in <head> reads localStorage). Scoped to
+   `.rail`: the mobile drawer renders the same nav items but must never inherit
+   the collapsed look.
+   --------------------------------------------------------------------------- */
+[data-sidebar='collapsed'] .rail .sidebar-label,
+[data-sidebar='collapsed'] .rail .sidebar-playlists {
+  display: none;
+}
+
+[data-sidebar='collapsed'] .rail .sidebar-link {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+[data-sidebar='collapsed'] .rail .sidebar-legal {
+  justify-content: center;
+  gap: 6px;
+}
+
+[data-sidebar='collapsed'] .rail .sidebar-legal a {
+  display: none;
+}
+
+/* When collapsed the rail shows one dot; the label is gone, so keep it
+   discoverable with a title on the wrapper. */
+[data-sidebar='collapsed'] .rail [role='status'] {
+  justify-content: center;
 }
 
 @media (prefers-reduced-motion: reduce) {

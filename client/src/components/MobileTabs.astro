@@ -1,42 +1,64 @@
 ---
-/** Bottom tab bar on phones: five destinations, 44px targets, safe-area aware. */
+/**
+ * Bottom tab bar on phones: five destinations, 44px+ targets, and it sits
+ * exactly above the player — never on top of it. Height comes from --tab-h so
+ * the content padding in Base.astro stays in sync.
+ */
+import { mobileTabs, normalisePath } from '../lib/nav';
+
 interface Props {
   current: string;
 }
 const { current } = Astro.props;
-const path = current.split('?')[0].split('#')[0] || '/';
-
-const tabs = [
-  { href: '/', label: 'Home', icon: 'home', match: (p: string) => p === '/' },
-  { href: '/search', label: 'Search', icon: 'search', match: (p: string) => p.startsWith('/search') },
-  { href: '/charts', label: 'Charts', icon: 'charts', match: (p: string) => p.startsWith('/charts') },
-  { href: '/library', label: 'Library', icon: 'library', match: (p: string) => p.startsWith('/library') },
-  { href: '/recognize', label: 'Recognize', icon: 'mic', match: (p: string) => p.startsWith('/recognize') },
-];
+const path = normalisePath(current);
 ---
 
 <nav
-  class="fixed inset-x-0 bottom-[var(--player-h)] z-30 border-t border-line bg-surface-1/95 backdrop-blur-md lg:hidden"
+  class="fixed inset-x-0 bottom-[var(--player-h)] z-[var(--z-tabbar)] h-[var(--tab-h)] border-t border-line bg-surface-1/95 backdrop-blur-md lg:hidden"
   aria-label="Main"
 >
-  <ul class="grid grid-cols-5">
+  <ul class="grid h-full grid-cols-5">
     {
-      tabs.map((tab) => {
+      mobileTabs.map((tab) => {
         const active = tab.match(path);
         return (
-          <li>
+          <li class="h-full">
             <a
               href={tab.href}
               aria-current={active ? 'page' : undefined}
               class:list={[
-                'flex min-h-[52px] flex-col items-center justify-center gap-1 text-[10.5px] transition',
-                active ? 'text-accent' : 'text-ink-2',
+                'relative flex h-full flex-col items-center justify-center gap-0.5 transition-colors duration-150 active:bg-surface-2',
+                active ? 'text-accent' : 'text-ink-2 hover:text-ink-1',
               ]}
             >
-              <span class:list={['grid h-7 w-11 place-items-center rounded-full transition', active && 'bg-[var(--color-accent-soft)]']}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href={`#a-${tab.icon}`} /></svg>
+              {active && (
+                <span
+                  class="absolute inset-x-4 top-0 h-[2px] rounded-b-full bg-accent"
+                  aria-hidden="true"
+                />
+              )}
+              <span
+                class:list={[
+                  'grid h-7 w-11 place-items-center rounded-full transition-colors',
+                  active && 'bg-[var(--color-accent-soft)]',
+                ]}
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <use href={`#a-${tab.icon}`} />
+                </svg>
               </span>
-              {tab.label}
+              <span class="text-[10.5px] leading-none">{tab.short ?? tab.label}</span>
             </a>
           </li>
         );

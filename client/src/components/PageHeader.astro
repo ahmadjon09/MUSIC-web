@@ -12,7 +12,9 @@ const { eyebrow, title, description, aside } = Astro.props;
 <section class="mb-6 flex flex-wrap items-end justify-between gap-4">
   <div>
     {eyebrow && <p class="mb-1 text-[11px] uppercase tracking-[0.14em] text-ink-2">{eyebrow}</p>}
-    <h1 class="text-[26px] font-semibold leading-tight tracking-[-0.025em] sm:text-[32px]">{title}</h1>
+    <h1 class="text-balance text-[26px] font-semibold leading-tight tracking-[-0.025em] sm:text-[32px]">
+      {title}
+    </h1>
     {description && <p class="mt-1.5 max-w-[70ch] text-[13.5px] leading-relaxed text-ink-1">{description}</p>}
   </div>
   {aside}

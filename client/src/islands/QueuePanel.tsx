@@ -2,9 +2,9 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { usePlayer } from '../stores/player';
-import { useLibrary } from '../stores/library';
 import { formatDuration } from '../lib/format';
 import { Icon } from './Icon';
+import { PanelClose, SidePanel } from '../components/SidePanel';
 
 interface Props {
   onClose: () => void;
@@ -51,53 +51,46 @@ export function QueuePanel({ onClose, originLabel, originHref }: Props) {
     }
   }
 
-  return (
-    <aside
-      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[380px] flex-col border-l border-line bg-surface-1 shadow-[-24px_0_60px_-30px_rgba(0,0,0,.9)]"
-      aria-label="Play queue"
-    >
-      <header className="flex items-center justify-between border-b border-line px-4 py-3.5">
-        <div>
-          <h2 className="text-[15px] font-semibold">Queue</h2>
-          <p className="text-[11.5px] text-ink-2">
-            {queue.length} {queue.length === 1 ? 'track' : 'tracks'} · {formatDuration(totalMs)}
-            {originLabel && (
-              <>
-                {' · '}
-                {originHref ? (
-                  <a href={originHref} className="hover:text-ink-0">
-                    from {originLabel}
-                  </a>
-                ) : (
-                  <>from {originLabel}</>
-                )}
-              </>
-            )}
-          </p>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={clearQueue}
-            className="rounded-full px-2.5 py-1.5 text-[11.5px] text-ink-2 transition hover:bg-surface-2 hover:text-danger"
-          >
-            Clear
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close queue"
-            className="grid h-8 w-8 place-items-center rounded-full text-ink-1 hover:bg-surface-2 hover:text-ink-0"
-          >
-            <Icon name="close" size={16} />
-          </button>
-        </div>
-      </header>
+  const header = (
+    <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-4 py-3">
+      <div className="min-w-0">
+        <h2 className="text-[15px] font-semibold leading-tight">Queue</h2>
+        <p className="mt-0.5 truncate text-[11.5px] text-ink-2">
+          {queue.length} {queue.length === 1 ? 'track' : 'tracks'} · {formatDuration(totalMs)}
+          {originLabel && (
+            <>
+              {' · '}
+              {originHref ? (
+                <a href={originHref} className="hover:text-ink-0">
+                  from {originLabel}
+                </a>
+              ) : (
+                <>from {originLabel}</>
+              )}
+            </>
+          )}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          onClick={clearQueue}
+          disabled={queue.length === 0}
+          className="rounded-full px-2 py-1.5 text-[11.5px] text-ink-2 transition hover:bg-surface-2 hover:text-danger disabled:opacity-40"
+        >
+          Clear
+        </button>
+        <PanelClose onClick={onClose} label="Close queue" />
+      </div>
+    </header>
+  );
 
-      <div className="flex-1 overflow-y-auto px-2 py-2">
+  return (
+    <SidePanel label="Play queue" onClose={onClose} header={header}>
+      <div className="px-2 py-2">
         {current && (
           <section aria-labelledby="queue-now">
-            <h3 id="queue-now" className="px-2 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-2">
+            <h3 id="queue-now" className="px-2 pb-1.5 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">
               Now playing
             </h3>
             <QueueRow track={current} active />
@@ -105,10 +98,13 @@ export function QueuePanel({ onClose, originLabel, originHref }: Props) {
         )}
 
         {upcoming.length > 0 ? (
-          <section aria-labelledby="queue-next" className="mt-3">
-            <h3 id="queue-next" className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-2">
-              Next up
-            </h3>
+          <section aria-labelledby="queue-next" className="mt-4">
+            <div className="flex items-baseline justify-between px-2 pb-1.5">
+              <h3 id="queue-next" className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">
+                Next up
+              </h3>
+              <span className="text-[10.5px] text-ink-2">Drag to reorder</span>
+            </div>
             <ol ref={listRef} className="space-y-0.5">
               {upcoming.map((track, position) => (
                 <li key={`${track.id}-${position}`}>
@@ -138,12 +134,13 @@ export function QueuePanel({ onClose, originLabel, originHref }: Props) {
           </section>
         ) : (
           <div className="mx-2 mt-4 rounded-[12px] border border-dashed border-line px-4 py-8 text-center">
+            <Icon name="queue" size={18} className="mx-auto mb-2 text-ink-2" />
             <p className="text-[13px] text-ink-1">The queue is empty</p>
             <p className="mt-1 text-[12px] text-ink-2">Add tracks with “Play next” from any card.</p>
           </div>
         )}
       </div>
-    </aside>
+    </SidePanel>
   );
 }
 
@@ -174,8 +171,6 @@ function QueueRow({
   onRemove?: () => void;
   onPlay?: () => void;
 }) {
-  const hydrate = useLibrary((state) => state.hydrated);
-  void hydrate;
   return (
     <div
       draggable={Boolean(onDragStart)}
@@ -191,23 +186,31 @@ function QueueRow({
         onDrop?.();
       }}
       onDragEnd={onDragEnd}
-      className={`group flex items-center gap-2 rounded-[9px] px-2 py-1.5 transition ${dragOver ? 'bg-accent-soft' : 'hover:bg-surface-2'} ${dragging ? 'opacity-40' : ''} ${active ? 'bg-surface-2' : ''}`}
+      className={`group flex items-center gap-2.5 rounded-[9px] px-2 py-1.5 transition-colors ${
+        dragOver ? 'bg-accent-soft' : active ? 'bg-surface-2' : 'hover:bg-surface-2'
+      } ${dragging ? 'opacity-40' : ''}`}
     >
+      {onDragStart ? (
+        <span className="hidden w-3 shrink-0 cursor-grab justify-center text-ink-2 opacity-0 transition group-hover:opacity-100 sm:flex" aria-hidden="true">
+          <Icon name="grip" size={14} />
+        </span>
+      ) : null}
+
       <button
         type="button"
         data-queue-row
         onKeyDown={onKeyDown}
         onClick={onPlay}
-        className="grid h-6 w-6 shrink-0 place-items-center rounded text-ink-2 hover:text-ink-0"
+        className="grid h-6 w-6 shrink-0 place-items-center rounded text-ink-2 transition hover:text-ink-0"
         aria-label={active ? `${track.title}, playing` : `Play ${track.title}`}
         aria-current={active ? 'true' : undefined}
         disabled={active}
       >
         {active ? (
-          <span className="flex items-end gap-[2px]" aria-hidden="true">
-            <span className="h-2 w-[2px] animate-pulse bg-accent" />
-            <span className="h-3 w-[2px] animate-pulse bg-accent [animation-delay:120ms]" />
-            <span className="h-1.5 w-[2px] animate-pulse bg-accent [animation-delay:240ms]" />
+          <span className="eq" data-paused="false" aria-hidden="true">
+            <span />
+            <span />
+            <span />
           </span>
         ) : (
           <>
@@ -218,22 +221,32 @@ function QueueRow({
           </>
         )}
       </button>
+
       {track.artwork.small ? (
-        <img src={track.artwork.small} alt="" width={34} height={34} loading="lazy" className="h-[34px] w-[34px] rounded-[6px] object-cover" />
+        <img
+          src={track.artwork.small}
+          alt=""
+          width={34}
+          height={34}
+          loading="lazy"
+          className="h-[34px] w-[34px] shrink-0 rounded-[6px] object-cover"
+        />
       ) : (
-        <div className="h-[34px] w-[34px] rounded-[6px] bg-surface-3" />
+        <div className="h-[34px] w-[34px] shrink-0 rounded-[6px] bg-surface-3" />
       )}
+
       <div className="min-w-0 flex-1">
         <p className={`line-clamp-1 text-[12.5px] ${active ? 'text-accent' : 'text-ink-0'}`}>{track.title}</p>
         <p className="line-clamp-1 text-[11px] text-ink-2">{track.artist.username}</p>
       </div>
-      <span className="text-[11px] text-ink-2 nums">{formatDuration(track.duration_ms)}</span>
+      <span className="shrink-0 text-[11px] text-ink-2 nums">{formatDuration(track.duration_ms)}</span>
+
       {onRemove && (
         <button
           type="button"
           onClick={onRemove}
           aria-label={`Remove ${track.title} from queue`}
-          className="grid h-7 w-7 place-items-center rounded text-ink-2 opacity-0 transition hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-ink-2 opacity-0 transition hover:bg-surface-3 hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 touch-visible"
         >
           <Icon name="close" size={13} />
         </button>

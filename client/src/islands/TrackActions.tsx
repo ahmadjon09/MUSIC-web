@@ -124,26 +124,32 @@ export default function TrackActions({ track, contextIds, contextLabel, contextH
         onClick={handlePlay}
         disabled={!track.playable || pending}
         aria-label={isCurrent && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
-        className="grid h-9 w-9 place-items-center rounded-full text-ink-1 transition hover:bg-surface-3 hover:text-ink-0 disabled:opacity-40"
+        title={track.playable ? (isCurrent && isPlaying ? 'Pause' : 'Play') : 'Not streamable'}
+        className="press grid h-9 w-9 place-items-center rounded-full text-ink-1 transition-colors hover:bg-surface-3 hover:text-ink-0 disabled:opacity-40"
       >
-        <Icon name={pending || (!isCurrent && false) ? 'spinner' : isCurrent && isPlaying ? 'pause' : 'play'} size={16} className={pending ? 'spin' : ''} />
+        <Icon
+          name={pending ? 'spinner' : isCurrent && isPlaying ? 'pause' : 'play'}
+          size={16}
+          className={pending ? 'spin' : ''}
+        />
       </button>
     );
   }
 
   return (
     <div className="flex items-center gap-1.5">
-      <button
-        type="button"
-        onClick={handleLike}
-        aria-pressed={liked}
-        aria-label={liked ? `Remove ${track.title} from liked` : `Like ${track.title}`}
-        className={`grid h-9 w-9 place-items-center rounded-full bg-surface-1/80 backdrop-blur transition hover:text-accent ${justLiked ? 'pop text-accent' : liked ? 'text-accent' : 'text-ink-1'}`}
-        title={liked ? 'Unlike' : 'Like'}
-      >
-        <Icon name={liked ? 'heart-filled' : 'heart'} size={16} />
-      </button>
-      <div className="relative" ref={menuRef}>
+      <div className="touch-actions hidden items-center gap-1.5 group-hover:flex group-focus-within:flex">
+        <button
+          type="button"
+          onClick={handleLike}
+          aria-pressed={liked}
+          aria-label={liked ? `Remove ${track.title} from liked` : `Like ${track.title}`}
+          className={`grid h-9 w-9 place-items-center rounded-full bg-surface-1/85 backdrop-blur transition-colors hover:text-accent ${justLiked ? 'pop text-accent' : liked ? 'text-accent' : 'text-ink-1'}`}
+          title={liked ? 'Unlike' : 'Like'}
+        >
+          <Icon name={liked ? 'heart-filled' : 'heart'} size={16} />
+        </button>
+        <div className="relative" ref={menuRef}>
         <button
           type="button"
           onClick={(event) => {
@@ -205,13 +211,14 @@ export default function TrackActions({ track, contextIds, contextLabel, contextH
             )}
           </div>
         )}
+        </div>
       </div>
       <button
         type="button"
         onClick={handlePlay}
         disabled={!track.playable || pending}
         aria-label={isCurrent && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
-        className={fabBase}
+        className={`${fabBase} touch-visible`}
         title={track.playable ? (isCurrent && isPlaying ? 'Pause' : 'Play') : 'Unavailable on the web player'}
       >
         <Icon name={pending ? 'spinner' : isCurrent && isPlaying ? 'pause' : 'play'} size={18} className={pending ? 'spin' : ''} />

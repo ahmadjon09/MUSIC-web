@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { usePlayer } from '../stores/player';
 import { Icon } from './Icon';
+import { PanelClose, SidePanel } from '../components/SidePanel';
 import type { Lyrics, Track } from '../lib/types';
 
 type Stage = 'tags' | 'searching' | 'ready' | 'empty' | 'error';
@@ -47,7 +48,7 @@ function useLyrics(track: Track) {
   return { lyrics, stage, error, setStage };
 }
 
-export function LyricsPanel({ track, onClose }: { track: Track; onClose: () => void }) {
+export function LyricsPanel({ track, onClose, elevated = false }: { track: Track; onClose: () => void; elevated?: boolean }) {
   const { lyrics, stage, error, setStage } = useLyrics(track);
   const currentTime = usePlayer((state) => state.currentTime);
   const seek = usePlayer((state) => state.seek);
@@ -77,38 +78,34 @@ export function LyricsPanel({ track, onClose }: { track: Track; onClose: () => v
     scroller.scrollTo({ top: Math.max(0, offset), behavior: 'smooth' });
   }, [activeIndex]);
 
-  return (
-    <aside
-      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[420px] flex-col border-l border-line bg-surface-1 shadow-[-24px_0_60px_-30px_rgba(0,0,0,.9)]"
-      aria-label="Lyrics"
-    >
-      <header className="flex items-start justify-between gap-3 border-b border-line px-4 py-3.5">
-        <div className="min-w-0">
-          <h2 className="line-clamp-1 text-[15px] font-semibold">{track.title}</h2>
-          <p className="line-clamp-1 text-[11.5px] text-ink-2">
-            {track.artist.username}
-            {lyrics?.source && lyrics.type !== 'none' && (
-              <> · {lyrics.source.startsWith('id3') ? 'from track tags' : 'via LRCLIB'}</>
-            )}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close lyrics"
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-1 hover:bg-surface-2 hover:text-ink-0"
-        >
-          <Icon name="close" size={16} />
-        </button>
-      </header>
+  const header = (
+    <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-4 py-3">
+      <div className="min-w-0">
+        <h2 className="line-clamp-1 text-[15px] font-semibold leading-tight">{track.title}</h2>
+        <p className="line-clamp-1 text-[11.5px] text-ink-2">
+          {track.artist.username}
+          {lyrics?.source && lyrics.type !== 'none' && (
+            <> · {lyrics.source.startsWith('id3') ? 'from track tags' : 'via LRCLIB'}</>
+          )}
+        </p>
+      </div>
+      <PanelClose onClick={onClose} label="Close lyrics" />
+    </header>
+  );
 
-      <div
-        ref={scrollerRef}
-        onScroll={() => {
-          userScrolledAt.current = Date.now();
-        }}
-        className="flex-1 overflow-y-auto px-5 py-6"
-      >
+  return (
+    <SidePanel
+      elevated={elevated}
+      label="Lyrics"
+      onClose={onClose}
+      header={header}
+      widthClass="sm:max-w-[420px]"
+      contentRef={scrollerRef}
+      onContentScroll={() => {
+        userScrolledAt.current = Date.now();
+      }}
+    >
+      <div className="px-5 py-6">
         {stage === 'tags' || stage === 'searching' ? (
           <div className="space-y-3" aria-busy="true" aria-live="polite">
             <p className="text-[12.5px] text-ink-2">{stage === 'tags' ? 'Reading track tags…' : 'Searching lyrics…'}</p>
@@ -175,7 +172,7 @@ export function LyricsPanel({ track, onClose }: { track: Track; onClose: () => v
           )
         ) : null}
       </div>
-    </aside>
+    </SidePanel>
   );
 }
 

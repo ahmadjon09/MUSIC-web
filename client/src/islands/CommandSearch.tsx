@@ -2,9 +2,15 @@
  * Command-palette search: Ctrl/Cmd+K or "/" opens it from anywhere.
  * Debounced, cancels stale requests, keyboard-navigable, and it never blocks
  * navigation — Enter goes to the full search page if nothing is highlighted.
+ *
+ * The palette is controlled by the shell (the sidebar owns `open`) and renders
+ * through a portal: it used to live inside the sidebar subtree, which is
+ * `display:none` below `lg`, so on phones the dialog mounted but could never
+ * be seen. A portal also puts it above the player bar and the drawers.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
 import { usePlayer } from '../stores/player';
 import { formatDuration } from '../lib/format';
@@ -12,7 +18,8 @@ import { Icon } from './Icon';
 import type { Artist, Track } from '../lib/types';
 
 interface Props {
-  initialQuery?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
 
 type Item =
@@ -43,44 +50,96 @@ function saveRecent(query: string): void {
   }
 }
 
-export default function CommandSearch({ initialQuery = '' }: Props) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState(initialQuery);
+function clearRecent(): void {
+  try {
+    window.localStorage.removeItem(RECENT_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+export default function CommandSearch({ open, onOpenChange }: Props) {
+  const [query, setQuery] = useState('');
   const [tracks, setTracks] = useState<Track[]>([]);
   const [artists, setArtists] = useState<Artist[]>([]);
   const [loading, setLoading] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const [recent, setRecent] = useState<string[]>([]);
+  const [mounted, setMounted] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocus = useRef<HTMLElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const playTrack = usePlayer((state) => state.playTrack);
+  const listId = useId();
 
-  useEffect(() => setRecent(loadRecent()), []);
+  useEffect(() => setMounted(true), []);
 
-  // Global shortcuts.
+  const close = useCallback(() => onOpenChange(false), [onOpenChange]);
+
+  // Global shortcuts: ⌘K / Ctrl-K, "/" outside a field, Escape to close, and
+  // the `auralis:search` event the mobile header button dispatches.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
-      const typing = target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+      const typing =
+        target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
       if ((event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        setOpen(true);
-      } else if (event.key === '/' && !typing) {
+        onOpenChange(!open);
+      } else if (event.key === '/' && !typing && !open) {
         event.preventDefault();
-        setOpen(true);
+        onOpenChange(true);
       } else if (event.key === 'Escape' && open) {
-        setOpen(false);
+        event.preventDefault();
+        close();
       }
     }
+    const onOpenEvent = () => onOpenChange(true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+    window.addEventListener('auralis:search', onOpenEvent);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('auralis:search', onOpenEvent);
+    };
+  }, [open, close, onOpenChange]);
 
+  // Open/close lifecycle: scroll lock, focus in, focus restored.
   useEffect(() => {
-    if (open) {
-      const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
-      return () => window.clearTimeout(timer);
+    if (!open) return;
+    restoreFocus.current = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    setRecent(loadRecent());
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }, 20);
+
+    function onTab(event: KeyboardEvent) {
+      if (event.key !== 'Tab') return;
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input, [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable || focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
+    document.addEventListener('keydown', onTab);
+
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('keydown', onTab);
+      document.body.style.overflow = previousOverflow;
+      restoreFocus.current?.focus?.();
+    };
   }, [open]);
 
   // Debounced fetch with cancellation of the previous request.
@@ -119,6 +178,14 @@ export default function CommandSearch({ initialQuery = '' }: Props) {
     };
   }, [query]);
 
+  // Reset the query when the palette closes, so the next open is clean.
+  useEffect(() => {
+    if (!open) {
+      setQuery('');
+      setHighlight(0);
+    }
+  }, [open]);
+
   const items = useMemo<Item[]>(() => {
     const list: Item[] = [];
     for (const track of tracks) list.push({ kind: 'track', track });
@@ -132,10 +199,10 @@ export default function CommandSearch({ initialQuery = '' }: Props) {
       saveRecent(query);
       playTrack(item.track, {
         queue: tracks,
-        label: `Search: ${query}`,
-        href: `/search?q=${encodeURIComponent(query)}`,
+        label: `Search: ${query.trim()}`,
+        href: `/search?q=${encodeURIComponent(query.trim())}`,
       });
-      setOpen(false);
+      close();
     } else if (item.kind === 'artist') {
       saveRecent(query);
       window.location.href = `/artist/${item.artist.id}-${item.artist.permalink || 'artist'}`;
@@ -148,10 +215,16 @@ export default function CommandSearch({ initialQuery = '' }: Props) {
   function onInputKey(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setHighlight((index) => Math.min(items.length - 1, index + 1));
+      setHighlight((index) => (items.length === 0 ? 0 : Math.min(items.length - 1, index + 1)));
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setHighlight((index) => Math.max(0, index - 1));
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setHighlight(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setHighlight(Math.max(0, items.length - 1));
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const item = items[highlight];
@@ -160,135 +233,227 @@ export default function CommandSearch({ initialQuery = '' }: Props) {
     }
   }
 
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="group flex w-full items-center gap-2.5 rounded-full border border-line bg-surface-2 px-3.5 py-2 text-left text-[13px] text-ink-2 transition hover:border-line-strong hover:bg-surface-3"
-        aria-label="Open search"
-      >
-        <Icon name="search" size={16} />
-        <span className="flex-1">Search tracks, artists, playlists</span>
-        <kbd className="hidden rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-ink-2 sm:block">⌘K</kbd>
-      </button>
+  if (!mounted) return null;
 
-      {open && (
+  const showRecent = query.trim().length < 2;
+
+  return createPortal(
+    open ? (
+      <div
+        className="animate-fade-in fixed inset-0 z-[var(--z-palette)] flex items-start justify-center bg-black/65 px-3 pt-[8vh] backdrop-blur-sm sm:px-4 sm:pt-[12vh]"
+        role="presentation"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) close();
+        }}
+      >
         <div
-          className="fixed inset-0 z-[70] flex items-start justify-center bg-black/65 px-4 pt-[12vh] backdrop-blur-sm"
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
           aria-label="Search"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setOpen(false);
-          }}
+          className="animate-rise flex max-h-[min(76dvh,620px)] w-full max-w-[580px] flex-col overflow-hidden rounded-[16px] border border-line bg-surface-1 shadow-[0_40px_120px_-20px_rgba(0,0,0,.9)]"
         >
-          <div className="w-full max-w-[560px] overflow-hidden rounded-[16px] border border-line bg-surface-1 shadow-[0_40px_120px_-20px_rgba(0,0,0,.9)]">
-            <div className="flex items-center gap-3 border-b border-line px-4">
-              <Icon name={loading ? 'spinner' : 'search'} size={18} className={loading ? 'spin text-ink-2' : 'text-ink-2'} />
-              <input
-                ref={inputRef}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={onInputKey}
-                placeholder="What do you want to hear?"
-                className="h-[54px] flex-1 bg-transparent text-[15px] text-ink-0 outline-none placeholder:text-ink-2"
-                aria-label="Search query"
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <button type="button" onClick={() => setOpen(false)} className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-ink-2 hover:text-ink-0">
-                ESC
+          <div className="field m-3 mb-0 shrink-0 gap-2.5 px-3">
+            <Icon name="search" size={17} className="shrink-0 text-ink-2" />
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={onInputKey}
+              placeholder="What do you want to hear?"
+              className="h-11 min-w-0 flex-1 bg-transparent text-[15px] text-ink-0 outline-none"
+              role="combobox"
+              aria-expanded={items.length > 0}
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-label="Search query"
+              aria-activedescendant={items[highlight] ? `${listId}-${highlight}` : undefined}
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {loading && <Icon name="spinner" size={15} className="spin shrink-0 text-ink-2" />}
+            {query.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  inputRef.current?.focus();
+                }}
+                aria-label="Clear search"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-ink-2 transition hover:bg-surface-3 hover:text-ink-0"
+              >
+                <Icon name="x-circle" size={15} />
               </button>
-            </div>
+            )}
+            <button
+              type="button"
+              onClick={close}
+              className="hidden shrink-0 rounded-[6px] border border-line px-1.5 py-0.5 font-mono text-[10px] text-ink-2 transition hover:border-line-strong hover:text-ink-0 sm:block"
+            >
+              ESC
+            </button>
+          </div>
 
-            <div className="max-h-[52vh] overflow-y-auto py-1.5">
-              {query.trim().length < 2 ? (
-                <div className="px-4 py-2">
-                  {recent.length > 0 ? (
-                    <>
-                      <p className="px-1 pb-1 text-[10.5px] uppercase tracking-[0.1em] text-ink-2">Recent</p>
+          <p className="sr-only" role="status" aria-live="polite">
+            {loading
+              ? 'Searching'
+              : query.trim().length >= 2
+                ? `${items.length} ${items.length === 1 ? 'result' : 'results'}`
+                : 'Type at least two characters'}
+          </p>
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2.5">
+            {showRecent ? (
+              <div>
+                {recent.length > 0 ? (
+                  <>
+                    <div className="flex items-center justify-between px-2 pb-1">
+                      <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">
+                        Recent
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearRecent();
+                          setRecent([]);
+                        }}
+                        className="rounded px-1.5 py-0.5 text-[11px] text-ink-2 transition hover:bg-surface-2 hover:text-ink-0"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <ul>
                       {recent.map((item) => (
-                        <button
-                          key={item}
-                          type="button"
-                          onClick={() => setQuery(item)}
-                          className="flex w-full items-center gap-2.5 rounded-[8px] px-1 py-2 text-left text-[13.5px] text-ink-1 hover:bg-surface-2 hover:text-ink-0"
-                        >
-                          <Icon name="clock" size={15} /> {item}
-                        </button>
+                        <li key={item}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuery(item);
+                              inputRef.current?.focus();
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-[8px] px-2 py-2 text-left text-[13.5px] text-ink-1 transition hover:bg-surface-2 hover:text-ink-0"
+                          >
+                            <Icon name="clock" size={15} className="text-ink-2" />
+                            <span className="truncate">{item}</span>
+                          </button>
+                        </li>
                       ))}
-                    </>
-                  ) : (
-                    <p className="px-1 py-3 text-center text-[12.5px] text-ink-2">
-                      Type to search · <kbd className="font-mono">↑</kbd> <kbd className="font-mono">↓</kbd> to move · <kbd className="font-mono">↵</kbd> to open
-                    </p>
-                  )}
-                </div>
-              ) : items.length === 0 && !loading ? (
-                <p className="px-4 py-8 text-center text-[13px] text-ink-2">Nothing for “{query}”. Try a different word.</p>
-              ) : (
-                <ul role="listbox" aria-label="Search results">
-                  {items.map((item, i) => {
-                    const selected = i === highlight;
-                    const key =
-                      item.kind === 'track' ? `t-${item.track.id}` : item.kind === 'artist' ? `a-${item.artist.id}` : 'search-all';
-                    return (
-                      <li key={key} role="option" aria-selected={selected}>
-                        <button
-                          type="button"
-                          onMouseEnter={() => setHighlight(i)}
-                          onClick={() => choose(item)}
-                          className={`flex w-full items-center gap-3 px-3 py-2 text-left transition ${selected ? 'bg-surface-2' : ''}`}
-                        >
-                          {item.kind === 'track' ? (
-                            <>
-                              {item.track.artwork.small ? (
-                                <img src={item.track.artwork.small} alt="" width={38} height={38} className="h-[38px] w-[38px] rounded-[6px] object-cover" />
-                              ) : (
-                                <div className="h-[38px] w-[38px] rounded-[6px] bg-surface-3" />
-                              )}
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-[13.5px] text-ink-0">{item.track.title}</span>
-                                <span className="block truncate text-[11.5px] text-ink-2">{item.track.artist.username}</span>
+                    </ul>
+                  </>
+                ) : (
+                  <p className="px-2 py-6 text-center text-[12.5px] leading-relaxed text-ink-2">
+                    Type to search · <kbd className="font-mono">↑</kbd>{' '}
+                    <kbd className="font-mono">↓</kbd> to move · <kbd className="font-mono">↵</kbd> to
+                    open
+                  </p>
+                )}
+              </div>
+            ) : items.length === 0 && !loading ? (
+              <p className="px-2 py-8 text-center text-[13px] text-ink-2">
+                Nothing for “{query.trim()}”. Try a different word.
+              </p>
+            ) : (
+              <ul id={listId} role="listbox" aria-label="Search results">
+                {items.map((item, i) => {
+                  const selected = i === highlight;
+                  const key =
+                    item.kind === 'track'
+                      ? `t-${item.track.id}`
+                      : item.kind === 'artist'
+                        ? `a-${item.artist.id}`
+                        : 'search-all';
+                  return (
+                    <li key={key} role="option" id={`${listId}-${i}`} aria-selected={selected}>
+                      <button
+                        type="button"
+                        onMouseEnter={() => setHighlight(i)}
+                        onClick={() => choose(item)}
+                        tabIndex={-1}
+                        className={`flex w-full items-center gap-3 rounded-[9px] px-2 py-2 text-left transition ${
+                          selected ? 'bg-surface-2' : 'hover:bg-surface-2/60'
+                        }`}
+                      >
+                        {item.kind === 'track' ? (
+                          <>
+                            {item.track.artwork.small ? (
+                              <img
+                                src={item.track.artwork.small}
+                                alt=""
+                                width={38}
+                                height={38}
+                                className="h-[38px] w-[38px] shrink-0 rounded-[6px] object-cover"
+                              />
+                            ) : (
+                              <div className="h-[38px] w-[38px] shrink-0 rounded-[6px] bg-surface-3" />
+                            )}
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[13.5px] text-ink-0">
+                                {item.track.title}
                               </span>
-                              <span className="text-[11px] text-ink-2 nums">{formatDuration(item.track.duration_ms)}</span>
-                              <Icon name="play" size={14} className="text-ink-2" />
-                            </>
-                          ) : item.kind === 'artist' ? (
-                            <>
-                              {item.artist.avatar_url ? (
-                                <img src={item.artist.avatar_url} alt="" width={38} height={38} className="h-[38px] w-[38px] rounded-full object-cover" />
-                              ) : (
-                                <div className="h-[38px] w-[38px] rounded-full bg-surface-3" />
-                              )}
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-[13.5px] text-ink-0">{item.artist.username}</span>
-                                <span className="block text-[11.5px] text-ink-2">Artist · {item.artist.track_count} tracks</span>
+                              <span className="block truncate text-[11.5px] text-ink-2">
+                                {item.track.artist.username}
                               </span>
-                              <Icon name="chevron-right" size={14} className="text-ink-2" />
-                            </>
-                          ) : (
-                            <>
-                              <span className="grid h-[38px] w-[38px] place-items-center rounded-[8px] bg-surface-3 text-ink-1">
-                                <Icon name="search" size={16} />
+                            </span>
+                            <span className="hidden text-[11px] text-ink-2 nums sm:inline">
+                              {formatDuration(item.track.duration_ms)}
+                            </span>
+                            <Icon name="play" size={13} className="shrink-0 text-ink-2" />
+                          </>
+                        ) : item.kind === 'artist' ? (
+                          <>
+                            {item.artist.avatar_url ? (
+                              <img
+                                src={item.artist.avatar_url}
+                                alt=""
+                                width={38}
+                                height={38}
+                                className="h-[38px] w-[38px] shrink-0 rounded-full object-cover"
+                              />
+                            ) : (
+                              <div className="h-[38px] w-[38px] shrink-0 rounded-full bg-surface-3" />
+                            )}
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[13.5px] text-ink-0">
+                                {item.artist.username}
                               </span>
-                              <span className="flex-1 text-[13.5px] text-ink-0">
-                                See all results for “{item.query}”
+                              <span className="block truncate text-[11.5px] text-ink-2">
+                                Artist · {item.artist.track_count} tracks
                               </span>
-                              <Icon name="chevron-right" size={14} className="text-ink-2" />
-                            </>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
+                            </span>
+                            <Icon name="chevron-right" size={14} className="shrink-0 text-ink-2" />
+                          </>
+                        ) : (
+                          <>
+                            <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[8px] bg-surface-3 text-ink-1">
+                              <Icon name="search" size={16} />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink-0">
+                              See all results for “{item.query}”
+                            </span>
+                            <Icon name="chevron-right" size={14} className="shrink-0 text-ink-2" />
+                          </>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-3 py-2 text-[10.5px] text-ink-2">
+            <span className="hidden items-center gap-1.5 sm:flex">
+              <kbd className="rounded border border-line px-1 font-mono">↑</kbd>
+              <kbd className="rounded border border-line px-1 font-mono">↓</kbd>
+              navigate
+              <kbd className="ml-2 rounded border border-line px-1 font-mono">↵</kbd>
+              open
+            </span>
+            <span className="truncate sm:text-right">SoundCloud catalogue</span>
           </div>
         </div>
-      )}
-    </>
+      </div>
+    ) : null,
+    document.body,
   );
 }

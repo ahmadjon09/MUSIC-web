@@ -1,0 +1,3952 @@
+diff --git a/client/astro.config.mjs b/client/astro.config.mjs
+index 6e3737c..627ec2e 100644
+--- a/client/astro.config.mjs
++++ b/client/astro.config.mjs
+@@ -13,6 +13,7 @@ const cloudflare = useCloudflare
+ /** @type {import('astro/config').AstroUserConfig} */
+ const config = {
+   output: 'server',
++  server: { host: '0.0.0.0' },
+   // The app keeps its API session in the browser (see src/lib/api.ts) and never
+   // uses Astro sessions. Disabling them stops the Cloudflare adapter from
+   // requiring/auto-provisioning a "SESSION" KV namespace at deploy time,
+@@ -32,6 +33,11 @@ const config = {
+     // the Space-equivalent backend. In production the client is served from
+     // Cloudflare and calls PUBLIC_API_BASE directly (the API answers CORS).
+     server: {
++      // Bind on all interfaces and accept the sandbox preview host, so the dev
++      // server is reachable through the proxied preview URL (Vite rejects
++      // unknown Host headers by default).
++      host: true,
++      allowedHosts: ['.e2b.app'],
+       // Only when the app has no separate public API origin; otherwise the
+       // browser goes straight to the Space and this route would shadow it.
+       proxy: process.env.PUBLIC_API_BASE
+diff --git a/client/src/components/Artwork.astro b/client/src/components/Artwork.astro
+index 9183916..fda5bfb 100644
+--- a/client/src/components/Artwork.astro
++++ b/client/src/components/Artwork.astro
+@@ -1,27 +1,45 @@
+ ---
+-/** Square artwork with a fixed aspect ratio — zero layout shift, lazy by default. */
++/**
++ * Square artwork with a fixed aspect ratio — zero layout shift, lazy by default.
++ *
++ * `fill` drops the fixed pixel box and lets the parent size it (cards want
++ * width:100% + aspect-square). Without it every consumer had to fight the
++ * inline width/height with `!important` overrides.
++ */
+ interface Props {
+   src?: string | null;
+   alt: string;
+   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+   rounded?: 'sm' | 'md' | 'lg' | 'full';
+   eager?: boolean;
++  fill?: boolean;
+   class?: string;
+ }
+-const { src, alt, size = 'md', rounded = 'md', eager = false, class: className = '' } = Astro.props;
++const {
++  src,
++  alt,
++  size = 'md',
++  rounded = 'md',
++  eager = false,
++  fill = false,
++  class: className = '',
++} = Astro.props;
+ 
+ const dimensions: Record<string, number> = { xs: 40, sm: 56, md: 160, lg: 232, xl: 480 };
+ const px = dimensions[size] ?? 160;
+-const radius = { sm: 'rounded-[8px]', md: 'rounded-[12px]', lg: 'rounded-[16px]', full: 'rounded-full' }[rounded];
++const radius = { sm: 'rounded-[8px]', md: 'rounded-[12px]', lg: 'rounded-[16px]', full: 'rounded-full' }[
++  rounded
++];
+ ---
+ 
+ <div
+   class:list={[
+     'relative shrink-0 overflow-hidden bg-surface-3',
+     radius,
++    fill && 'aspect-square w-full',
+     className,
+   ]}
+-  style={`width:${px}px;height:${px}px`}
++  style={fill ? undefined : `width:${px}px;height:${px}px`}
+ >
+   {
+     src ? (
+@@ -37,7 +55,14 @@ const radius = { sm: 'rounded-[8px]', md: 'rounded-[12px]', lg: 'rounded-[16px]'
+       />
+     ) : (
+       <div class="grid h-full w-full place-items-center text-ink-2" aria-hidden="true">
+-        <svg width={Math.round(px * 0.3)} height={Math.round(px * 0.3)} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
++        <svg
++          width={Math.round(px * 0.3)}
++          height={Math.round(px * 0.3)}
++          viewBox="0 0 24 24"
++          fill="none"
++          stroke="currentColor"
++          stroke-width="1.5"
++        >
+           <path d="M9 18V6l10-2v12" />
+           <circle cx="6.5" cy="18" r="2.5" />
+           <circle cx="16.5" cy="16" r="2.5" />
+diff --git a/client/src/components/EmptyState.astro b/client/src/components/EmptyState.astro
+index 1f632fe..2e825fc 100644
+--- a/client/src/components/EmptyState.astro
++++ b/client/src/components/EmptyState.astro
+@@ -9,20 +9,20 @@ interface Props {
+ }
+ const { title, body, actionLabel, actionHref, icon = 'search' } = Astro.props;
+ ---
+-<div class="rounded-[14px] border border-dashed border-line bg-surface-1/40 px-5 py-10 text-center">
+-  <div class="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-full bg-surface-2 text-ink-2">
+-    <svg width="18" height="18" aria-hidden="true"><use href={`#a-${icon}`}></use></svg>
++<div class="rounded-[14px] border border-dashed border-line bg-surface-1/40 px-5 py-12 text-center">
++  <div class="mx-auto mb-3.5 grid h-11 w-11 place-items-center rounded-full bg-surface-2 text-ink-2">
++    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><use href={`#a-${icon}`}></use></svg>
+   </div>
+-  <p class="text-[15px] font-medium text-ink-0">{title}</p>
++  <p class="text-balance text-[15px] font-medium text-ink-0">{title}</p>
+   {body && <p class="mx-auto mt-1 max-w-[52ch] text-[13px] leading-relaxed text-ink-2">{body}</p>}
+   {
+     actionLabel && actionHref && (
+       <a
+         href={actionHref}
+-        class="mt-4 inline-flex items-center gap-2 rounded-full border border-line px-3.5 py-1.5 text-[12.5px] text-ink-1 transition hover:border-line-strong hover:text-ink-0"
++        class="press mt-4 inline-flex items-center gap-2 rounded-full border border-line px-3.5 py-1.5 text-[12.5px] text-ink-1 transition-colors hover:border-line-strong hover:bg-surface-2 hover:text-ink-0"
+       >
+         {actionLabel}
+-        <svg width="12" height="12" aria-hidden="true"><use href="#a-chevron-right"></use></svg>
++        <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-chevron-right"></use></svg>
+       </a>
+     )
+   }
+diff --git a/client/src/components/Icons.astro b/client/src/components/Icons.astro
+index 8630633..fb7b559 100644
+--- a/client/src/components/Icons.astro
++++ b/client/src/components/Icons.astro
+@@ -81,5 +81,10 @@ const { size = 22 } = Astro.props;
+   <symbol id="a-alert" viewBox="0 0 24 24"><path d="M11 4.6a1.4 1.4 0 0 1 2 0l8 13.5A1.4 1.4 0 0 1 19.8 20.2H4.2a1.4 1.4 0 0 1-1.2-2.1z" stroke-linejoin="round"/><path d="M12 9.8v4.6M12 17.4v.1" stroke-width="2"/></symbol>
+   <symbol id="a-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11.2V16M12 8v.1" stroke-width="2"/></symbol>
+   <symbol id="a-spinner" viewBox="0 0 24 24"><path d="M12 3.8a8.2 8.2 0 1 1-8.2 8.2" stroke-width="2.2"/></symbol>
++  <symbol id="a-menu" viewBox="0 0 24 24"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></symbol>
++  <symbol id="a-panel-close" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/><path d="m16.5 9.5-2.5 2.5 2.5 2.5"/></symbol>
++  <symbol id="a-panel-open" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/><path d="m14 9.5 2.5 2.5-2.5 2.5"/></symbol>
++  <symbol id="a-chevron-up" viewBox="0 0 24 24"><path d="m5.5 14.5 6.5-6 6.5 6"/></symbol>
++  <symbol id="a-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m9.2 9.2 5.6 5.6M14.8 9.2l-5.6 5.6"/></symbol>
+   <symbol id="a-spark" viewBox="0 0 24 24"><path d="M11 4.2 12.3 9 17 10.2 12.3 11.5 11 16.2 9.7 11.5 5 10.2 9.7 9z" stroke-linejoin="round"/><path d="M18.5 15.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z" stroke-linejoin="round"/></symbol>
+ </svg>
+diff --git a/client/src/components/MobileTabs.astro b/client/src/components/MobileTabs.astro
+index 6abb5c7..6be18a5 100644
+--- a/client/src/components/MobileTabs.astro
++++ b/client/src/components/MobileTabs.astro
+@@ -1,42 +1,64 @@
+ ---
+-/** Bottom tab bar on phones: five destinations, 44px targets, safe-area aware. */
++/**
++ * Bottom tab bar on phones: five destinations, 44px+ targets, and it sits
++ * exactly above the player — never on top of it. Height comes from --tab-h so
++ * the content padding in Base.astro stays in sync.
++ */
++import { mobileTabs, normalisePath } from '../lib/nav';
++
+ interface Props {
+   current: string;
+ }
+ const { current } = Astro.props;
+-const path = current.split('?')[0].split('#')[0] || '/';
+-
+-const tabs = [
+-  { href: '/', label: 'Home', icon: 'home', match: (p: string) => p === '/' },
+-  { href: '/search', label: 'Search', icon: 'search', match: (p: string) => p.startsWith('/search') },
+-  { href: '/charts', label: 'Charts', icon: 'charts', match: (p: string) => p.startsWith('/charts') },
+-  { href: '/library', label: 'Library', icon: 'library', match: (p: string) => p.startsWith('/library') },
+-  { href: '/recognize', label: 'Recognize', icon: 'mic', match: (p: string) => p.startsWith('/recognize') },
+-];
++const path = normalisePath(current);
+ ---
+ 
+ <nav
+-  class="fixed inset-x-0 bottom-[var(--player-h)] z-30 border-t border-line bg-surface-1/95 backdrop-blur-md lg:hidden"
++  class="fixed inset-x-0 bottom-[var(--player-h)] z-[var(--z-tabbar)] h-[var(--tab-h)] border-t border-line bg-surface-1/95 backdrop-blur-md lg:hidden"
+   aria-label="Main"
+ >
+-  <ul class="grid grid-cols-5">
++  <ul class="grid h-full grid-cols-5">
+     {
+-      tabs.map((tab) => {
++      mobileTabs.map((tab) => {
+         const active = tab.match(path);
+         return (
+-          <li>
++          <li class="h-full">
+             <a
+               href={tab.href}
+               aria-current={active ? 'page' : undefined}
+               class:list={[
+-                'flex min-h-[52px] flex-col items-center justify-center gap-1 text-[10.5px] transition',
+-                active ? 'text-accent' : 'text-ink-2',
++                'relative flex h-full flex-col items-center justify-center gap-0.5 transition-colors duration-150 active:bg-surface-2',
++                active ? 'text-accent' : 'text-ink-2 hover:text-ink-1',
+               ]}
+             >
+-              <span class:list={['grid h-7 w-11 place-items-center rounded-full transition', active && 'bg-[var(--color-accent-soft)]']}>
+-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href={`#a-${tab.icon}`} /></svg>
++              {active && (
++                <span
++                  class="absolute inset-x-4 top-0 h-[2px] rounded-b-full bg-accent"
++                  aria-hidden="true"
++                />
++              )}
++              <span
++                class:list={[
++                  'grid h-7 w-11 place-items-center rounded-full transition-colors',
++                  active && 'bg-[var(--color-accent-soft)]',
++                ]}
++              >
++                <svg
++                  width="20"
++                  height="20"
++                  viewBox="0 0 24 24"
++                  fill="none"
++                  stroke="currentColor"
++                  stroke-width="1.8"
++                  stroke-linecap="round"
++                  stroke-linejoin="round"
++                  aria-hidden="true"
++                  focusable="false"
++                >
++                  <use href={`#a-${tab.icon}`} />
++                </svg>
+               </span>
+-              {tab.label}
++              <span class="text-[10.5px] leading-none">{tab.short ?? tab.label}</span>
+             </a>
+           </li>
+         );
+diff --git a/client/src/components/PageHeader.astro b/client/src/components/PageHeader.astro
+index 3cefd0e..865a060 100644
+--- a/client/src/components/PageHeader.astro
++++ b/client/src/components/PageHeader.astro
+@@ -12,7 +12,9 @@ const { eyebrow, title, description, aside } = Astro.props;
+ <section class="mb-6 flex flex-wrap items-end justify-between gap-4">
+   <div>
+     {eyebrow && <p class="mb-1 text-[11px] uppercase tracking-[0.14em] text-ink-2">{eyebrow}</p>}
+-    <h1 class="text-[26px] font-semibold leading-tight tracking-[-0.025em] sm:text-[32px]">{title}</h1>
++    <h1 class="text-balance text-[26px] font-semibold leading-tight tracking-[-0.025em] sm:text-[32px]">
++      {title}
++    </h1>
+     {description && <p class="mt-1.5 max-w-[70ch] text-[13.5px] leading-relaxed text-ink-1">{description}</p>}
+   </div>
+   {aside}
+diff --git a/client/src/components/Shelf.astro b/client/src/components/Shelf.astro
+index eb0cb20..346779e 100644
+--- a/client/src/components/Shelf.astro
++++ b/client/src/components/Shelf.astro
+@@ -14,23 +14,37 @@ interface Props {
+ 
+ const { title, href, tracks, label, ranked = false, eager = false } = Astro.props;
+ const ids = tracks.map((track) => track.id);
++const headingId = `shelf-${label.replace(/\W+/g, '-').toLowerCase()}`;
+ ---
+ 
+ {
+   tracks.length > 0 && (
+-    <section class="mb-10" aria-labelledby={`shelf-${label.replace(/\W+/g, '-')}`}>
++    <section class="mb-10" aria-labelledby={headingId}>
+       <div class="mb-3 flex items-baseline justify-between gap-4">
+-        <h2 id={`shelf-${label.replace(/\W+/g, '-')}`} class="text-[19px] font-semibold tracking-[-0.01em]">
++        <h2 id={headingId} class="text-[19px] font-semibold tracking-[-0.01em]">
+           {title}
+         </h2>
+         {href && (
+-          <a href={href} class="text-[12px] text-ink-2 transition hover:text-ink-0">
++          <a
++            href={href}
++            class="group inline-flex shrink-0 items-center gap-1 rounded text-[12.5px] text-ink-2 transition-colors hover:text-ink-0"
++          >
+             See all
++            <svg
++              width="12"
++              height="12"
++              viewBox="0 0 24 24"
++              aria-hidden="true"
++              class="transition-transform group-hover:translate-x-0.5"
++            >
++              <use href="#a-chevron-right" />
++            </svg>
+           </a>
+         )}
+       </div>
+       <ul class="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+-        {tracks.map((track, index) => <li>
++        {tracks.map((track, index) => (
++          <li class="min-w-0">
+             <TrackCard
+               track={track}
+               contextIds={ids}
+@@ -39,7 +53,8 @@ const ids = tracks.map((track) => track.id);
+               eager={eager && index < 4}
+               rank={ranked ? index + 1 : undefined}
+             />
+-          </li>)}
++          </li>
++        ))}
+       </ul>
+     </section>
+   )
+diff --git a/client/src/components/Sidebar.astro b/client/src/components/Sidebar.astro
+deleted file mode 100644
+index 0f8ba5e..0000000
+--- a/client/src/components/Sidebar.astro
++++ /dev/null
+@@ -1,157 +0,0 @@
+----
+-/** Desktop rail: wordmark, search, primary nav, local playlists, legal footer. */
+-import CommandSearch from '../islands/CommandSearch';
+-
+-interface Props {
+-  current: string;
+-}
+-const { current } = Astro.props;
+-
+-const nav = [
+-  { href: '/', label: 'Home', icon: 'home', match: (p: string) => p === '/' },
+-  { href: '/search', label: 'Search', icon: 'search', match: (p: string) => p.startsWith('/search') },
+-  { href: '/charts', label: 'Charts', icon: 'charts', match: (p: string) => p.startsWith('/charts') },
+-  { href: '/genres', label: 'Genres', icon: 'spark', match: (p: string) => p.startsWith('/genre') },
+-  { href: '/library', label: 'Library', icon: 'library', match: (p: string) => p.startsWith('/library') },
+-  { href: '/recognize', label: 'Recognize', icon: 'mic', match: (p: string) => p.startsWith('/recognize') },
+-];
+-
+-const path = current.split('?')[0].split('#')[0] || '/';
+----
+-
+-<aside
+-  class="fixed inset-y-0 left-0 z-30 hidden w-[var(--sidebar-w)] flex-col border-r border-line bg-surface-1 lg:flex"
+-  aria-label="Primary"
+->
+-  <div class="px-4 pb-3 pt-5">
+-    <a href="/" class="flex items-center gap-2.5 rounded-lg" aria-label="Auralis home">
+-      <span class="grid h-8 w-8 place-items-center rounded-[9px] bg-accent text-[var(--color-accent-ink)]">
+-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+-          <path d="M4 14v-4M8.5 17V7M13 20V4M17.5 16V8M22 13v-2" />
+-        </svg>
+-      </span>
+-      <span class="text-[16px] font-semibold tracking-[-0.01em]">Auralis</span>
+-    </a>
+-  </div>
+-
+-  <div class="px-3 pb-3">
+-    <CommandSearch client:load />
+-  </div>
+-
+-  <nav class="px-2" aria-label="Main">
+-    <ul class="space-y-0.5">
+-      {
+-        nav.map((item) => {
+-          const active = item.match(path);
+-          return (
+-            <li>
+-              <a
+-                href={item.href}
+-                aria-current={active ? 'page' : undefined}
+-                class:list={[
+-                  'flex items-center gap-3 rounded-[9px] px-3 py-2 text-[13.5px] transition',
+-                  active ? 'bg-surface-2 font-medium text-ink-0' : 'text-ink-1 hover:bg-surface-2 hover:text-ink-0',
+-                ]}
+-              >
+-                <span class:list={['grid h-7 w-7 shrink-0 place-items-center rounded-[8px] transition', active ? 'bg-[var(--color-accent-soft)] text-accent' : 'text-ink-2']}>
+-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href={`#a-${item.icon}`} /></svg>
+-                </span>
+-                {item.label}
+-                {active && <span class="ml-auto h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />}
+-              </a>
+-            </li>
+-          );
+-        })
+-      }
+-    </ul>
+-  </nav>
+-
+-  <div class="mx-4 my-4 h-px bg-line" role="presentation"></div>
+-
+-  <div class="min-h-0 flex-1 overflow-y-auto px-2" data-sidebar-playlists>
+-    <div class="flex items-center justify-between px-3 pb-1.5">
+-      <p class="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">Your playlists</p>
+-      <a href="/library#playlists" class="rounded p-1 text-ink-2 transition hover:bg-surface-2 hover:text-ink-0" aria-label="Manage playlists">
+-        <svg width="14" height="14" aria-hidden="true"><use href="#a-plus" /></svg>
+-      </a>
+-    </div>
+-    <ul id="sidebar-playlist-list" class="space-y-0.5 text-[13px] text-ink-1">
+-      <li class="px-3 py-1.5 text-[12px] text-ink-2" data-empty-hint>Playlists you create appear here.</li>
+-    </ul>
+-  </div>
+-
+-  <div class="border-t border-line px-4 py-3">
+-    <div class="mb-2 flex items-center gap-2 text-[11px] text-ink-2">
+-      <span
+-        id="api-status-dot"
+-        class="h-1.5 w-1.5 rounded-full bg-ink-2"
+-        aria-hidden="true"></span>
+-      <span id="api-status-text">Checking API…</span>
+-    </div>
+-    <nav class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-2" aria-label="Legal">
+-      <a href="/about" class="hover:text-ink-0">About</a>
+-      <a href="/privacy" class="hover:text-ink-0">Privacy</a>
+-      <a href="/terms" class="hover:text-ink-0">Terms</a>
+-      <a href="/dmca" class="hover:text-ink-0">DMCA</a>
+-      <a href="/design" class="hover:text-ink-0">Design</a>
+-    </nav>
+-    <p class="mt-2 text-[10.5px] leading-relaxed text-ink-2">
+-      Audio by its creators on SoundCloud. Stream only.
+-    </p>
+-  </div>
+-</aside>
+-
+-<script>
+-  // Sidebar is server-rendered; playlists and the status dot are filled in once
+-  // the stores hydrate. Tiny script, no framework, no hydration cost.
+-  import { useLibrary } from '../stores/library';
+-  import { api } from '../lib/api';
+-
+-  function paintPlaylists() {
+-    const list = document.getElementById('sidebar-playlist-list');
+-    if (!list) return;
+-    const { playlists } = useLibrary.getState();
+-    if (playlists.length === 0) return;
+-    list.innerHTML = '';
+-    for (const playlist of playlists.slice(0, 12)) {
+-      const li = document.createElement('li');
+-      const a = document.createElement('a');
+-      a.href = `/library#playlist-${playlist.id}`;
+-      a.className = 'flex items-center gap-2.5 rounded-[8px] px-3 py-1.5 text-ink-1 hover:bg-surface-2 hover:text-ink-0';
+-      a.innerHTML = `<svg width="14" height="14" aria-hidden="true" class="text-ink-2"><use href="#a-library"/></svg><span class="truncate"></span><span class="ml-auto text-[10.5px] text-ink-2 nums">${playlist.trackIds.length}</span>`;
+-      a.querySelector('span')!.textContent = playlist.name;
+-      li.appendChild(a);
+-      list.appendChild(li);
+-    }
+-  }
+-
+-  function markStatus(state: 'ok' | 'degraded' | 'down' | 'checking') {
+-    const dot = document.getElementById('api-status-dot');
+-    const text = document.getElementById('api-status-text');
+-    if (!dot || !text) return;
+-    const colours: Record<string, string> = {
+-      ok: 'var(--color-ok)',
+-      degraded: '#d9a13b',
+-      down: 'var(--color-danger)',
+-      checking: 'var(--color-ink-2)',
+-    };
+-    const labels: Record<string, string> = {
+-      ok: 'API online',
+-      degraded: 'API degraded',
+-      down: 'API offline',
+-      checking: 'Checking API…',
+-    };
+-    dot.style.background = colours[state];
+-    text.textContent = labels[state];
+-  }
+-
+-  useLibrary.getState().hydrate();
+-  paintPlaylists();
+-  useLibrary.subscribe(paintPlaylists);
+-
+-  markStatus('checking');
+-  api
+-    .health()
+-    .then((health) => markStatus(health.status === 'ok' ? 'ok' : 'degraded'))
+-    .catch(() => markStatus('down'));
+-</script>
+diff --git a/client/src/components/TrackCard.astro b/client/src/components/TrackCard.astro
+index 881124a..1d39c08 100644
+--- a/client/src/components/TrackCard.astro
++++ b/client/src/components/TrackCard.astro
+@@ -8,7 +8,7 @@
+  */
+ import Artwork from './Artwork.astro';
+ import TrackActions from '../islands/TrackActions';
+-import { formatCount, formatDuration, truncate } from '../lib/format';
++import { formatCount, formatDuration } from '../lib/format';
+ import type { Track } from '../lib/types';
+ 
+ interface Props {
+@@ -37,20 +37,27 @@ function slugOf(title: string): string {
+ }
+ ---
+ 
+-<article class="group relative flex flex-col gap-3" data-track-id={track.id}>
++<article class="group relative flex min-w-0 flex-col gap-2.5" data-track-id={track.id}>
+   <div class="relative">
+     <a href={href} class="block overflow-hidden rounded-[12px] focus-visible:outline-offset-4">
+-      <div class="relative transition-transform duration-200 ease-[var(--ease-out-quint)] group-hover:scale-[1.015]">
+-        <Artwork src={track.artwork.medium ?? track.artwork.large} alt={`${track.title} artwork`} size="md" eager={eager} class="!h-auto !w-full aspect-square" />
++      <div class="art-lift relative overflow-hidden rounded-[12px] transition-transform duration-200 ease-[var(--ease-out-quint)] group-hover:scale-[1.02]">
++        <Artwork
++          fill
++          src={track.artwork.medium ?? track.artwork.large}
++          alt={`${track.title} artwork`}
++          eager={eager}
++        />
+         <span class="pointer-events-none absolute inset-0 rounded-[12px] ring-1 ring-inset ring-white/5"></span>
+       </div>
+     </a>
++
+     {rank !== undefined && (
+-      <span class="pointer-events-none absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-semibold tabular text-ink-0 backdrop-blur-sm">
++      <span class="pointer-events-none absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-ink-0 backdrop-blur-sm nums">
+         #{rank}
+       </span>
+     )}
+-    <div class="absolute bottom-2 right-2 translate-y-2 opacity-0 transition-all duration-200 ease-[var(--ease-out-quint)] group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100">
++
++    <div class="absolute bottom-2 right-2 translate-y-2 opacity-0 transition-[opacity,transform] duration-200 ease-[var(--ease-out-quint)] group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100 touch-visible">
+       <TrackActions
+         client:visible
+         track={track}
+@@ -64,19 +71,30 @@ function slugOf(title: string): string {
+   </div>
+ 
+   <div class="min-w-0">
+-    <a href={href} class="line-clamp-2 text-sm font-medium leading-5 text-ink-0 hover:text-accent">
+-      {truncate(track.title, 52)}
++    <a
++      href={href}
++      title={track.title}
++      class="line-clamp-2 text-[13.5px] font-medium leading-[1.35] text-ink-0 transition-colors hover:text-accent"
++    >
++      {track.title}
+     </a>
+     <a
+       href={`/artist/${track.artist.id}-${track.artist.permalink || 'artist'}`}
+-      class="mt-1 block truncate text-[13px] text-ink-1 hover:text-ink-0"
+-    >{track.artist.username}</a>
+-    <p class="mt-1 flex items-center gap-1.5 text-[12px] text-ink-2 nums" aria-label={`${formatCount(track.playback_count)} plays, ${formatDuration(track.duration_ms)}`}>
+-      <svg width="12" height="12" aria-hidden="true"><use href="#a-play" /></svg>
++      class="mt-1 block truncate text-[12.5px] text-ink-1 transition-colors hover:text-ink-0"
++    >
++      {track.artist.username}
++    </a>
++    <p
++      class="mt-1 flex items-center gap-1.5 text-[11.5px] text-ink-2 nums"
++      aria-label={`${formatCount(track.playback_count)} plays, ${formatDuration(track.duration_ms)}`}
++    >
++      <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true" class="shrink-0">
++        <use href="#a-headphones"></use>
++      </svg>
+       {formatCount(track.playback_count)}
+       <span aria-hidden="true">·</span>
+       {formatDuration(track.duration_ms)}
+-      {!track.playable && <span class="text-danger">· unavailable</span>}
++      {!track.playable && <span class="truncate text-danger">· n/a</span>}
+     </p>
+   </div>
+ </article>
+diff --git a/client/src/components/TrackRow.astro b/client/src/components/TrackRow.astro
+index 3f1c097..ed08b94 100644
+--- a/client/src/components/TrackRow.astro
++++ b/client/src/components/TrackRow.astro
+@@ -1,5 +1,14 @@
+ ---
+-/** Dense list row: index/play swap, art, title, artist, genre, plays, duration. */
++/**
++ * Dense list row: index/play swap, art, title, artist, genre, plays, duration.
++ *
++ * Grid discipline: the number of *visible* children must equal the number of
++ * columns at every breakpoint. The previous version declared 3 columns on
++ * mobile for 4 visible items (and 6 on desktop for 7, because the hover play
++ * button was a second grid child), so the action buttons wrapped onto a second
++ * row. The play affordance is now an overlay inside the 40px index cell, so the
++ * child count never changes.
++ */
+ import Artwork from './Artwork.astro';
+ import TrackActions from '../islands/TrackActions';
+ import { formatCount, formatDuration } from '../lib/format';
+@@ -29,40 +38,61 @@ function slugOf(title: string): string {
+ ---
+ 
+ <li
+-  class="group grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] px-2 py-2 transition-colors hover:bg-surface-2 md:grid-cols-[28px_minmax(0,2.4fr)_minmax(0,1.1fr)_82px_64px_auto] md:gap-4"
++  class="group grid grid-cols-[40px_minmax(0,1fr)_auto_auto] items-center gap-3 rounded-[10px] px-2 py-2 transition-colors hover:bg-surface-2 md:grid-cols-[40px_minmax(0,2.4fr)_minmax(0,1fr)_84px_64px_auto] md:gap-4"
+   data-track-id={track.id}
+ >
+-  <span class="text-right text-[13px] text-ink-2 nums group-hover:hidden" aria-hidden="true">{index + 1}</span>
+-  <div class="hidden group-hover:block">
+-    <TrackActions
+-      client:visible
+-      track={track}
+-      contextIds={contextIds}
+-      contextLabel={contextLabel}
+-      contextHref={contextHref}
+-      variant="row"
+-      contextKey={`${contextLabel}-row-${track.id}`}
+-    />
++  {/* index ⇄ play: one cell, one child, no column shift on hover */}
++  <div class="relative grid h-10 w-10 place-items-center">
++    <span
++      class="text-[13px] text-ink-2 nums transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
++      aria-hidden="true">{index + 1}</span
++    >
++    <div class="absolute inset-0 grid place-items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 touch-visible">
++      <TrackActions
++        client:visible
++        track={track}
++        contextIds={contextIds}
++        contextLabel={contextLabel}
++        contextHref={contextHref}
++        variant="row"
++        contextKey={`${contextLabel}-row-${track.id}`}
++      />
++    </div>
+   </div>
+ 
+   <div class="flex min-w-0 items-center gap-3">
+     <Artwork src={track.artwork.small} alt="" size="xs" />
+     <div class="min-w-0">
+-      <a href={href} class="block truncate text-[14px] font-medium text-ink-0 hover:text-accent">{track.title}</a>
++      <a
++        href={href}
++        title={track.title}
++        class="block truncate text-[14px] font-medium text-ink-0 transition-colors hover:text-accent"
++      >
++        {track.title}
++      </a>
+       <a
+         href={`/artist/${track.artist.id}-${track.artist.permalink || 'artist'}`}
+-        class="block truncate text-[12.5px] text-ink-1 hover:text-ink-0"
+-      >{track.artist.username}</a>
++        class="block truncate text-[12.5px] text-ink-1 transition-colors hover:text-ink-0"
++      >
++        {track.artist.username}
++      </a>
+     </div>
+   </div>
+ 
+   <span class="hidden truncate text-[12.5px] text-ink-2 md:block">{showAlbum ?? track.genre ?? ''}</span>
+-  <span class="hidden text-right text-[12.5px] text-ink-2 nums md:block">{formatCount(track.playback_count)}</span>
+-  <span class="text-right text-[12.5px] text-ink-2 nums">{formatDuration(track.duration_ms)}</span>
+-  <div class="flex items-center justify-end">
++  <span class="hidden text-right text-[12.5px] text-ink-2 nums md:block">
++    {formatCount(track.playback_count)}
++  </span>
++  <span class="shrink-0 text-right text-[12.5px] text-ink-2 nums">
++    {formatDuration(track.duration_ms)}
++  </span>
++
++  <div class="flex shrink-0 items-center justify-end">
+     {
+       !track.playable ? (
+-        <span class="rounded-full bg-surface-3 px-2 py-1 text-[10.5px] uppercase tracking-wide text-ink-2">Unavailable</span>
++        <span class="rounded-full bg-surface-3 px-2 py-1 text-[10.5px] uppercase tracking-wide text-ink-2">
++          Unavailable
++        </span>
+       ) : (
+         <TrackActions
+           client:visible
+diff --git a/client/src/islands/CommandSearch.tsx b/client/src/islands/CommandSearch.tsx
+index 87ac809..9a2ec29 100644
+--- a/client/src/islands/CommandSearch.tsx
++++ b/client/src/islands/CommandSearch.tsx
+@@ -2,9 +2,15 @@
+  * Command-palette search: Ctrl/Cmd+K or "/" opens it from anywhere.
+  * Debounced, cancels stale requests, keyboard-navigable, and it never blocks
+  * navigation — Enter goes to the full search page if nothing is highlighted.
++ *
++ * The palette is controlled by the shell (the sidebar owns `open`) and renders
++ * through a portal: it used to live inside the sidebar subtree, which is
++ * `display:none` below `lg`, so on phones the dialog mounted but could never
++ * be seen. A portal also puts it above the player bar and the drawers.
+  */
+ 
+-import { useEffect, useMemo, useRef, useState } from 'react';
++import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
++import { createPortal } from 'react-dom';
+ import { api } from '../lib/api';
+ import { usePlayer } from '../stores/player';
+ import { formatDuration } from '../lib/format';
+@@ -12,7 +18,8 @@ import { Icon } from './Icon';
+ import type { Artist, Track } from '../lib/types';
+ 
+ interface Props {
+-  initialQuery?: string;
++  open: boolean;
++  onOpenChange: (open: boolean) => void;
+ }
+ 
+ type Item =
+@@ -43,44 +50,96 @@ function saveRecent(query: string): void {
+   }
+ }
+ 
+-export default function CommandSearch({ initialQuery = '' }: Props) {
+-  const [open, setOpen] = useState(false);
+-  const [query, setQuery] = useState(initialQuery);
++function clearRecent(): void {
++  try {
++    window.localStorage.removeItem(RECENT_KEY);
++  } catch {
++    /* ignore */
++  }
++}
++
++export default function CommandSearch({ open, onOpenChange }: Props) {
++  const [query, setQuery] = useState('');
+   const [tracks, setTracks] = useState<Track[]>([]);
+   const [artists, setArtists] = useState<Artist[]>([]);
+   const [loading, setLoading] = useState(false);
+   const [highlight, setHighlight] = useState(0);
+   const [recent, setRecent] = useState<string[]>([]);
++  const [mounted, setMounted] = useState(false);
+   const inputRef = useRef<HTMLInputElement | null>(null);
++  const dialogRef = useRef<HTMLDivElement | null>(null);
++  const restoreFocus = useRef<HTMLElement | null>(null);
+   const abortRef = useRef<AbortController | null>(null);
+   const playTrack = usePlayer((state) => state.playTrack);
++  const listId = useId();
+ 
+-  useEffect(() => setRecent(loadRecent()), []);
++  useEffect(() => setMounted(true), []);
+ 
+-  // Global shortcuts.
++  const close = useCallback(() => onOpenChange(false), [onOpenChange]);
++
++  // Global shortcuts: ⌘K / Ctrl-K, "/" outside a field, Escape to close, and
++  // the `auralis:search` event the mobile header button dispatches.
+   useEffect(() => {
+     function onKey(event: KeyboardEvent) {
+       const target = event.target as HTMLElement | null;
+-      const typing = target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
++      const typing =
++        target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+       if ((event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey)) {
+         event.preventDefault();
+-        setOpen(true);
+-      } else if (event.key === '/' && !typing) {
++        onOpenChange(!open);
++      } else if (event.key === '/' && !typing && !open) {
+         event.preventDefault();
+-        setOpen(true);
++        onOpenChange(true);
+       } else if (event.key === 'Escape' && open) {
+-        setOpen(false);
++        event.preventDefault();
++        close();
+       }
+     }
++    const onOpenEvent = () => onOpenChange(true);
+     window.addEventListener('keydown', onKey);
+-    return () => window.removeEventListener('keydown', onKey);
+-  }, [open]);
++    window.addEventListener('auralis:search', onOpenEvent);
++    return () => {
++      window.removeEventListener('keydown', onKey);
++      window.removeEventListener('auralis:search', onOpenEvent);
++    };
++  }, [open, close, onOpenChange]);
+ 
++  // Open/close lifecycle: scroll lock, focus in, focus restored.
+   useEffect(() => {
+-    if (open) {
+-      const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
+-      return () => window.clearTimeout(timer);
++    if (!open) return;
++    restoreFocus.current = document.activeElement as HTMLElement | null;
++    const previousOverflow = document.body.style.overflow;
++    document.body.style.overflow = 'hidden';
++    setRecent(loadRecent());
++    const timer = window.setTimeout(() => {
++      inputRef.current?.focus();
++      inputRef.current?.select();
++    }, 20);
++
++    function onTab(event: KeyboardEvent) {
++      if (event.key !== 'Tab') return;
++      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
++        'button:not([disabled]), a[href], input, [tabindex]:not([tabindex="-1"])',
++      );
++      if (!focusable || focusable.length === 0) return;
++      const first = focusable[0]!;
++      const last = focusable[focusable.length - 1]!;
++      if (event.shiftKey && document.activeElement === first) {
++        event.preventDefault();
++        last.focus();
++      } else if (!event.shiftKey && document.activeElement === last) {
++        event.preventDefault();
++        first.focus();
++      }
+     }
++    document.addEventListener('keydown', onTab);
++
++    return () => {
++      window.clearTimeout(timer);
++      document.removeEventListener('keydown', onTab);
++      document.body.style.overflow = previousOverflow;
++      restoreFocus.current?.focus?.();
++    };
+   }, [open]);
+ 
+   // Debounced fetch with cancellation of the previous request.
+@@ -119,6 +178,14 @@ export default function CommandSearch({ initialQuery = '' }: Props) {
+     };
+   }, [query]);
+ 
++  // Reset the query when the palette closes, so the next open is clean.
++  useEffect(() => {
++    if (!open) {
++      setQuery('');
++      setHighlight(0);
++    }
++  }, [open]);
++
+   const items = useMemo<Item[]>(() => {
+     const list: Item[] = [];
+     for (const track of tracks) list.push({ kind: 'track', track });
+@@ -132,10 +199,10 @@ export default function CommandSearch({ initialQuery = '' }: Props) {
+       saveRecent(query);
+       playTrack(item.track, {
+         queue: tracks,
+-        label: `Search: ${query}`,
+-        href: `/search?q=${encodeURIComponent(query)}`,
++        label: `Search: ${query.trim()}`,
++        href: `/search?q=${encodeURIComponent(query.trim())}`,
+       });
+-      setOpen(false);
++      close();
+     } else if (item.kind === 'artist') {
+       saveRecent(query);
+       window.location.href = `/artist/${item.artist.id}-${item.artist.permalink || 'artist'}`;
+@@ -148,10 +215,16 @@ export default function CommandSearch({ initialQuery = '' }: Props) {
+   function onInputKey(event: React.KeyboardEvent<HTMLInputElement>) {
+     if (event.key === 'ArrowDown') {
+       event.preventDefault();
+-      setHighlight((index) => Math.min(items.length - 1, index + 1));
++      setHighlight((index) => (items.length === 0 ? 0 : Math.min(items.length - 1, index + 1)));
+     } else if (event.key === 'ArrowUp') {
+       event.preventDefault();
+       setHighlight((index) => Math.max(0, index - 1));
++    } else if (event.key === 'Home') {
++      event.preventDefault();
++      setHighlight(0);
++    } else if (event.key === 'End') {
++      event.preventDefault();
++      setHighlight(Math.max(0, items.length - 1));
+     } else if (event.key === 'Enter') {
+       event.preventDefault();
+       const item = items[highlight];
+@@ -160,135 +233,227 @@ export default function CommandSearch({ initialQuery = '' }: Props) {
+     }
+   }
+ 
+-  return (
+-    <>
+-      <button
+-        type="button"
+-        onClick={() => setOpen(true)}
+-        className="group flex w-full items-center gap-2.5 rounded-full border border-line bg-surface-2 px-3.5 py-2 text-left text-[13px] text-ink-2 transition hover:border-line-strong hover:bg-surface-3"
+-        aria-label="Open search"
+-      >
+-        <Icon name="search" size={16} />
+-        <span className="flex-1">Search tracks, artists, playlists</span>
+-        <kbd className="hidden rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-ink-2 sm:block">⌘K</kbd>
+-      </button>
++  if (!mounted) return null;
+ 
+-      {open && (
++  const showRecent = query.trim().length < 2;
++
++  return createPortal(
++    open ? (
++      <div
++        className="animate-fade-in fixed inset-0 z-[var(--z-palette)] flex items-start justify-center bg-black/65 px-3 pt-[8vh] backdrop-blur-sm sm:px-4 sm:pt-[12vh]"
++        role="presentation"
++        onMouseDown={(event) => {
++          if (event.target === event.currentTarget) close();
++        }}
++      >
+         <div
+-          className="fixed inset-0 z-[70] flex items-start justify-center bg-black/65 px-4 pt-[12vh] backdrop-blur-sm"
++          ref={dialogRef}
+           role="dialog"
+           aria-modal="true"
+           aria-label="Search"
+-          onMouseDown={(event) => {
+-            if (event.target === event.currentTarget) setOpen(false);
+-          }}
++          className="animate-rise flex max-h-[min(76dvh,620px)] w-full max-w-[580px] flex-col overflow-hidden rounded-[16px] border border-line bg-surface-1 shadow-[0_40px_120px_-20px_rgba(0,0,0,.9)]"
+         >
+-          <div className="w-full max-w-[560px] overflow-hidden rounded-[16px] border border-line bg-surface-1 shadow-[0_40px_120px_-20px_rgba(0,0,0,.9)]">
+-            <div className="flex items-center gap-3 border-b border-line px-4">
+-              <Icon name={loading ? 'spinner' : 'search'} size={18} className={loading ? 'spin text-ink-2' : 'text-ink-2'} />
+-              <input
+-                ref={inputRef}
+-                value={query}
+-                onChange={(event) => setQuery(event.target.value)}
+-                onKeyDown={onInputKey}
+-                placeholder="What do you want to hear?"
+-                className="h-[54px] flex-1 bg-transparent text-[15px] text-ink-0 outline-none placeholder:text-ink-2"
+-                aria-label="Search query"
+-                autoComplete="off"
+-                spellCheck={false}
+-              />
+-              <button type="button" onClick={() => setOpen(false)} className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-ink-2 hover:text-ink-0">
+-                ESC
++          <div className="field m-3 mb-0 shrink-0 gap-2.5 px-3">
++            <Icon name="search" size={17} className="shrink-0 text-ink-2" />
++            <input
++              ref={inputRef}
++              value={query}
++              onChange={(event) => setQuery(event.target.value)}
++              onKeyDown={onInputKey}
++              placeholder="What do you want to hear?"
++              className="h-11 min-w-0 flex-1 bg-transparent text-[15px] text-ink-0 outline-none"
++              role="combobox"
++              aria-expanded={items.length > 0}
++              aria-controls={listId}
++              aria-autocomplete="list"
++              aria-label="Search query"
++              aria-activedescendant={items[highlight] ? `${listId}-${highlight}` : undefined}
++              autoComplete="off"
++              spellCheck={false}
++            />
++            {loading && <Icon name="spinner" size={15} className="spin shrink-0 text-ink-2" />}
++            {query.length > 0 && (
++              <button
++                type="button"
++                onClick={() => {
++                  setQuery('');
++                  inputRef.current?.focus();
++                }}
++                aria-label="Clear search"
++                className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-ink-2 transition hover:bg-surface-3 hover:text-ink-0"
++              >
++                <Icon name="x-circle" size={15} />
+               </button>
+-            </div>
++            )}
++            <button
++              type="button"
++              onClick={close}
++              className="hidden shrink-0 rounded-[6px] border border-line px-1.5 py-0.5 font-mono text-[10px] text-ink-2 transition hover:border-line-strong hover:text-ink-0 sm:block"
++            >
++              ESC
++            </button>
++          </div>
++
++          <p className="sr-only" role="status" aria-live="polite">
++            {loading
++              ? 'Searching'
++              : query.trim().length >= 2
++                ? `${items.length} ${items.length === 1 ? 'result' : 'results'}`
++                : 'Type at least two characters'}
++          </p>
+ 
+-            <div className="max-h-[52vh] overflow-y-auto py-1.5">
+-              {query.trim().length < 2 ? (
+-                <div className="px-4 py-2">
+-                  {recent.length > 0 ? (
+-                    <>
+-                      <p className="px-1 pb-1 text-[10.5px] uppercase tracking-[0.1em] text-ink-2">Recent</p>
++          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2.5">
++            {showRecent ? (
++              <div>
++                {recent.length > 0 ? (
++                  <>
++                    <div className="flex items-center justify-between px-2 pb-1">
++                      <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">
++                        Recent
++                      </p>
++                      <button
++                        type="button"
++                        onClick={() => {
++                          clearRecent();
++                          setRecent([]);
++                        }}
++                        className="rounded px-1.5 py-0.5 text-[11px] text-ink-2 transition hover:bg-surface-2 hover:text-ink-0"
++                      >
++                        Clear
++                      </button>
++                    </div>
++                    <ul>
+                       {recent.map((item) => (
+-                        <button
+-                          key={item}
+-                          type="button"
+-                          onClick={() => setQuery(item)}
+-                          className="flex w-full items-center gap-2.5 rounded-[8px] px-1 py-2 text-left text-[13.5px] text-ink-1 hover:bg-surface-2 hover:text-ink-0"
+-                        >
+-                          <Icon name="clock" size={15} /> {item}
+-                        </button>
++                        <li key={item}>
++                          <button
++                            type="button"
++                            onClick={() => {
++                              setQuery(item);
++                              inputRef.current?.focus();
++                            }}
++                            className="flex w-full items-center gap-2.5 rounded-[8px] px-2 py-2 text-left text-[13.5px] text-ink-1 transition hover:bg-surface-2 hover:text-ink-0"
++                          >
++                            <Icon name="clock" size={15} className="text-ink-2" />
++                            <span className="truncate">{item}</span>
++                          </button>
++                        </li>
+                       ))}
+-                    </>
+-                  ) : (
+-                    <p className="px-1 py-3 text-center text-[12.5px] text-ink-2">
+-                      Type to search · <kbd className="font-mono">↑</kbd> <kbd className="font-mono">↓</kbd> to move · <kbd className="font-mono">↵</kbd> to open
+-                    </p>
+-                  )}
+-                </div>
+-              ) : items.length === 0 && !loading ? (
+-                <p className="px-4 py-8 text-center text-[13px] text-ink-2">Nothing for “{query}”. Try a different word.</p>
+-              ) : (
+-                <ul role="listbox" aria-label="Search results">
+-                  {items.map((item, i) => {
+-                    const selected = i === highlight;
+-                    const key =
+-                      item.kind === 'track' ? `t-${item.track.id}` : item.kind === 'artist' ? `a-${item.artist.id}` : 'search-all';
+-                    return (
+-                      <li key={key} role="option" aria-selected={selected}>
+-                        <button
+-                          type="button"
+-                          onMouseEnter={() => setHighlight(i)}
+-                          onClick={() => choose(item)}
+-                          className={`flex w-full items-center gap-3 px-3 py-2 text-left transition ${selected ? 'bg-surface-2' : ''}`}
+-                        >
+-                          {item.kind === 'track' ? (
+-                            <>
+-                              {item.track.artwork.small ? (
+-                                <img src={item.track.artwork.small} alt="" width={38} height={38} className="h-[38px] w-[38px] rounded-[6px] object-cover" />
+-                              ) : (
+-                                <div className="h-[38px] w-[38px] rounded-[6px] bg-surface-3" />
+-                              )}
+-                              <span className="min-w-0 flex-1">
+-                                <span className="block truncate text-[13.5px] text-ink-0">{item.track.title}</span>
+-                                <span className="block truncate text-[11.5px] text-ink-2">{item.track.artist.username}</span>
++                    </ul>
++                  </>
++                ) : (
++                  <p className="px-2 py-6 text-center text-[12.5px] leading-relaxed text-ink-2">
++                    Type to search · <kbd className="font-mono">↑</kbd>{' '}
++                    <kbd className="font-mono">↓</kbd> to move · <kbd className="font-mono">↵</kbd> to
++                    open
++                  </p>
++                )}
++              </div>
++            ) : items.length === 0 && !loading ? (
++              <p className="px-2 py-8 text-center text-[13px] text-ink-2">
++                Nothing for “{query.trim()}”. Try a different word.
++              </p>
++            ) : (
++              <ul id={listId} role="listbox" aria-label="Search results">
++                {items.map((item, i) => {
++                  const selected = i === highlight;
++                  const key =
++                    item.kind === 'track'
++                      ? `t-${item.track.id}`
++                      : item.kind === 'artist'
++                        ? `a-${item.artist.id}`
++                        : 'search-all';
++                  return (
++                    <li key={key} role="option" id={`${listId}-${i}`} aria-selected={selected}>
++                      <button
++                        type="button"
++                        onMouseEnter={() => setHighlight(i)}
++                        onClick={() => choose(item)}
++                        tabIndex={-1}
++                        className={`flex w-full items-center gap-3 rounded-[9px] px-2 py-2 text-left transition ${
++                          selected ? 'bg-surface-2' : 'hover:bg-surface-2/60'
++                        }`}
++                      >
++                        {item.kind === 'track' ? (
++                          <>
++                            {item.track.artwork.small ? (
++                              <img
++                                src={item.track.artwork.small}
++                                alt=""
++                                width={38}
++                                height={38}
++                                className="h-[38px] w-[38px] shrink-0 rounded-[6px] object-cover"
++                              />
++                            ) : (
++                              <div className="h-[38px] w-[38px] shrink-0 rounded-[6px] bg-surface-3" />
++                            )}
++                            <span className="min-w-0 flex-1">
++                              <span className="block truncate text-[13.5px] text-ink-0">
++                                {item.track.title}
+                               </span>
+-                              <span className="text-[11px] text-ink-2 nums">{formatDuration(item.track.duration_ms)}</span>
+-                              <Icon name="play" size={14} className="text-ink-2" />
+-                            </>
+-                          ) : item.kind === 'artist' ? (
+-                            <>
+-                              {item.artist.avatar_url ? (
+-                                <img src={item.artist.avatar_url} alt="" width={38} height={38} className="h-[38px] w-[38px] rounded-full object-cover" />
+-                              ) : (
+-                                <div className="h-[38px] w-[38px] rounded-full bg-surface-3" />
+-                              )}
+-                              <span className="min-w-0 flex-1">
+-                                <span className="block truncate text-[13.5px] text-ink-0">{item.artist.username}</span>
+-                                <span className="block text-[11.5px] text-ink-2">Artist · {item.artist.track_count} tracks</span>
++                              <span className="block truncate text-[11.5px] text-ink-2">
++                                {item.track.artist.username}
+                               </span>
+-                              <Icon name="chevron-right" size={14} className="text-ink-2" />
+-                            </>
+-                          ) : (
+-                            <>
+-                              <span className="grid h-[38px] w-[38px] place-items-center rounded-[8px] bg-surface-3 text-ink-1">
+-                                <Icon name="search" size={16} />
++                            </span>
++                            <span className="hidden text-[11px] text-ink-2 nums sm:inline">
++                              {formatDuration(item.track.duration_ms)}
++                            </span>
++                            <Icon name="play" size={13} className="shrink-0 text-ink-2" />
++                          </>
++                        ) : item.kind === 'artist' ? (
++                          <>
++                            {item.artist.avatar_url ? (
++                              <img
++                                src={item.artist.avatar_url}
++                                alt=""
++                                width={38}
++                                height={38}
++                                className="h-[38px] w-[38px] shrink-0 rounded-full object-cover"
++                              />
++                            ) : (
++                              <div className="h-[38px] w-[38px] shrink-0 rounded-full bg-surface-3" />
++                            )}
++                            <span className="min-w-0 flex-1">
++                              <span className="block truncate text-[13.5px] text-ink-0">
++                                {item.artist.username}
+                               </span>
+-                              <span className="flex-1 text-[13.5px] text-ink-0">
+-                                See all results for “{item.query}”
++                              <span className="block truncate text-[11.5px] text-ink-2">
++                                Artist · {item.artist.track_count} tracks
+                               </span>
+-                              <Icon name="chevron-right" size={14} className="text-ink-2" />
+-                            </>
+-                          )}
+-                        </button>
+-                      </li>
+-                    );
+-                  })}
+-                </ul>
+-              )}
+-            </div>
++                            </span>
++                            <Icon name="chevron-right" size={14} className="shrink-0 text-ink-2" />
++                          </>
++                        ) : (
++                          <>
++                            <span className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[8px] bg-surface-3 text-ink-1">
++                              <Icon name="search" size={16} />
++                            </span>
++                            <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink-0">
++                              See all results for “{item.query}”
++                            </span>
++                            <Icon name="chevron-right" size={14} className="shrink-0 text-ink-2" />
++                          </>
++                        )}
++                      </button>
++                    </li>
++                  );
++                })}
++              </ul>
++            )}
++          </div>
++
++          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-3 py-2 text-[10.5px] text-ink-2">
++            <span className="hidden items-center gap-1.5 sm:flex">
++              <kbd className="rounded border border-line px-1 font-mono">↑</kbd>
++              <kbd className="rounded border border-line px-1 font-mono">↓</kbd>
++              navigate
++              <kbd className="ml-2 rounded border border-line px-1 font-mono">↵</kbd>
++              open
++            </span>
++            <span className="truncate sm:text-right">SoundCloud catalogue</span>
+           </div>
+         </div>
+-      )}
+-    </>
++      </div>
++    ) : null,
++    document.body,
+   );
+ }
+diff --git a/client/src/islands/FullPlayer.tsx b/client/src/islands/FullPlayer.tsx
+index 691f2ff..55da901 100644
+--- a/client/src/islands/FullPlayer.tsx
++++ b/client/src/islands/FullPlayer.tsx
+@@ -90,7 +90,7 @@ export function FullPlayer({ onClose }: { onClose: () => void }) {
+   // Escape closes; the body must not scroll behind the overlay.
+   useEffect(() => {
+     const onKey = (event: KeyboardEvent) => {
+-      if (event.key === 'Escape') onClose();
++      if (event.key === 'Escape' && !showLyrics) onClose();
+     };
+     document.addEventListener('keydown', onKey);
+     const previousOverflow = document.body.style.overflow;
+@@ -99,7 +99,7 @@ export function FullPlayer({ onClose }: { onClose: () => void }) {
+       document.removeEventListener('keydown', onKey);
+       document.body.style.overflow = previousOverflow;
+     };
+-  }, [onClose]);
++  }, [onClose, showLyrics]);
+ 
+   if (!track) return null;
+ 
+@@ -129,7 +129,7 @@ export function FullPlayer({ onClose }: { onClose: () => void }) {
+ 
+   return (
+     <div
+-      className="fixed inset-0 z-[60] flex flex-col overflow-hidden"
++      className="fixed inset-0 z-[var(--z-fullplayer)] flex flex-col overflow-y-auto"
+       style={{
+         transform: `translateY(${dragY}px)`,
+         transition: dragStart.current ? 'none' : 'transform 320ms var(--ease-out-quint)',
+@@ -292,7 +292,7 @@ export function FullPlayer({ onClose }: { onClose: () => void }) {
+         </div>
+       </div>
+ 
+-      {showLyrics && <LyricsPanel track={track} onClose={() => setShowLyrics(false)} />}
++      {showLyrics && <LyricsPanel elevated track={track} onClose={() => setShowLyrics(false)} />}
+     </div>
+   );
+ }
+diff --git a/client/src/islands/Icon.tsx b/client/src/islands/Icon.tsx
+index f6ea417..e8d2040 100644
+--- a/client/src/islands/Icon.tsx
++++ b/client/src/islands/Icon.tsx
+@@ -5,9 +5,10 @@ export type IconName =
+   | 'user' | 'badge-check' | 'play' | 'pause' | 'prev' | 'next' | 'shuffle' | 'repeat'
+   | 'repeat-one' | 'heart' | 'heart-filled' | 'queue' | 'queue-add' | 'volume'
+   | 'volume-low' | 'volume-mute' | 'lyrics' | 'mic' | 'expand' | 'collapse' | 'gauge'
+-  | 'chevron-down' | 'chevron-right' | 'chevron-left' | 'close' | 'plus' | 'more'
++  | 'chevron-down' | 'chevron-right' | 'chevron-left' | 'chevron-up' | 'close' | 'plus' | 'more'
+   | 'share' | 'trash' | 'grip' | 'clock' | 'headphones' | 'download' | 'upload'
+-  | 'external' | 'check' | 'alert' | 'info' | 'spinner' | 'spark';
++  | 'external' | 'check' | 'alert' | 'info' | 'spinner' | 'spark'
++  | 'menu' | 'panel-close' | 'panel-open' | 'x-circle';
+ 
+ interface Props {
+   name: IconName | (string & {});
+diff --git a/client/src/islands/LyricsPanel.tsx b/client/src/islands/LyricsPanel.tsx
+index ef8651e..650935c 100644
+--- a/client/src/islands/LyricsPanel.tsx
++++ b/client/src/islands/LyricsPanel.tsx
+@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
+ import { api, ApiError } from '../lib/api';
+ import { usePlayer } from '../stores/player';
+ import { Icon } from './Icon';
++import { PanelClose, SidePanel } from '../components/SidePanel';
+ import type { Lyrics, Track } from '../lib/types';
+ 
+ type Stage = 'tags' | 'searching' | 'ready' | 'empty' | 'error';
+@@ -47,7 +48,7 @@ function useLyrics(track: Track) {
+   return { lyrics, stage, error, setStage };
+ }
+ 
+-export function LyricsPanel({ track, onClose }: { track: Track; onClose: () => void }) {
++export function LyricsPanel({ track, onClose, elevated = false }: { track: Track; onClose: () => void; elevated?: boolean }) {
+   const { lyrics, stage, error, setStage } = useLyrics(track);
+   const currentTime = usePlayer((state) => state.currentTime);
+   const seek = usePlayer((state) => state.seek);
+@@ -77,38 +78,34 @@ export function LyricsPanel({ track, onClose }: { track: Track; onClose: () => v
+     scroller.scrollTo({ top: Math.max(0, offset), behavior: 'smooth' });
+   }, [activeIndex]);
+ 
++  const header = (
++    <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-4 py-3">
++      <div className="min-w-0">
++        <h2 className="line-clamp-1 text-[15px] font-semibold leading-tight">{track.title}</h2>
++        <p className="line-clamp-1 text-[11.5px] text-ink-2">
++          {track.artist.username}
++          {lyrics?.source && lyrics.type !== 'none' && (
++            <> · {lyrics.source.startsWith('id3') ? 'from track tags' : 'via LRCLIB'}</>
++          )}
++        </p>
++      </div>
++      <PanelClose onClick={onClose} label="Close lyrics" />
++    </header>
++  );
++
+   return (
+-    <aside
+-      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[420px] flex-col border-l border-line bg-surface-1 shadow-[-24px_0_60px_-30px_rgba(0,0,0,.9)]"
+-      aria-label="Lyrics"
++    <SidePanel
++      elevated={elevated}
++      label="Lyrics"
++      onClose={onClose}
++      header={header}
++      widthClass="sm:max-w-[420px]"
++      contentRef={scrollerRef}
++      onContentScroll={() => {
++        userScrolledAt.current = Date.now();
++      }}
+     >
+-      <header className="flex items-start justify-between gap-3 border-b border-line px-4 py-3.5">
+-        <div className="min-w-0">
+-          <h2 className="line-clamp-1 text-[15px] font-semibold">{track.title}</h2>
+-          <p className="line-clamp-1 text-[11.5px] text-ink-2">
+-            {track.artist.username}
+-            {lyrics?.source && lyrics.type !== 'none' && (
+-              <> · {lyrics.source.startsWith('id3') ? 'from track tags' : 'via LRCLIB'}</>
+-            )}
+-          </p>
+-        </div>
+-        <button
+-          type="button"
+-          onClick={onClose}
+-          aria-label="Close lyrics"
+-          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-1 hover:bg-surface-2 hover:text-ink-0"
+-        >
+-          <Icon name="close" size={16} />
+-        </button>
+-      </header>
+-
+-      <div
+-        ref={scrollerRef}
+-        onScroll={() => {
+-          userScrolledAt.current = Date.now();
+-        }}
+-        className="flex-1 overflow-y-auto px-5 py-6"
+-      >
++      <div className="px-5 py-6">
+         {stage === 'tags' || stage === 'searching' ? (
+           <div className="space-y-3" aria-busy="true" aria-live="polite">
+             <p className="text-[12.5px] text-ink-2">{stage === 'tags' ? 'Reading track tags…' : 'Searching lyrics…'}</p>
+@@ -175,7 +172,7 @@ export function LyricsPanel({ track, onClose }: { track: Track; onClose: () => v
+           )
+         ) : null}
+       </div>
+-    </aside>
++    </SidePanel>
+   );
+ }
+ 
+diff --git a/client/src/islands/PlayTrack.tsx b/client/src/islands/PlayTrack.tsx
+index 673832b..bb2c26e 100644
+--- a/client/src/islands/PlayTrack.tsx
++++ b/client/src/islands/PlayTrack.tsx
+@@ -22,9 +22,8 @@ interface Props {
+ }
+ 
+ export default function PlayTrack({ track, contextIds, contextLabel, contextHref, variant = 'hero' }: Props) {
+-  const playQueue = usePlayer((state) => state.playQueue);
+   const playTrack = usePlayer((state) => state.playTrack);
+-  const enqueue = usePlayer((state) => state.enqueue);
++  const enqueue = usePlayer((state) => state.addToQueue);
+   const toggle = usePlayer((state) => state.toggle);
+ 
+   const isCurrent = usePlayer((state) => state.queue[state.index]?.id === track.id);
+@@ -74,7 +73,7 @@ export default function PlayTrack({ track, contextIds, contextLabel, contextHref
+ 
+       <button
+         type="button"
+-        onClick={() => enqueue(track, context)}
++        onClick={() => enqueue(track)}
+         className={`inline-flex items-center gap-2 rounded-full border border-line font-medium text-ink-1 transition hover:border-line-strong hover:text-ink-0 ${size}`}
+       >
+         <Icon name="queue-add" size={15} />
+diff --git a/client/src/islands/PlayerBar.tsx b/client/src/islands/PlayerBar.tsx
+index 9e40b4b..fa19866 100644
+--- a/client/src/islands/PlayerBar.tsx
++++ b/client/src/islands/PlayerBar.tsx
+@@ -2,8 +2,14 @@
+  * The persistent player. Mounted once, kept alive across route changes with
+  * transition:persist, so audio never restarts on navigation.
+  *
+- * Layout: now-playing · transport · utilities, collapsing to a mini-player
+- * below 768px that expands into the full-screen view.
++ * Layout: now-playing · transport · utilities (88px, three zones), collapsing
++ * to a 64px mini-player below lg that expands into the full-screen view.
++ *
++ * Two shell rules this file has to respect:
++ *  · on desktop the bar starts at the sidebar edge (`lg:left-[var(--sidebar-w)]`),
++ *    otherwise it covers the sidebar's status and legal footer;
++ *  · it only ever occupies [0, --player-h] at the bottom, because the tab bar,
++ *    the queue drawer and the lyric sheet all sit above that line.
+  */
+ 
+ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+@@ -15,7 +21,6 @@ import { Icon } from './Icon';
+ import { QueuePanel } from './QueuePanel';
+ import { LyricsPanel } from './LyricsPanel';
+ import { FullPlayer } from './FullPlayer';
+-import type { Track } from '../lib/types';
+ 
+ const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+ 
+@@ -28,7 +33,6 @@ function Slider({
+   ariaText,
+   buffered = 0,
+   className = '',
+-  step = 0.01,
+ }: {
+   value: number;
+   max: number;
+@@ -38,7 +42,6 @@ function Slider({
+   ariaText: string;
+   buffered?: number;
+   className?: string;
+-  step?: number;
+ }) {
+   const ref = useRef<HTMLDivElement | null>(null);
+   const [dragging, setDragging] = useState(false);
+@@ -67,6 +70,7 @@ function Slider({
+   }
+ 
+   function handlePointerUp(event: React.PointerEvent<HTMLDivElement>) {
++    if (!dragging) return;
+     setDragging(false);
+     onCommit?.(valueFromEvent(event.clientX));
+   }
+@@ -92,6 +96,7 @@ function Slider({
+       role="slider"
+       tabIndex={0}
+       aria-label={label}
++      aria-orientation="horizontal"
+       aria-valuemin={0}
+       aria-valuemax={Math.round(safeMax)}
+       aria-valuenow={Math.round(value)}
+@@ -99,39 +104,90 @@ function Slider({
+       onPointerDown={handlePointerDown}
+       onPointerMove={handlePointerMove}
+       onPointerUp={handlePointerUp}
++      onPointerCancel={handlePointerUp}
+       onKeyDown={handleKey}
+-      className={`group relative flex h-5 cursor-pointer touch-none items-center ${className}`}
+-      data-step={step}
++      className={`group relative flex h-6 cursor-pointer touch-none items-center rounded-full ${className}`}
+     >
+-      <div className="relative h-1 w-full overflow-hidden rounded-full bg-surface-4 transition-[height] group-hover:h-1.5">
+-        <div className="absolute inset-y-0 left-0 rounded-full bg-surface-4" style={{ width: `${bufferedFraction * 100}%`, opacity: 0.9 }} />
+-        <div className="absolute inset-y-0 left-0 rounded-full bg-[var(--color-accent)]" style={{ width: `${fraction * 100}%` }} />
++      <div className="relative h-1 w-full overflow-hidden rounded-full bg-surface-4 transition-[height] duration-150 group-hover:h-1.5 group-focus-visible:h-1.5">
++        <div
++          className="absolute inset-y-0 left-0 rounded-full bg-surface-4"
++          style={{ width: `${bufferedFraction * 100}%` }}
++        />
++        <div
++          className="absolute inset-y-0 left-0 rounded-full bg-[var(--color-accent)]"
++          style={{ width: `${fraction * 100}%` }}
++        />
+       </div>
+       <span
+-        className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink-0 opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
++        className={`pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink-0 shadow-[0_1px_4px_rgba(0,0,0,.6)] transition-opacity ${
++          dragging ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
++        }`}
+         style={{ left: `${fraction * 100}%` }}
+       />
+     </div>
+   );
+ }
+ 
++function EmptyHint() {
++  return (
++    <div className="flex items-center gap-3 text-ink-2">
++      <div className="h-[52px] w-[52px] shrink-0 rounded-[10px] bg-surface-2" aria-hidden="true" />
++      <div className="text-[12.5px] leading-tight">
++        <p className="text-ink-1">Nothing playing</p>
++        <p className="mt-0.5">Choose a track to start</p>
++      </div>
++    </div>
++  );
++}
++
++function IconButton({
++  children,
++  label,
++  onClick,
++  active = false,
++  disabled = false,
++  className = '',
++}: {
++  children: React.ReactNode;
++  label: string;
++  onClick: () => void;
++  active?: boolean;
++  disabled?: boolean;
++  className?: string;
++}) {
++  return (
++    <button
++      type="button"
++      onClick={onClick}
++      disabled={disabled}
++      aria-label={label}
++      aria-pressed={active || undefined}
++      title={label}
++      className={`icon-btn relative h-9 w-9 ${active ? 'text-accent hover:text-accent' : ''} ${className}`}
++    >
++      {children}
++      {active && (
++        <span className="absolute bottom-0.5 h-1 w-1 rounded-full bg-accent" aria-hidden="true" />
++      )}
++    </button>
++  );
++}
++
+ export default function PlayerBar() {
+-  const {
+-    queue,
+-    index,
+-    isPlaying,
+-    isBuffering,
+-    currentTime,
+-    duration,
+-    volume,
+-    muted,
+-    repeat,
+-    shuffle,
+-    rate,
+-    error,
+-    originLabel,
+-    originHref,
+-  } = usePlayer();
++  const queue = usePlayer((state) => state.queue);
++  const index = usePlayer((state) => state.index);
++  const isPlaying = usePlayer((state) => state.isPlaying);
++  const isBuffering = usePlayer((state) => state.isBuffering);
++  const currentTime = usePlayer((state) => state.currentTime);
++  const duration = usePlayer((state) => state.duration);
++  const volume = usePlayer((state) => state.volume);
++  const muted = usePlayer((state) => state.muted);
++  const repeat = usePlayer((state) => state.repeat);
++  const shuffle = usePlayer((state) => state.shuffle);
++  const rate = usePlayer((state) => state.rate);
++  const error = usePlayer((state) => state.error);
++  const originLabel = usePlayer((state) => state.originLabel);
++  const originHref = usePlayer((state) => state.originHref);
+ 
+   const toggle = usePlayer((state) => state.toggle);
+   const next = usePlayer((state) => state.next);
+@@ -147,6 +203,7 @@ export default function PlayerBar() {
+   const track = queue[index] ?? null;
+   const liked = useLibrary((state) => (track ? Boolean(state.liked[track.id]) : false));
+   const toggleLike = useLibrary((state) => state.toggleLike);
++
+   const [buffered, setBuffered] = useState(0);
+   const [scrub, setScrub] = useState<number | null>(null);
+   const [showQueue, setShowQueue] = useState(false);
+@@ -161,11 +218,15 @@ export default function PlayerBar() {
+   useEffect(() => {
+     engine.mount();
+     useLibrary.getState().hydrate();
+-    const interval = window.setInterval(() => setBuffered(engine.bufferedFraction() * (duration || 0)), 900);
++    const interval = window.setInterval(
++      () => setBuffered(engine.bufferedFraction() * (duration || 0)),
++      900,
++    );
+     return () => {
+       window.clearInterval(interval);
+       engine.unmount();
+     };
++    // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, []);
+ 
+   // Announce track changes to screen readers.
+@@ -173,18 +234,29 @@ export default function PlayerBar() {
+     if (track) setAnnouncement(`Now playing ${track.title} by ${track.artist.username}`);
+   }, [track?.id]);
+ 
+-  // Detect overflow for the marquee (only in the player, as specified).
++  // Detect overflow for the marquee (only in the player).
+   useEffect(() => {
+     const node = titleRef.current;
+     if (!node) return;
+     setMarquee(node.scrollWidth > node.clientWidth + 4);
+   }, [track?.id]);
+ 
++  // Close the speed menu when clicking elsewhere.
++  useEffect(() => {
++    if (!showSpeed) return;
++    const onDown = (event: MouseEvent) => {
++      if (!(event.target as HTMLElement).closest('[data-speed-menu]')) setShowSpeed(false);
++    };
++    document.addEventListener('mousedown', onDown);
++    return () => document.removeEventListener('mousedown', onDown);
++  }, [showSpeed]);
++
+   // Keyboard shortcuts (ignored while typing).
+   useEffect(() => {
+     function onKey(event: KeyboardEvent) {
+       const target = event.target as HTMLElement | null;
+       if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
++      if (event.metaKey || event.ctrlKey || event.altKey) return;
+       const state = usePlayer.getState();
+       switch (event.key.toLowerCase()) {
+         case ' ':
+@@ -239,6 +311,7 @@ export default function PlayerBar() {
+ 
+   const displayTime = scrub ?? currentTime;
+   const durationForUi = duration || (track ? track.duration_ms / 1000 : 0);
++  const progressPercent = durationForUi > 0 ? Math.min(100, (currentTime / durationForUi) * 100) : 0;
+ 
+   const nowPlaying = useMemo(() => {
+     if (!track) return null;
+@@ -246,22 +319,33 @@ export default function PlayerBar() {
+       <div className="flex min-w-0 items-center gap-3">
+         <button
+           type="button"
+-          className="group relative shrink-0 overflow-hidden rounded-[10px] focus-visible:outline-offset-2"
++          className="group relative shrink-0 overflow-hidden rounded-[10px] outline-offset-2"
+           onClick={() => setFullPlayerOpen(true)}
+           aria-label="Open full player"
+         >
+           {track.artwork.small ? (
+-            <img src={track.artwork.small} alt="" width={52} height={52} className="h-[52px] w-[52px] object-cover" />
++            <img
++              src={track.artwork.small}
++              alt=""
++              width={52}
++              height={52}
++              className="h-[52px] w-[52px] object-cover"
++            />
+           ) : (
+             <div className="h-[52px] w-[52px] bg-surface-3" />
+           )}
+-          <span className="absolute inset-0 grid place-items-center bg-black/45 opacity-0 transition group-hover:opacity-100">
++          <span className="absolute inset-0 grid place-items-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+             <Icon name="expand" size={16} />
+           </span>
+         </button>
+         <div className="min-w-0">
+           <div className="flex items-center gap-2">
+-            <span ref={titleRef} className="line-clamp-1 text-[13.5px] font-medium text-ink-0" data-overflow={marquee}>
++            <span
++              ref={titleRef}
++              className="line-clamp-1 text-[13.5px] font-medium text-ink-0"
++              data-overflow={marquee}
++              title={track.title}
++            >
+               {track.title}
+             </span>
+             {!track.playable && (
+@@ -272,7 +356,7 @@ export default function PlayerBar() {
+           </div>
+           <a
+             href={`/artist/${track.artist.id}-${track.artist.permalink || 'artist'}`}
+-            className="line-clamp-1 text-[12px] text-ink-1 hover:text-ink-0"
++            className="line-clamp-1 text-[12px] text-ink-1 transition-colors hover:text-ink-0"
+           >
+             {track.artist.username}
+           </a>
+@@ -282,7 +366,10 @@ export default function PlayerBar() {
+           onClick={() => toggleLike(track)}
+           aria-pressed={liked}
+           aria-label={liked ? 'Unlike this track' : 'Like this track'}
+-          className={`ml-1 hidden h-8 w-8 shrink-0 place-items-center rounded-full transition sm:grid ${liked ? 'text-accent' : 'text-ink-2 hover:text-ink-0'}`}
++          title={liked ? 'Unlike' : 'Like'}
++          className={`ml-1 hidden h-8 w-8 shrink-0 place-items-center rounded-full transition-colors sm:grid ${
++            liked ? 'text-accent' : 'text-ink-2 hover:bg-surface-2 hover:text-ink-0'
++          }`}
+         >
+           <Icon name={liked ? 'heart-filled' : 'heart'} size={16} />
+         </button>
+@@ -290,32 +377,38 @@ export default function PlayerBar() {
+     );
+   }, [track, liked, marquee]);
+ 
+-  if (fullPlayerOpen && track) {
+-    return (
+-      <>
+-        <FullPlayer onClose={() => setFullPlayerOpen(false)} />
+-        <div className="hidden">{nowPlayingForA11y(track)}</div>
+-        <PlayerShell />
+-      </>
+-    );
+-  }
+-
+-  function nowPlayingForA11y(t: Track) {
+-    return <span className="sr-only">{`Full player open for ${t.title}`}</span>;
+-  }
++  return (
++    <>
++      <div
++        className="fixed inset-x-0 bottom-0 z-[var(--z-player)] border-t border-line bg-surface-1/95 backdrop-blur-md transition-[left] duration-200 ease-[var(--ease-out-quint)] motion-reduce:transition-none lg:left-[var(--sidebar-w)]"
++        role="region"
++        aria-label="Player"
++      >
++        <p className="sr-only" role="status" aria-live="polite">
++          {announcement}
++        </p>
+ 
+-  function PlayerShell() {
+-    return (
+-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface-1/95 backdrop-blur-md safe-bottom">
+-        <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
++        {/* Mobile progress hairline, above the mini-player. */}
++        <div className="absolute inset-x-0 top-0 h-0.5 bg-surface-3 lg:hidden" aria-hidden="true">
++          <div
++            className="h-full bg-[var(--color-accent)] transition-[width] duration-200 ease-linear"
++            style={{ width: `${progressPercent}%` }}
++          />
++        </div>
+ 
+-        {/* Desktop */}
++        {/* ── Desktop ─────────────────────────────────────────────────── */}
+         <div className="hidden h-[88px] items-center gap-4 px-4 lg:flex">
+-          <div className="w-[min(30%,340px)] min-w-[200px]">{nowPlaying ?? <EmptyHint />}</div>
++          <div className="w-[min(28%,320px)] min-w-[180px] shrink-0">
++            {nowPlaying ?? <EmptyHint />}
++          </div>
+ 
+-          <div className="flex flex-1 flex-col items-center gap-1.5">
+-            <div className="flex items-center gap-2">
+-              <IconButton label={shuffle ? 'Shuffle on' : 'Shuffle off'} active={shuffle} onClick={toggleShuffle}>
++          <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
++            <div className="flex items-center gap-1.5">
++              <IconButton
++                label={shuffle ? 'Shuffle on' : 'Shuffle off'}
++                active={shuffle}
++                onClick={toggleShuffle}
++              >
+                 <Icon name="shuffle" size={17} />
+               </IconButton>
+               <IconButton label="Previous track" onClick={previous} disabled={!track}>
+@@ -326,7 +419,7 @@ export default function PlayerBar() {
+                 onClick={toggle}
+                 disabled={!track}
+                 aria-label={isPlaying ? 'Pause' : 'Play'}
+-                className="grid h-11 w-11 place-items-center rounded-full bg-ink-0 text-surface-0 transition hover:scale-105 active:scale-95 disabled:opacity-40"
++                className="mx-1 grid h-11 w-11 place-items-center rounded-full bg-ink-0 text-surface-0 transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-40"
+               >
+                 {isBuffering ? (
+                   <Icon name="spinner" size={18} className="spin" />
+@@ -337,12 +430,18 @@ export default function PlayerBar() {
+               <IconButton label="Next track" onClick={() => next()} disabled={!track}>
+                 <Icon name="next" size={18} />
+               </IconButton>
+-              <IconButton label={`Repeat ${repeat}`} active={repeat !== 'off'} onClick={cycleRepeat}>
++              <IconButton
++                label={`Repeat ${repeat}`}
++                active={repeat !== 'off'}
++                onClick={cycleRepeat}
++              >
+                 <Icon name={repeat === 'one' ? 'repeat-one' : 'repeat'} size={17} />
+               </IconButton>
+             </div>
+             <div className="flex w-full max-w-[560px] items-center gap-2.5">
+-              <span className="w-10 text-right text-[11px] text-ink-2 nums">{formatDuration(displayTime * 1000)}</span>
++              <span className="w-10 shrink-0 text-right text-[11px] text-ink-2 nums">
++                {formatDuration(displayTime * 1000)}
++              </span>
+               <Slider
+                 className="flex-1"
+                 value={displayTime}
+@@ -356,29 +455,55 @@ export default function PlayerBar() {
+                   setScrub(null);
+                 }}
+               />
+-              <span className="w-10 text-[11px] text-ink-2 nums">{formatDuration(durationForUi * 1000)}</span>
++              <span className="w-10 shrink-0 text-[11px] text-ink-2 nums">
++                {formatDuration(durationForUi * 1000)}
++              </span>
+             </div>
+           </div>
+ 
+-          <div className="flex w-[min(30%,340px)] items-center justify-end gap-1">
+-            <IconButton label="Lyrics" active={showLyrics} onClick={() => { setShowLyrics((open) => !open); setShowQueue(false); }}>
++          <div className="flex w-[min(28%,320px)] shrink-0 items-center justify-end gap-0.5">
++            <IconButton
++              label="Lyrics"
++              active={showLyrics}
++              onClick={() => {
++                setShowLyrics((open) => !open);
++                setShowQueue(false);
++              }}
++              className="hidden xl:grid"
++            >
+               <Icon name="lyrics" size={17} />
+             </IconButton>
+-            <IconButton label="Queue" active={showQueue} onClick={() => { setShowQueue((open) => !open); setShowLyrics(false); }}>
++            <IconButton
++              label="Queue"
++              active={showQueue}
++              onClick={() => {
++                setShowQueue((open) => !open);
++                setShowLyrics(false);
++              }}
++            >
+               <Icon name="queue" size={17} />
+             </IconButton>
+-            <div className="relative">
+-              <IconButton label={`Playback speed ${rate}x`} active={rate !== 1} onClick={() => setShowSpeed((open) => !open)}>
++            <div className="relative hidden xl:block" data-speed-menu>
++              <IconButton
++                label={`Playback speed ${rate}×`}
++                active={rate !== 1}
++                onClick={() => setShowSpeed((open) => !open)}
++              >
+                 <span className="text-[11px] font-semibold">{rate}×</span>
+               </IconButton>
+               {showSpeed && (
+-                <div className="absolute bottom-11 right-0 w-28 overflow-hidden rounded-[10px] border border-line bg-surface-2 py-1">
++                <div className="animate-rise absolute bottom-11 right-0 w-28 overflow-hidden rounded-[10px] border border-line bg-surface-2 py-1 shadow-[0_18px_40px_-12px_rgba(0,0,0,.8)]">
+                   {SPEEDS.map((speed) => (
+                     <button
+                       key={speed}
+                       type="button"
+-                      onClick={() => { setRate(speed); setShowSpeed(false); }}
+-                      className={`block w-full px-3 py-1.5 text-left text-[12.5px] hover:bg-surface-3 ${speed === rate ? 'text-accent' : 'text-ink-0'}`}
++                      onClick={() => {
++                        setRate(speed);
++                        setShowSpeed(false);
++                      }}
++                      className={`block w-full px-3 py-1.5 text-left text-[12.5px] transition-colors hover:bg-surface-3 ${
++                        speed === rate ? 'text-accent' : 'text-ink-0'
++                      }`}
+                     >
+                       {speed}×
+                     </button>
+@@ -386,12 +511,12 @@ export default function PlayerBar() {
+                 </div>
+               )}
+             </div>
+-            <div className="ml-1 flex items-center gap-1.5">
++            <div className="ml-1 hidden items-center gap-1.5 sm:flex">
+               <IconButton label={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
+                 <Icon name={muted || volume === 0 ? 'volume-mute' : 'volume'} size={17} />
+               </IconButton>
+               <Slider
+-                className="w-20"
++                className="w-16 xl:w-20"
+                 value={muted ? 0 : volume}
+                 max={1}
+                 label="Volume"
+@@ -399,104 +524,97 @@ export default function PlayerBar() {
+                 onChange={setVolume}
+               />
+             </div>
+-            <IconButton label="Clear queue" onClick={clearQueue} disabled={queue.length === 0}>
++            <IconButton
++              label="Clear queue"
++              onClick={clearQueue}
++              disabled={queue.length === 0}
++              className="hidden xl:grid"
++            >
+               <Icon name="trash" size={16} />
+             </IconButton>
+           </div>
+         </div>
+ 
+-        {/* Mobile mini-player */}
+-        <div className="flex h-[64px] items-center gap-3 px-3 lg:hidden">
++        {/* ── Mobile mini-player ──────────────────────────────────────── */}
++        <div className="flex h-16 items-center gap-2 px-2 pb-[env(safe-area-inset-bottom,0px)] lg:hidden">
+           <button
+             type="button"
+-            className="flex min-w-0 flex-1 items-center gap-3 text-left"
++            className="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] p-1 text-left transition-colors active:bg-surface-2"
+             onClick={() => setFullPlayerOpen(true)}
+-            aria-label="Expand player"
++            aria-label={track ? `Expand player: ${track.title}` : 'Expand player'}
+           >
+             {track?.artwork.small ? (
+-              <img src={track.artwork.small} alt="" width={44} height={44} className="h-11 w-11 rounded-[8px] object-cover" />
++              <img
++                src={track.artwork.small}
++                alt=""
++                width={44}
++                height={44}
++                className="h-11 w-11 shrink-0 rounded-[8px] object-cover"
++              />
+             ) : (
+-              <div className="h-11 w-11 rounded-[8px] bg-surface-3" />
++              <div className="h-11 w-11 shrink-0 rounded-[8px] bg-surface-3" />
+             )}
+             <div className="min-w-0">
+-              <p className="line-clamp-1 text-[13px] font-medium">{track?.title ?? 'Nothing playing'}</p>
+-              <p className="line-clamp-1 text-[11.5px] text-ink-1">{track?.artist.username ?? 'Pick a track'}</p>
++              <p className="line-clamp-1 text-[13px] font-medium">
++                {track?.title ?? 'Nothing playing'}
++              </p>
++              <p className="line-clamp-1 text-[11.5px] text-ink-1">
++                {track?.artist.username ?? 'Pick a track'}
++              </p>
+             </div>
+           </button>
+-          <button type="button" onClick={toggle} disabled={!track} aria-label={isPlaying ? 'Pause' : 'Play'} className="grid h-10 w-10 place-items-center rounded-full bg-ink-0 text-surface-0 disabled:opacity-40">
+-            {isBuffering ? <Icon name="spinner" size={16} className="spin" /> : <Icon name={isPlaying ? 'pause' : 'play'} size={16} />}
++          <button
++            type="button"
++            onClick={() => setShowQueue(true)}
++            aria-label="Open queue"
++            className="icon-btn h-10 w-10 shrink-0"
++          >
++            <Icon name="queue" size={18} />
++          </button>
++          <button
++            type="button"
++            onClick={toggle}
++            disabled={!track}
++            aria-label={isPlaying ? 'Pause' : 'Play'}
++            className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ink-0 text-surface-0 transition active:scale-95 disabled:opacity-40"
++          >
++            {isBuffering ? (
++              <Icon name="spinner" size={16} className="spin" />
++            ) : (
++              <Icon name={isPlaying ? 'pause' : 'play'} size={16} />
++            )}
+           </button>
+-          <button type="button" onClick={() => next()} disabled={!track} aria-label="Next track" className="grid h-10 w-10 place-items-center rounded-full text-ink-0 disabled:opacity-40">
++          <button
++            type="button"
++            onClick={() => next()}
++            disabled={!track}
++            aria-label="Next track"
++            className="icon-btn h-10 w-10 shrink-0 text-ink-0"
++          >
+             <Icon name="next" size={16} />
+           </button>
+         </div>
+ 
+-        {/* Mobile progress hairline */}
+-        <div className="absolute inset-x-0 top-0 h-0.5 bg-surface-3 lg:hidden" aria-hidden="true">
+-          <div
+-            className="h-full bg-[var(--color-accent)]"
+-            style={{ width: `${durationForUi > 0 ? Math.min(100, (currentTime / durationForUi) * 100) : 0}%` }}
+-          />
+-        </div>
+-
+         {error && (
+           <div className="pointer-events-none absolute inset-x-0 -top-11 flex justify-center px-4">
+-            <p className="pointer-events-auto rounded-full border border-line bg-surface-2 px-3.5 py-1.5 text-[12px] text-ink-1 shadow-lg">
++            <p className="pointer-events-auto max-w-[92vw] truncate rounded-full border border-line bg-surface-2 px-3.5 py-1.5 text-[12px] text-ink-1 shadow-lg">
+               {error}
+             </p>
+           </div>
+         )}
+       </div>
+-    );
+-  }
+ 
+-  return (
+-    <>
+-      <PlayerShell />
+-      {showQueue && <QueuePanel onClose={() => setShowQueue(false)} originLabel={originLabel} originHref={originHref} />}
+-      {showLyrics && track && <LyricsPanel track={track} onClose={() => setShowLyrics(false)} />}
++      {showQueue && (
++        <QueuePanel
++          onClose={() => setShowQueue(false)}
++          originLabel={originLabel}
++          originHref={originHref}
++        />
++      )}
++      {showLyrics && track && (
++        <LyricsPanel track={track} onClose={() => setShowLyrics(false)} />
++      )}
+       {fullPlayerOpen && track && <FullPlayer onClose={() => setFullPlayerOpen(false)} />}
+     </>
+   );
+ }
+-
+-function EmptyHint() {
+-  return (
+-    <div className="flex items-center gap-3 text-ink-2">
+-      <div className="h-[52px] w-[52px] rounded-[10px] bg-surface-2" aria-hidden="true" />
+-      <div className="text-[12.5px] leading-tight">
+-        <p className="text-ink-1">Nothing playing</p>
+-        <p>Choose a track to start</p>
+-      </div>
+-    </div>
+-  );
+-}
+-
+-function IconButton({
+-  children,
+-  label,
+-  onClick,
+-  active = false,
+-  disabled = false,
+-}: {
+-  children: React.ReactNode;
+-  label: string;
+-  onClick: () => void;
+-  active?: boolean;
+-  disabled?: boolean;
+-}) {
+-  return (
+-    <button
+-      type="button"
+-      onClick={onClick}
+-      disabled={disabled}
+-      aria-label={label}
+-      aria-pressed={active || undefined}
+-      title={label}
+-      className={`relative grid h-9 w-9 place-items-center rounded-full transition disabled:opacity-35 ${active ? 'text-accent' : 'text-ink-1 hover:text-ink-0'}`}
+-    >
+-      {children}
+-      {active && <span className="absolute bottom-1 h-1 w-1 rounded-full bg-accent" aria-hidden="true" />}
+-    </button>
+-  );
+-}
+diff --git a/client/src/islands/QueuePanel.tsx b/client/src/islands/QueuePanel.tsx
+index 40942ea..03d5530 100644
+--- a/client/src/islands/QueuePanel.tsx
++++ b/client/src/islands/QueuePanel.tsx
+@@ -2,9 +2,9 @@
+ 
+ import { useMemo, useRef, useState } from 'react';
+ import { usePlayer } from '../stores/player';
+-import { useLibrary } from '../stores/library';
+ import { formatDuration } from '../lib/format';
+ import { Icon } from './Icon';
++import { PanelClose, SidePanel } from '../components/SidePanel';
+ 
+ interface Props {
+   onClose: () => void;
+@@ -51,53 +51,46 @@ export function QueuePanel({ onClose, originLabel, originHref }: Props) {
+     }
+   }
+ 
+-  return (
+-    <aside
+-      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[380px] flex-col border-l border-line bg-surface-1 shadow-[-24px_0_60px_-30px_rgba(0,0,0,.9)]"
+-      aria-label="Play queue"
+-    >
+-      <header className="flex items-center justify-between border-b border-line px-4 py-3.5">
+-        <div>
+-          <h2 className="text-[15px] font-semibold">Queue</h2>
+-          <p className="text-[11.5px] text-ink-2">
+-            {queue.length} {queue.length === 1 ? 'track' : 'tracks'} · {formatDuration(totalMs)}
+-            {originLabel && (
+-              <>
+-                {' · '}
+-                {originHref ? (
+-                  <a href={originHref} className="hover:text-ink-0">
+-                    from {originLabel}
+-                  </a>
+-                ) : (
+-                  <>from {originLabel}</>
+-                )}
+-              </>
+-            )}
+-          </p>
+-        </div>
+-        <div className="flex items-center gap-1">
+-          <button
+-            type="button"
+-            onClick={clearQueue}
+-            className="rounded-full px-2.5 py-1.5 text-[11.5px] text-ink-2 transition hover:bg-surface-2 hover:text-danger"
+-          >
+-            Clear
+-          </button>
+-          <button
+-            type="button"
+-            onClick={onClose}
+-            aria-label="Close queue"
+-            className="grid h-8 w-8 place-items-center rounded-full text-ink-1 hover:bg-surface-2 hover:text-ink-0"
+-          >
+-            <Icon name="close" size={16} />
+-          </button>
+-        </div>
+-      </header>
++  const header = (
++    <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-4 py-3">
++      <div className="min-w-0">
++        <h2 className="text-[15px] font-semibold leading-tight">Queue</h2>
++        <p className="mt-0.5 truncate text-[11.5px] text-ink-2">
++          {queue.length} {queue.length === 1 ? 'track' : 'tracks'} · {formatDuration(totalMs)}
++          {originLabel && (
++            <>
++              {' · '}
++              {originHref ? (
++                <a href={originHref} className="hover:text-ink-0">
++                  from {originLabel}
++                </a>
++              ) : (
++                <>from {originLabel}</>
++              )}
++            </>
++          )}
++        </p>
++      </div>
++      <div className="flex shrink-0 items-center gap-0.5">
++        <button
++          type="button"
++          onClick={clearQueue}
++          disabled={queue.length === 0}
++          className="rounded-full px-2 py-1.5 text-[11.5px] text-ink-2 transition hover:bg-surface-2 hover:text-danger disabled:opacity-40"
++        >
++          Clear
++        </button>
++        <PanelClose onClick={onClose} label="Close queue" />
++      </div>
++    </header>
++  );
+ 
+-      <div className="flex-1 overflow-y-auto px-2 py-2">
++  return (
++    <SidePanel label="Play queue" onClose={onClose} header={header}>
++      <div className="px-2 py-2">
+         {current && (
+           <section aria-labelledby="queue-now">
+-            <h3 id="queue-now" className="px-2 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-2">
++            <h3 id="queue-now" className="px-2 pb-1.5 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">
+               Now playing
+             </h3>
+             <QueueRow track={current} active />
+@@ -105,10 +98,13 @@ export function QueuePanel({ onClose, originLabel, originHref }: Props) {
+         )}
+ 
+         {upcoming.length > 0 ? (
+-          <section aria-labelledby="queue-next" className="mt-3">
+-            <h3 id="queue-next" className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-2">
+-              Next up
+-            </h3>
++          <section aria-labelledby="queue-next" className="mt-4">
++            <div className="flex items-baseline justify-between px-2 pb-1.5">
++              <h3 id="queue-next" className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">
++                Next up
++              </h3>
++              <span className="text-[10.5px] text-ink-2">Drag to reorder</span>
++            </div>
+             <ol ref={listRef} className="space-y-0.5">
+               {upcoming.map((track, position) => (
+                 <li key={`${track.id}-${position}`}>
+@@ -138,12 +134,13 @@ export function QueuePanel({ onClose, originLabel, originHref }: Props) {
+           </section>
+         ) : (
+           <div className="mx-2 mt-4 rounded-[12px] border border-dashed border-line px-4 py-8 text-center">
++            <Icon name="queue" size={18} className="mx-auto mb-2 text-ink-2" />
+             <p className="text-[13px] text-ink-1">The queue is empty</p>
+             <p className="mt-1 text-[12px] text-ink-2">Add tracks with “Play next” from any card.</p>
+           </div>
+         )}
+       </div>
+-    </aside>
++    </SidePanel>
+   );
+ }
+ 
+@@ -174,8 +171,6 @@ function QueueRow({
+   onRemove?: () => void;
+   onPlay?: () => void;
+ }) {
+-  const hydrate = useLibrary((state) => state.hydrated);
+-  void hydrate;
+   return (
+     <div
+       draggable={Boolean(onDragStart)}
+@@ -191,23 +186,31 @@ function QueueRow({
+         onDrop?.();
+       }}
+       onDragEnd={onDragEnd}
+-      className={`group flex items-center gap-2 rounded-[9px] px-2 py-1.5 transition ${dragOver ? 'bg-accent-soft' : 'hover:bg-surface-2'} ${dragging ? 'opacity-40' : ''} ${active ? 'bg-surface-2' : ''}`}
++      className={`group flex items-center gap-2.5 rounded-[9px] px-2 py-1.5 transition-colors ${
++        dragOver ? 'bg-accent-soft' : active ? 'bg-surface-2' : 'hover:bg-surface-2'
++      } ${dragging ? 'opacity-40' : ''}`}
+     >
++      {onDragStart ? (
++        <span className="hidden w-3 shrink-0 cursor-grab justify-center text-ink-2 opacity-0 transition group-hover:opacity-100 sm:flex" aria-hidden="true">
++          <Icon name="grip" size={14} />
++        </span>
++      ) : null}
++
+       <button
+         type="button"
+         data-queue-row
+         onKeyDown={onKeyDown}
+         onClick={onPlay}
+-        className="grid h-6 w-6 shrink-0 place-items-center rounded text-ink-2 hover:text-ink-0"
++        className="grid h-6 w-6 shrink-0 place-items-center rounded text-ink-2 transition hover:text-ink-0"
+         aria-label={active ? `${track.title}, playing` : `Play ${track.title}`}
+         aria-current={active ? 'true' : undefined}
+         disabled={active}
+       >
+         {active ? (
+-          <span className="flex items-end gap-[2px]" aria-hidden="true">
+-            <span className="h-2 w-[2px] animate-pulse bg-accent" />
+-            <span className="h-3 w-[2px] animate-pulse bg-accent [animation-delay:120ms]" />
+-            <span className="h-1.5 w-[2px] animate-pulse bg-accent [animation-delay:240ms]" />
++          <span className="eq" data-paused="false" aria-hidden="true">
++            <span />
++            <span />
++            <span />
+           </span>
+         ) : (
+           <>
+@@ -218,22 +221,32 @@ function QueueRow({
+           </>
+         )}
+       </button>
++
+       {track.artwork.small ? (
+-        <img src={track.artwork.small} alt="" width={34} height={34} loading="lazy" className="h-[34px] w-[34px] rounded-[6px] object-cover" />
++        <img
++          src={track.artwork.small}
++          alt=""
++          width={34}
++          height={34}
++          loading="lazy"
++          className="h-[34px] w-[34px] shrink-0 rounded-[6px] object-cover"
++        />
+       ) : (
+-        <div className="h-[34px] w-[34px] rounded-[6px] bg-surface-3" />
++        <div className="h-[34px] w-[34px] shrink-0 rounded-[6px] bg-surface-3" />
+       )}
++
+       <div className="min-w-0 flex-1">
+         <p className={`line-clamp-1 text-[12.5px] ${active ? 'text-accent' : 'text-ink-0'}`}>{track.title}</p>
+         <p className="line-clamp-1 text-[11px] text-ink-2">{track.artist.username}</p>
+       </div>
+-      <span className="text-[11px] text-ink-2 nums">{formatDuration(track.duration_ms)}</span>
++      <span className="shrink-0 text-[11px] text-ink-2 nums">{formatDuration(track.duration_ms)}</span>
++
+       {onRemove && (
+         <button
+           type="button"
+           onClick={onRemove}
+           aria-label={`Remove ${track.title} from queue`}
+-          className="grid h-7 w-7 place-items-center rounded text-ink-2 opacity-0 transition hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
++          className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-ink-2 opacity-0 transition hover:bg-surface-3 hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 touch-visible"
+         >
+           <Icon name="close" size={13} />
+         </button>
+diff --git a/client/src/islands/TrackActions.tsx b/client/src/islands/TrackActions.tsx
+index b3ceaa2..416add2 100644
+--- a/client/src/islands/TrackActions.tsx
++++ b/client/src/islands/TrackActions.tsx
+@@ -124,26 +124,32 @@ export default function TrackActions({ track, contextIds, contextLabel, contextH
+         onClick={handlePlay}
+         disabled={!track.playable || pending}
+         aria-label={isCurrent && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
+-        className="grid h-9 w-9 place-items-center rounded-full text-ink-1 transition hover:bg-surface-3 hover:text-ink-0 disabled:opacity-40"
++        title={track.playable ? (isCurrent && isPlaying ? 'Pause' : 'Play') : 'Not streamable'}
++        className="press grid h-9 w-9 place-items-center rounded-full text-ink-1 transition-colors hover:bg-surface-3 hover:text-ink-0 disabled:opacity-40"
+       >
+-        <Icon name={pending || (!isCurrent && false) ? 'spinner' : isCurrent && isPlaying ? 'pause' : 'play'} size={16} className={pending ? 'spin' : ''} />
++        <Icon
++          name={pending ? 'spinner' : isCurrent && isPlaying ? 'pause' : 'play'}
++          size={16}
++          className={pending ? 'spin' : ''}
++        />
+       </button>
+     );
+   }
+ 
+   return (
+     <div className="flex items-center gap-1.5">
+-      <button
+-        type="button"
+-        onClick={handleLike}
+-        aria-pressed={liked}
+-        aria-label={liked ? `Remove ${track.title} from liked` : `Like ${track.title}`}
+-        className={`grid h-9 w-9 place-items-center rounded-full bg-surface-1/80 backdrop-blur transition hover:text-accent ${justLiked ? 'pop text-accent' : liked ? 'text-accent' : 'text-ink-1'}`}
+-        title={liked ? 'Unlike' : 'Like'}
+-      >
+-        <Icon name={liked ? 'heart-filled' : 'heart'} size={16} />
+-      </button>
+-      <div className="relative" ref={menuRef}>
++      <div className="touch-actions hidden items-center gap-1.5 group-hover:flex group-focus-within:flex">
++        <button
++          type="button"
++          onClick={handleLike}
++          aria-pressed={liked}
++          aria-label={liked ? `Remove ${track.title} from liked` : `Like ${track.title}`}
++          className={`grid h-9 w-9 place-items-center rounded-full bg-surface-1/85 backdrop-blur transition-colors hover:text-accent ${justLiked ? 'pop text-accent' : liked ? 'text-accent' : 'text-ink-1'}`}
++          title={liked ? 'Unlike' : 'Like'}
++        >
++          <Icon name={liked ? 'heart-filled' : 'heart'} size={16} />
++        </button>
++        <div className="relative" ref={menuRef}>
+         <button
+           type="button"
+           onClick={(event) => {
+@@ -205,13 +211,14 @@ export default function TrackActions({ track, contextIds, contextLabel, contextH
+             )}
+           </div>
+         )}
++        </div>
+       </div>
+       <button
+         type="button"
+         onClick={handlePlay}
+         disabled={!track.playable || pending}
+         aria-label={isCurrent && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
+-        className={fabBase}
++        className={`${fabBase} touch-visible`}
+         title={track.playable ? (isCurrent && isPlaying ? 'Pause' : 'Play') : 'Unavailable on the web player'}
+       >
+         <Icon name={pending ? 'spinner' : isCurrent && isPlaying ? 'pause' : 'play'} size={18} className={pending ? 'spin' : ''} />
+diff --git a/client/src/layouts/Base.astro b/client/src/layouts/Base.astro
+index b11871c..35f57e2 100644
+--- a/client/src/layouts/Base.astro
++++ b/client/src/layouts/Base.astro
+@@ -1,12 +1,18 @@
+ ---
+ /**
+  * The document: metadata, structured data, critical CSS, and the persistent
+- * shell (sidebar · main · player). The player island is marked
+- * transition:persist so navigating never interrupts playback.
++ * shell (mobile header · sidebar · main · tabs · player).
++ *
++ * Geometry contract with global.css:
++ *   --topbar-h   mobile header height (0 ≥ lg)
++ *   --tab-h      mobile tab bar height (0 ≥ lg)
++ *   --player-h   player height incl. safe-area inset
++ *   --sidebar-w  260px expanded / 76px collapsed / 0 below lg
++ * Main reserves all of them, so content is never hidden behind a fixed bar.
+  */
+ import '../styles/global.css';
+ import Icons from '../components/Icons.astro';
+-import Sidebar from '../components/Sidebar.astro';
++import Sidebar from '../components/Sidebar';
+ import PlayerBar from '../islands/PlayerBar';
+ import MobileTabs from '../components/MobileTabs.astro';
+ import { API_BASE } from '../lib/api';
+@@ -47,7 +53,7 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
+ ---
+ 
+ <!doctype html>
+-<html lang="en" class="scroll-smooth">
++<html lang="en" class="scroll-smooth" data-sidebar="expanded">
+   <head>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+@@ -87,6 +93,18 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
+ 
+     <link rel="alternate" type="application/rss+xml" title="Auralis — New & noteworthy" href="/feed.xml" />
+ 
++    {/* Apply the rail width before first paint: avoids a 260px → 76px jump. */}
++    <script is:inline>
++      (function () {
++        try {
++          var choice = localStorage.getItem('auralis.sidebar.v1');
++          document.documentElement.dataset.sidebar = choice === 'collapsed' ? 'collapsed' : 'expanded';
++        } catch (error) {
++          document.documentElement.dataset.sidebar = 'expanded';
++        }
++      })();
++    </script>
++
+     {graph.length > 0 && (
+       <script type="application/ld+json" is:inline set:html={JSON.stringify(graph.length === 1 ? graph[0] : { '@context': 'https://schema.org', '@graph': graph.map((node) => { const { '@context': _ctx, ...rest } = node as Record<string, unknown>; return rest; }) })} />
+     )}
+@@ -102,9 +120,13 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
+     <Icons size={22} />
+ 
+     <div class="flex min-h-dvh">
+-      <Sidebar current={canonicalPathOnly} />
++      <Sidebar current={canonicalPathOnly} client:load />
+ 
+-      <main id="main" class="min-w-0 flex-1 pb-[calc(var(--player-h)+24px)] lg:ml-[var(--sidebar-w)]">
++      <main
++        id="main"
++        tabindex="-1"
++        class="min-w-0 flex-1 pt-[var(--topbar-h)] pb-[calc(var(--player-h)+var(--tab-h)+24px)] outline-none transition-[margin-left] duration-200 ease-[var(--ease-out-quint)] motion-reduce:transition-none lg:ml-[var(--sidebar-w)] lg:pt-0"
++      >
+         <slot />
+       </main>
+     </div>
+diff --git a/client/src/lib/api.ts b/client/src/lib/api.ts
+index ff0b0bf..498338d 100644
+--- a/client/src/lib/api.ts
++++ b/client/src/lib/api.ts
+@@ -107,7 +107,7 @@ async function getTurnstileToken(): Promise<string> {
+     holder.style.insetBlockEnd = '-9999px';
+     document.body.appendChild(holder);
+     const timer = window.setTimeout(() => resolve(''), 12_000);
+-    window.turnstile!.render(holder, {
++    w.turnstile!.render(holder, {
+       sitekey: TURNSTILE_KEY,
+       size: 'invisible',
+       callback: (token: string) => {
+diff --git a/client/src/lib/player.ts b/client/src/lib/player.ts
+index 8178d2b..562e0d5 100644
+--- a/client/src/lib/player.ts
++++ b/client/src/lib/player.ts
+@@ -58,7 +58,7 @@ class AudioEngine {
+     this.applyVolume();
+     this.applyRate();
+     this.installMediaSession();
+-    this.subscribe();
++    this.subscribeToStore();
+     this.syncToStore();
+   }
+ 
+@@ -88,7 +88,7 @@ class AudioEngine {
+   }
+ 
+   /** React to store intents. Called once; compares against the last rendered state. */
+-  private subscribe(): void {
++  private subscribeToStore(): void {
+     let lastIndex = this.state.index;
+     let lastQueueLength = this.state.queue.length;
+     let lastIsPlaying = this.state.isPlaying;
+diff --git a/client/src/pages/charts.astro b/client/src/pages/charts.astro
+index 0143759..acbfa33 100644
+--- a/client/src/pages/charts.astro
++++ b/client/src/pages/charts.astro
+@@ -2,6 +2,7 @@
+ /** Charts: the catalogue's current top tracks, server-rendered for crawlers. */
+ import Base from '../layouts/Base.astro';
+ import PageHeader from '../components/PageHeader.astro';
++import TrackRow from '../components/TrackRow.astro';
+ import Shelf from '../components/Shelf.astro';
+ import EmptyState from '../components/EmptyState.astro';
+ import { serverApi } from '../lib/server-api';
+@@ -17,6 +18,7 @@ const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace
+ // block-bodied arrow (`(item) => { return ... }`) is a syntax error there. Keep
+ // mapped markup on one expression, or pass through a component.
+ const rest = items.slice(25);
++const contextIds = items.map((track) => track.id);
+ const totalPlays = items.reduce((sum, track) => sum + track.playback_count, 0);
+ const genres = Array.from(new Set(items.map((t) => t.genre).filter((g): g is string => Boolean(g)))).slice(0, 8);
+ 
+@@ -70,16 +72,15 @@ const jsonLd = [
+           {items.length > 25 && (
+             <section aria-labelledby="rest-heading">
+               <h2 id="rest-heading" class="mb-3 text-[19px] font-semibold tracking-[-0.01em]">The rest of the chart</h2>
+-              <ol class="divide-y divide-line overflow-hidden rounded-[12px] border border-line bg-surface-1">
++              <ol class="overflow-hidden rounded-[12px] border border-line bg-surface-1">
+                 {rest.map((track, index) => (
+-                  <li class="flex items-center gap-3 px-3 py-2.5 transition hover:bg-surface-2">
+-                    <span class="w-8 text-right text-[12.5px] text-ink-2 nums">{index + 26}</span>
+-                    <a href={`/track/${track.id}`} class="min-w-0 flex-1">
+-                      <span class="block truncate text-[13.5px] text-ink-0">{track.title}</span>
+-                      <span class="block truncate text-[12px] text-ink-2">{track.artist.username}</span>
+-                    </a>
+-                    <span class="hidden text-right text-[12px] text-ink-2 nums sm:block">{formatCount(track.playback_count)} plays</span>
+-                  </li>
++                  <TrackRow
++                    track={track}
++                    index={index + 25}
++                    contextIds={contextIds}
++                    contextLabel="Charts"
++                    contextHref="/charts"
++                  />
+                 ))}
+               </ol>
+             </section>
+diff --git a/client/src/pages/search.astro b/client/src/pages/search.astro
+index 3bed923..a0f20bc 100644
+--- a/client/src/pages/search.astro
++++ b/client/src/pages/search.astro
+@@ -2,9 +2,13 @@
+ /**
+  * Search results. The query lives in the URL, so every result set is a real,
+  * shareable, indexable page — no client-side-only rendering.
++ *
++ * The tab bar is a real filter: `type` decides which group is rendered, and its
++ * count is the truth. (It used to only restyle the pill while all three groups
++ * stayed on the page, which made the tabs look broken.)
+  */
+ import Base from '../layouts/Base.astro';
+-import Shelf from '../components/Shelf.astro';
++import SearchField from '../islands/SearchField';
+ import TrackRow from '../components/TrackRow.astro';
+ import EmptyState from '../components/EmptyState.astro';
+ import { serverApi } from '../lib/server-api';
+@@ -14,14 +18,16 @@ import type { Artist, Playlist } from '../lib/types';
+ 
+ const params = Astro.url.searchParams;
+ const query = (params.get('q') ?? '').trim().slice(0, 120);
+-const type = (params.get('type') ?? 'tracks') as 'tracks' | 'artists' | 'playlists';
++const rawType = params.get('type') ?? 'tracks';
++const type: 'tracks' | 'artists' | 'playlists' =
++  rawType === 'artists' || rawType === 'playlists' ? rawType : 'tracks';
+ const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace(/\/$/, '');
+ 
+ const [trackResult, artistResult, playlistResult] = query
+   ? await Promise.all([
+       serverApi.searchTracks(query, 30),
+-      serverApi.searchArtists(query, 8),
+-      serverApi.searchPlaylists(query, 8),
++      serverApi.searchArtists(query, 12),
++      serverApi.searchPlaylists(query, 12),
+     ])
+   : [{ items: [], next_cursor: null }, { items: [], next_cursor: null }, { items: [], next_cursor: null }];
+ 
+@@ -29,9 +35,17 @@ const tracks = trackResult.items;
+ const artists = artistResult.items as Artist[];
+ const playlists = playlistResult.items as Playlist[];
+ const contextIds = tracks.map((track) => track.id);
++
++const tabs = [
++  { key: 'tracks', label: 'Tracks', count: tracks.length },
++  { key: 'artists', label: 'Artists', count: artists.length },
++  { key: 'playlists', label: 'Playlists', count: playlists.length },
++] as const;
++
++const activeCount = type === 'tracks' ? tracks.length : type === 'artists' ? artists.length : playlists.length;
+ const total = tracks.length + artists.length + playlists.length;
++const empty = query.length > 0 && activeCount === 0;
+ 
+-const empty = query.length > 0 && total === 0;
+ const jsonLd = query
+   ? [
+       breadcrumbNode(site, [
+@@ -42,185 +56,183 @@ const jsonLd = query
+     ]
+   : [breadcrumbNode(site, [{ name: 'Home', path: '/' }, { name: 'Search', path: '/search' }])];
+ 
+-const tabs = [
+-  { key: 'tracks', label: 'Tracks', count: tracks.length },
+-  { key: 'artists', label: 'Artists', count: artists.length },
+-  { key: 'playlists', label: 'Playlists', count: playlists.length },
+-] as const;
+-
+ const queryHref = (nextType: string) =>
+   `/search?q=${encodeURIComponent(query)}${nextType === 'tracks' ? '' : `&type=${nextType}`}`;
+ ---
+ 
+ <Base
+   title={query ? `“${query}” — search results` : 'Search music'}
+-  description={query ? `Tracks, artists and playlists matching “${query}” on Auralis.` : 'Search the SoundCloud catalogue: tracks, artists and playlists, streamable instantly with no account.'}
++  description={query
++    ? `Tracks, artists and playlists matching “${query}” on Auralis.`
++    : 'Search the SoundCloud catalogue: tracks, artists and playlists, streamable instantly with no account.'}
+   canonicalPath={query ? `/search?q=${encodeURIComponent(query)}` : '/search'}
+   noindex={Boolean(query)}
+   jsonLd={jsonLd}
+ >
+   <div class="mx-auto max-w-[1600px] px-4 pb-10 pt-6 sm:px-6 lg:px-8">
+-    <form action="/search" method="get" role="search" class="mb-6">
+-      <label for="q" class="mb-1.5 block text-[11px] uppercase tracking-[0.14em] text-ink-2">Search</label>
+-      <div class="flex gap-2">
+-        <div class="relative flex-1">
+-          <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-2">
+-            <svg width="15" height="15" aria-hidden="true"><use href="#a-search" /></svg>
+-          </span>
+-          <input
+-            id="q"
+-            name="q"
+-            type="search"
+-            value={query}
+-            placeholder="Track, artist or playlist"
+-            autocomplete="off"
+-            enterkeyhint="search"
+-            class="h-11 w-full rounded-[10px] border border-line bg-surface-1 pl-9 pr-3 text-[14px] text-ink-0 placeholder:text-ink-2 focus:border-line-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+-          />
+-        </div>
+-        <button
+-          type="submit"
+-          class="h-11 shrink-0 rounded-[10px] bg-accent px-5 text-[13.5px] font-semibold text-[var(--color-accent-ink)] transition hover:brightness-105"
+-        >
+-          Search
+-        </button>
+-      </div>
+-      <p class="mt-1.5 text-[11.5px] text-ink-2">
+-        Results come straight from SoundCloud. Press <kbd class="rounded border border-line px-1 text-[10.5px]">⌘K</kbd>
+-        anywhere for the quick palette.
++    <header class="mb-5">
++      <p class="mb-1 text-[11px] uppercase tracking-[0.14em] text-ink-2">Search</p>
++      <h1 class="text-[24px] font-semibold leading-tight tracking-[-0.025em] sm:text-[30px]">
++        {query ? <>Results for “{query}”</> : 'Find something to play'}
++      </h1>
++      <p class="mt-1.5 max-w-[64ch] text-[13px] leading-relaxed text-ink-1">
++        {query
++          ? `${total} ${total === 1 ? 'result' : 'results'} across tracks, artists and playlists.`
++          : 'The public SoundCloud catalogue: millions of independent uploads, mixes and edits. Try a genre, a mood, or an artist name.'}
+       </p>
+-    </form>
++    </header>
++
++    <SearchField client:load initialQuery={query} />
+ 
+     {
+       !query ? (
+-        <section class="mt-10">
+-          <h1 class="text-[22px] font-semibold tracking-[-0.02em]">Find something to play</h1>
+-          <p class="mt-1.5 max-w-[60ch] text-[13px] leading-relaxed text-ink-1">
+-            Search covers the public SoundCloud catalogue: millions of independent uploads, mixes and edits. Try a
+-            genre, a mood, or an artist name.
+-          </p>
+-          <ul class="mt-5 flex flex-wrap gap-2 text-[12.5px]">
+-            {['lo-fi', 'house', 'ambient', 'hip-hop', 'jazz', 'techno', 'soul', 'drum and bass'].map((seed) => (
+-              <li>
+-                <a
+-                  href={`/search?q=${encodeURIComponent(seed)}`}
+-                  class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0"
+-                >
+-                  {seed}
+-                </a>
+-              </li>
+-            ))}
+-          </ul>
++        <section class="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Where to start">
++          <a
++            href="/charts"
++            class="group rounded-[14px] border border-line bg-surface-1 p-4 transition-colors hover:border-line-strong hover:bg-surface-2"
++          >
++            <span class="flex items-center gap-2 text-[13.5px] font-medium text-ink-0 group-hover:text-accent">
++              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-charts" /></svg>
++              Charts
++            </span>
++            <span class="mt-1.5 block text-[12.5px] leading-relaxed text-ink-2">
++              What everyone is playing right now, ranked.
++            </span>
++          </a>
++          <a
++            href="/genres"
++            class="group rounded-[14px] border border-line bg-surface-1 p-4 transition-colors hover:border-line-strong hover:bg-surface-2"
++          >
++            <span class="flex items-center gap-2 text-[13.5px] font-medium text-ink-0 group-hover:text-accent">
++              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-spark" /></svg>
++              Genres
++            </span>
++            <span class="mt-1.5 block text-[12.5px] leading-relaxed text-ink-2">
++              Live lists per scene, from lo-fi to drum &amp; bass.
++            </span>
++          </a>
++          <a
++            href="/recognize"
++            class="group rounded-[14px] border border-line bg-surface-1 p-4 transition-colors hover:border-line-strong hover:bg-surface-2"
++          >
++            <span class="flex items-center gap-2 text-[13.5px] font-medium text-ink-0 group-hover:text-accent">
++              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-mic" /></svg>
++              Identify a song
++            </span>
++            <span class="mt-1.5 block text-[12.5px] leading-relaxed text-ink-2">
++              Hold the microphone up and let Auralis name it.
++            </span>
++          </a>
+         </section>
+-      ) : empty ? (
+-        <EmptyState
+-          title={`Nothing matched “${query}”`}
+-          body="SoundCloud returned no results for that. Check the spelling, try fewer words, or browse a genre instead."
+-          actionLabel="Browse genres"
+-          actionHref="/genres"
+-        />
+       ) : (
+         <>
+-          <div class="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+-            <h1 class="text-[20px] font-semibold tracking-[-0.02em]">
+-              Results for “{query}”
+-              <span class="ml-1.5 text-[13px] font-normal text-ink-2 nums">{total} found</span>
+-            </h1>
+-            <nav aria-label="Result type" class="flex gap-1.5">
+-              {tabs.map((tab) => (
+-                <a
+-                  href={queryHref(tab.key)}
+-                  aria-current={type === tab.key ? 'page' : undefined}
+-                  class:list={[
+-                    'rounded-full border px-3 py-1.5 text-[12px] transition',
+-                    type === tab.key
+-                      ? 'border-accent/40 bg-accent/10 text-accent'
+-                      : 'border-line text-ink-1 hover:border-line-strong hover:text-ink-0',
+-                  ]}
+-                >
+-                  {tab.label} <span class="nums text-ink-2">{tab.count}</span>
+-                </a>
+-              ))}
+-            </nav>
+-          </div>
+-
+-          {tracks.length > 0 && (
+-            <ol class="mb-9 overflow-hidden rounded-[12px] border border-line bg-surface-1">
+-              {tracks.map((track, index) => (
+-                <TrackRow
+-                  track={track}
+-                  index={index}
+-                  contextIds={contextIds}
+-                  contextLabel={`Search: ${query}`}
+-                  contextHref={`/search?q=${encodeURIComponent(query)}`}
+-                />
+-              ))}
+-            </ol>
+-          )}
++          <nav aria-label="Result type" class="mb-5 flex flex-wrap gap-1.5">
++            {tabs.map((tab) => (
++              <a
++                href={queryHref(tab.key)}
++                aria-current={type === tab.key ? 'page' : undefined}
++                class:list={[
++                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] transition-colors',
++                  type === tab.key
++                    ? 'border-accent/40 bg-accent/10 font-medium text-accent'
++                    : 'border-line text-ink-1 hover:border-line-strong hover:bg-surface-2 hover:text-ink-0',
++                ]}
++              >
++                {tab.label}
++                <span class:list={['nums text-[11.5px]', type === tab.key ? 'text-accent/80' : 'text-ink-2']}>
++                  {tab.count}
++                </span>
++              </a>
++            ))}
++          </nav>
+ 
+-          {artists.length > 0 && (
+-            <section class="mb-9" aria-labelledby="artists-heading">
+-              <h2 id="artists-heading" class="mb-3 text-[17px] font-semibold tracking-[-0.01em]">Artists</h2>
+-              <ul class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+-                {artists.map((artist) => (
+-                  <li>
+-                    <a
+-                      href={`/artist/${artist.id}-${artist.permalink || 'artist'}`}
+-                      class="group flex items-center gap-3 rounded-[12px] border border-line bg-surface-1 p-2.5 transition hover:border-line-strong hover:bg-surface-2"
+-                    >
+-                      {artist.avatar_url ? (
+-                        <img
+-                          src={artist.avatar_url}
+-                          alt=""
+-                          width="48"
+-                          height="48"
+-                          loading="lazy"
+-                          class="h-12 w-12 shrink-0 rounded-full object-cover"
+-                        />
+-                      ) : (
+-                        <span class="h-12 w-12 shrink-0 rounded-full bg-surface-3" />
+-                      )}
+-                      <span class="min-w-0">
+-                        <span class="block truncate text-[13.5px] text-ink-0 group-hover:text-accent">{artist.username}</span>
+-                        <span class="block truncate text-[11.5px] text-ink-2 nums">
+-                          {formatCount(artist.followers_count)} followers
+-                        </span>
+-                      </span>
+-                    </a>
+-                  </li>
+-                ))}
+-              </ul>
+-            </section>
+-          )}
++          {empty ? (
++            <EmptyState
++              title={`No ${type} matched “${query}”`}
++              body="SoundCloud returned nothing for this tab. Check the spelling, try fewer words, or look at another result type."
++              actionLabel="Browse genres"
++              actionHref="/genres"
++            />
++          ) : (
++            <>
++              {type === 'tracks' && (
++                <ol class="overflow-hidden rounded-[12px] border border-line bg-surface-1">
++                  {tracks.map((track, index) => (
++                    <TrackRow
++                      track={track}
++                      index={index}
++                      contextIds={contextIds}
++                      contextLabel={`Search: ${query}`}
++                      contextHref={`/search?q=${encodeURIComponent(query)}`}
++                    />
++                  ))}
++                </ol>
++              )}
+ 
+-          {playlists.length > 0 && (
+-            <section aria-labelledby="playlists-heading">
+-              <h2 id="playlists-heading" class="mb-3 text-[17px] font-semibold tracking-[-0.01em]">Playlists and albums</h2>
+-              <ul class="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+-                {playlists.map((playlist) => (
+-                  <li>
+-                    <div class="group">
+-                      <div class="relative mb-2.5 aspect-square overflow-hidden rounded-[12px] bg-surface-3">
+-                        {playlist.artwork ? (
++              {type === 'artists' && (
++                <ul class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
++                  {artists.map((artist) => (
++                    <li>
++                      <a
++                        href={`/artist/${artist.id}-${artist.permalink || 'artist'}`}
++                        class="group flex items-center gap-3 rounded-[12px] border border-line bg-surface-1 p-2.5 transition-colors hover:border-line-strong hover:bg-surface-2"
++                      >
++                        {artist.avatar_url ? (
+                           <img
+-                            src={playlist.artwork}
++                            src={artist.avatar_url}
+                             alt=""
+-                            width="320"
+-                            height="320"
++                            width="48"
++                            height="48"
+                             loading="lazy"
+-                            class="h-full w-full object-cover"
++                            class="h-12 w-12 shrink-0 rounded-full object-cover"
+                           />
+-                        ) : null}
++                        ) : (
++                          <span class="h-12 w-12 shrink-0 rounded-full bg-surface-3" />
++                        )}
++                        <span class="min-w-0">
++                          <span class="block truncate text-[13.5px] text-ink-0 transition-colors group-hover:text-accent">
++                            {artist.username}
++                          </span>
++                          <span class="block truncate text-[11.5px] text-ink-2 nums">
++                            {formatCount(artist.followers_count)} followers · {artist.track_count} tracks
++                          </span>
++                        </span>
++                      </a>
++                    </li>
++                  ))}
++                </ul>
++              )}
++
++              {type === 'playlists' && (
++                <ul class="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
++                  {playlists.map((playlist) => (
++                    <li class="min-w-0">
++                      <div class="group">
++                        <div class="relative mb-2.5 aspect-square overflow-hidden rounded-[12px] bg-surface-3">
++                          {playlist.artwork ? (
++                            <img
++                              src={playlist.artwork}
++                              alt=""
++                              width="320"
++                              height="320"
++                              loading="lazy"
++                              class="h-full w-full object-cover transition-transform duration-200 ease-[var(--ease-out-quint)] group-hover:scale-[1.02]"
++                            />
++                          ) : null}
++                          <span class="pointer-events-none absolute inset-0 rounded-[12px] ring-1 ring-inset ring-white/5" />
++                        </div>
++                        <p class="line-clamp-2 text-[13px] font-medium leading-snug text-ink-0">
++                          {playlist.title}
++                        </p>
++                        <p class="mt-0.5 truncate text-[11.5px] text-ink-2">
++                          {playlist.artist.username} · {playlist.track_count} tracks
++                        </p>
+                       </div>
+-                      <p class="line-clamp-2 text-[13px] font-medium leading-snug text-ink-0">{playlist.title}</p>
+-                      <p class="mt-0.5 truncate text-[11.5px] text-ink-2">
+-                        {playlist.artist.username} · {playlist.track_count} tracks
+-                      </p>
+-                    </div>
+-                  </li>
+-                ))}
+-              </ul>
+-            </section>
++                    </li>
++                  ))}
++                </ul>
++              )}
++            </>
+           )}
+         </>
+       )
+diff --git a/client/src/stores/player.ts b/client/src/stores/player.ts
+index f8677f4..00d6b26 100644
+--- a/client/src/stores/player.ts
++++ b/client/src/stores/player.ts
+@@ -201,6 +201,7 @@ export const usePlayer = create<PlayerStore>()((set, get) => ({
+   playQueueByIds: async (ids, startIndex, context) => {
+     if (ids.length === 0) return;
+     const start = ids[Math.min(Math.max(0, startIndex), ids.length - 1)];
++    if (!start) return;
+     const { api } = await import('../lib/api');
+     // Resolve only what is needed to start: the requested track first, then the
+     // rest of the context in the background. Pressing play must not wait for 30
+diff --git a/client/src/styles/global.css b/client/src/styles/global.css
+index 5f18db6..dc31b08 100644
+--- a/client/src/styles/global.css
++++ b/client/src/styles/global.css
+@@ -14,7 +14,10 @@
+   --color-line-strong: rgba(255, 244, 224, 0.14);
+   --color-ink-0: #f5f0e6;
+   --color-ink-1: #b9b2a3;
+-  --color-ink-2: #8a8375;
++  /* Tertiary ink was #8a8375: 4.37:1 on surface-2, i.e. below AA for the 11px
++     metadata it is used for. #9a9384 clears 5.39:1 there and 4.87:1 on
++     surface-3 while staying visibly quieter than ink-1. */
++  --color-ink-2: #9a9384;
+   --color-accent: #e8a33d;
+   --color-accent-ink: #1a1408;
+   --color-accent-soft: rgba(232, 163, 61, 0.12);
+@@ -48,18 +51,52 @@
+   --ease-spring: cubic-bezier(0.2, 1.6, 0.4, 1);
+ }
+ 
+-/* Runtime variables that change per track / per theme. */
++/* ---------------------------------------------------------------------------
++   Shell geometry.
++
++   Every fixed bar publishes its height so nothing has to hard-code it:
++     --topbar-h   mobile header (0 on desktop)
++     --tab-h      mobile tab bar (0 on desktop)
++     --player-h   player bar, including the iOS home-indicator inset
++     --sidebar-w  desktop rail: 260px expanded, 76px collapsed, 0 below lg
++
++   Content reserves --player-h + --tab-h + 24px at the bottom, so the last row
++   of a list is never trapped behind the player or the tabs.
++   --------------------------------------------------------------------------- */
+ :root {
+   --dyn: 232 163 61;
++  --topbar-h: 0px;
++  --tab-h: 0px;
+   --player-h: 88px;
+-  --sidebar-w: 248px;
+-  --queue-w: 320px;
++  --sidebar-w: 260px;
++  --sidebar-w-expanded: 260px;
++  --sidebar-w-rail: 76px;
++
++  /* Layering scale — one place to reason about what covers what. */
++  --z-topbar: 30;
++  --z-sidebar: 30;
++  --z-tabbar: 30;
++  --z-player: 40;
++  --z-scrim: 45;
++  --z-drawer: 50;
++  --z-fullplayer: 60;
++  --z-palette: 70;
++  --z-toast: 80;
++
+   color-scheme: dark;
+ }
+ 
++[data-sidebar='collapsed'] {
++  --sidebar-w: var(--sidebar-w-rail);
++}
++
+ @media (max-width: 1023px) {
+   :root {
+-    --player-h: 64px;
++    --topbar-h: 56px;
++    --tab-h: 56px;
++    --player-h: calc(64px + env(safe-area-inset-bottom, 0px));
++    /* The rail is an off-canvas drawer below lg; main carries no margin. */
++    --sidebar-w: 0px;
+   }
+ }
+ 
+@@ -75,6 +112,11 @@ html {
+   -webkit-font-smoothing: antialiased;
+   -moz-osx-font-smoothing: grayscale;
+   text-rendering: optimizeLegibility;
++  /* Keep the scrollbar gutter reserved so locking the body (drawers, palette)
++     never shifts the page sideways. */
++  scrollbar-gutter: stable;
++  /* Anchors and in-page links clear the mobile header. */
++  scroll-padding-top: calc(var(--topbar-h) + 16px);
+ }
+ 
+ body {
+@@ -89,6 +131,7 @@ body {
+   );
+   background-attachment: fixed;
+   transition: background-image 600ms var(--ease-out-quint);
++  overflow-x: clip;
+ }
+ 
+ /* Tabular numerals everywhere numbers are compared or tick. */
+@@ -99,6 +142,22 @@ time,
+   font-feature-settings: 'tnum' 1;
+ }
+ 
++/* Sprite icons used as <svg><use href="#a-…"/></svg>.
++   The presentation attributes live on the sprite's root <svg> in Icons.astro,
++   which the shadow tree of <use> does not inherit — so inline usages rendered
++   as solid black silhouettes (invisible on the dark surfaces). Setting the
++   geometry on <use> itself inherits into the symbol, and filled glyphs
++   (play/pause/prev/next/hearts) still override it on their own paths.
++   Icon.tsx sets stroke-width on the outer <svg>, so it is excluded here and
++   keeps honouring its `strokeWidth` prop. */
++svg:not([stroke-width]) use {
++  fill: none;
++  stroke: currentColor;
++  stroke-width: 1.8;
++  stroke-linecap: round;
++  stroke-linejoin: round;
++}
++
+ /* Focus: visible, brand-coloured, never removed. */
+ :focus-visible {
+   outline: 2px solid var(--color-accent);
+@@ -162,6 +221,71 @@ time,
+   border-width: 0;
+ }
+ 
++/* ---------------------------------------------------------------------------
++   Interaction primitives. Small, shared, so hover/press/focus feel identical
++   on every control instead of being re-invented per component.
++   --------------------------------------------------------------------------- */
++
++/* A press response for anything tappable. */
++.press {
++  transition: transform 150ms var(--ease-out-quint), background-color 150ms ease,
++    color 150ms ease, border-color 150ms ease, opacity 150ms ease;
++}
++.press:active:not(:disabled) {
++  transform: scale(0.96);
++}
++
++/* 40px square icon button, the default control in bars and toolbars. */
++.icon-btn {
++  display: grid;
++  place-items: center;
++  height: 40px;
++  width: 40px;
++  border-radius: 999px;
++  color: var(--color-ink-1);
++  transition: background-color 150ms ease, color 150ms ease, transform 150ms var(--ease-out-quint);
++}
++.icon-btn:hover:not(:disabled) {
++  background: var(--color-surface-2);
++  color: var(--color-ink-0);
++}
++.icon-btn:active:not(:disabled) {
++  transform: scale(0.94);
++}
++.icon-btn:disabled {
++  opacity: 0.35;
++  cursor: not-allowed;
++}
++
++/* Input shell: border + focus ring live on the wrapper so the icon, the field
++   and the clear button share one visual boundary. */
++.field {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  border-radius: 12px;
++  border: 1px solid var(--color-line);
++  background: var(--color-surface-1);
++  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
++}
++.field:hover {
++  border-color: var(--color-line-strong);
++}
++.field:focus-within {
++  border-color: var(--color-accent);
++  background: var(--color-surface-2);
++  box-shadow: 0 0 0 3px var(--color-accent-soft);
++}
++.field input::placeholder {
++  color: var(--color-ink-2);
++}
++/* One clear affordance only: ours, not WebKit's. */
++.field input[type='search']::-webkit-search-cancel-button,
++.field input[type='search']::-webkit-search-decoration {
++  -webkit-appearance: none;
++  appearance: none;
++}
++
+ /* Skeleton shimmer that matches real geometry. */
+ @keyframes auralis-shimmer {
+   0% {
+@@ -323,6 +447,93 @@ a:active .auralis-icon {
+   box-shadow: 0 12px 32px -12px rgb(var(--dyn) / 0.35), 0 4px 14px rgba(0, 0, 0, 0.45);
+ }
+ 
++/* ---------------------------------------------------------------------------
++   Overlays: one slide/fade vocabulary for the mobile drawer, the queue, the
++   lyrics sheet and the command palette.
++   --------------------------------------------------------------------------- */
++@keyframes auralis-fade-in {
++  from { opacity: 0; }
++  to { opacity: 1; }
++}
++@keyframes auralis-slide-in-right {
++  from { opacity: 0; transform: translateX(24px); }
++  to { opacity: 1; transform: translateX(0); }
++}
++@keyframes auralis-slide-in-left {
++  from { opacity: 1; transform: translateX(-100%); }
++  to { opacity: 1; transform: translateX(0); }
++}
++@keyframes auralis-rise {
++  from { opacity: 0; transform: translateY(12px) scale(0.99); }
++  to { opacity: 1; transform: translateY(0) scale(1); }
++}
++
++.animate-fade-in {
++  animation: auralis-fade-in 180ms var(--ease-out-quint) both;
++}
++.animate-slide-right {
++  animation: auralis-slide-in-right 260ms var(--ease-out-quint) both;
++}
++.animate-slide-left {
++  animation: auralis-slide-in-left 240ms var(--ease-out-quint) both;
++}
++.animate-rise {
++  animation: auralis-rise 200ms var(--ease-out-quint) both;
++}
++
++/* ---------------------------------------------------------------------------
++   Touch: anything that only appears on hover must be reachable without a
++   pointer. Card actions and row play buttons become permanent on touch.
++   --------------------------------------------------------------------------- */
++@media (hover: none) {
++  .touch-actions { display: flex; }
++  .touch-visible {
++    opacity: 1 !important;
++    transform: none !important;
++  }
++  .group:hover .art-lift {
++    box-shadow: none;
++  }
++}
++
++/* Keep the last content row clear of the fixed player + tab bar. */
++.content-bottom {
++  padding-bottom: calc(var(--player-h) + var(--tab-h) + 24px);
++}
++
++/* ---------------------------------------------------------------------------
++   Desktop rail ↔ icon rail.
++
++   The state lives on <html data-sidebar="…"> so the correct width is applied
++   before first paint (an inline script in <head> reads localStorage). Scoped to
++   `.rail`: the mobile drawer renders the same nav items but must never inherit
++   the collapsed look.
++   --------------------------------------------------------------------------- */
++[data-sidebar='collapsed'] .rail .sidebar-label,
++[data-sidebar='collapsed'] .rail .sidebar-playlists {
++  display: none;
++}
++
++[data-sidebar='collapsed'] .rail .sidebar-link {
++  justify-content: center;
++  padding-inline: 0;
++}
++
++[data-sidebar='collapsed'] .rail .sidebar-legal {
++  justify-content: center;
++  gap: 6px;
++}
++
++[data-sidebar='collapsed'] .rail .sidebar-legal a {
++  display: none;
++}
++
++/* When collapsed the rail shows one dot; the label is gone, so keep it
++   discoverable with a title on the wrapper. */
++[data-sidebar='collapsed'] .rail [role='status'] {
++  justify-content: center;
++}
++
+ @media (prefers-reduced-motion: reduce) {
+   *,
+   *::before,
+diff --git a/client/src/components/SidePanel.tsx b/client/src/components/SidePanel.tsx
+new file mode 100644
+index 0000000..e5a2057
+--- /dev/null
++++ b/client/src/components/SidePanel.tsx
+@@ -0,0 +1,129 @@
++/**
++ * The right-hand drawer used by the queue and the lyric sheet.
++ *
++ * Why it exists: these panels used to be `fixed inset-y-0 z-50`, which put them
++ * on top of the player bar (z-40) — the transport controls became unreachable
++ * the moment you opened the queue. They are now bounded by the shell geometry:
++ * they start below the mobile header, end above the tab bar and the player, and
++ * dim the page behind them. Escape, the scrim and the header button all close.
++ */
++
++import { useEffect, useRef, useState } from 'react';
++import { createPortal } from 'react-dom';
++import { Icon } from '../islands/Icon';
++
++interface Props {
++  label: string;
++  elevated?: boolean;
++  onClose: () => void;
++  header: React.ReactNode;
++  children: React.ReactNode;
++  footer?: React.ReactNode;
++  /** Ref + handler for the scrolling body (lyrics uses both). */
++  contentRef?: React.RefObject<HTMLDivElement | null>;
++  onContentScroll?: () => void;
++  /** Tailwind max-width class for the sheet. */
++  widthClass?: string;
++}
++
++export function SidePanel({
++  label,
++  elevated = false,
++  onClose,
++  header,
++  children,
++  footer,
++  contentRef,
++  onContentScroll,
++  widthClass = 'sm:max-w-[400px]',
++}: Props) {
++  const [mounted, setMounted] = useState(false);
++  const panelRef = useRef<HTMLDivElement | null>(null);
++  const restoreFocus = useRef<HTMLElement | null>(null);
++
++  useEffect(() => setMounted(true), []);
++
++  useEffect(() => {
++    if (!mounted) return;
++    restoreFocus.current = document.activeElement as HTMLElement | null;
++    const previousOverflow = document.body.style.overflow;
++    document.body.style.overflow = 'hidden';
++    panelRef.current?.focus();
++
++    function onKey(event: KeyboardEvent) {
++      if (event.key === 'Escape') {
++        event.stopPropagation();
++        onClose();
++        return;
++      }
++      if (event.key !== 'Tab') return;
++      const focusable = panelRef.current?.querySelectorAll<HTMLElement>(
++        'button:not([disabled]), a[href], input, [tabindex]:not([tabindex="-1"])',
++      );
++      if (!focusable || focusable.length === 0) return;
++      const first = focusable[0]!;
++      const last = focusable[focusable.length - 1]!;
++      if (event.shiftKey && document.activeElement === first) {
++        event.preventDefault();
++        last.focus();
++      } else if (!event.shiftKey && document.activeElement === last) {
++        event.preventDefault();
++        first.focus();
++      }
++    }
++    document.addEventListener('keydown', onKey);
++
++    return () => {
++      document.removeEventListener('keydown', onKey);
++      document.body.style.overflow = previousOverflow;
++      restoreFocus.current?.focus?.();
++    };
++  }, [mounted, onClose]);
++
++  if (!mounted) return null;
++
++  return createPortal(
++    <>
++      <div
++        className="animate-fade-in fixed inset-x-0 top-[var(--topbar-h)] bottom-[calc(var(--player-h)+var(--tab-h))] z-[var(--z-scrim)] bg-black/45"
++        style={elevated ? { zIndex: 'calc(var(--z-fullplayer) + 1)' } : undefined}
++        onClick={onClose}
++        aria-hidden="true"
++      />
++      <aside
++        ref={panelRef}
++        style={elevated ? { zIndex: 'calc(var(--z-fullplayer) + 2)' } : undefined}
++        tabIndex={-1}
++        role="dialog"
++        aria-modal="true"
++        aria-label={label}
++        className={`animate-slide-right fixed right-0 top-[var(--topbar-h)] bottom-[calc(var(--player-h)+var(--tab-h))] z-[var(--z-drawer)] flex w-full flex-col overflow-hidden border-l border-line bg-surface-1 shadow-[-24px_0_60px_-30px_rgba(0,0,0,.9)] outline-none ${widthClass}`}
++      >
++        {header}
++        <div
++          ref={contentRef}
++          onScroll={onContentScroll}
++          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
++        >
++          {children}
++        </div>
++        {footer}
++      </aside>
++    </>,
++    document.body,
++  );
++}
++
++/** Small, consistent close button for panel headers. */
++export function PanelClose({ onClick, label }: { onClick: () => void; label: string }) {
++  return (
++    <button
++      type="button"
++      onClick={onClick}
++      aria-label={label}
++      className="icon-btn -mr-1 h-8 w-8 shrink-0"
++    >
++      <Icon name="close" size={16} />
++    </button>
++  );
++}
+diff --git a/client/src/components/Sidebar.tsx b/client/src/components/Sidebar.tsx
+new file mode 100644
+index 0000000..7f1219c
+--- /dev/null
++++ b/client/src/components/Sidebar.tsx
+@@ -0,0 +1,536 @@
++/**
++ * The app shell's navigation, in two shapes:
++ *
++ *  · ≥ lg — a persistent rail that collapses to a 76px icon rail. The choice is
++ *    persisted and applied by an inline script in <head>, so the collapsed
++ *    width is correct on the very first paint (no layout jump, no flash).
++ *  · < lg — a sticky top bar with a hamburger that opens the same navigation as
++ *    an off-canvas drawer. The rail itself used to be `hidden lg:flex` with no
++ *    alternative, which left Genres, legal pages and the library links
++ *    unreachable on a phone.
++ *
++ * The command palette lives here but renders through a portal, so it works on
++ * phones too (it used to mount inside the display:none rail).
++ */
++
++import { useEffect, useRef, useState } from 'react';
++import { createPortal } from 'react-dom';
++import CommandSearch from '../islands/CommandSearch';
++import { Icon } from '../islands/Icon';
++import { useLibrary } from '../stores/library';
++import { api } from '../lib/api';
++import { legalNav, normalisePath, primaryNav } from '../lib/nav';
++
++interface Props {
++  current: string;
++}
++
++type ApiStatus = 'checking' | 'ok' | 'degraded' | 'down';
++
++const STATUS_COLOUR: Record<ApiStatus, string> = {
++  ok: 'var(--color-ok)',
++  degraded: '#d9a13b',
++  down: 'var(--color-danger)',
++  checking: 'var(--color-ink-2)',
++};
++
++const STATUS_LABEL: Record<ApiStatus, string> = {
++  ok: 'API online',
++  degraded: 'API degraded',
++  down: 'API offline',
++  checking: 'Checking API…',
++};
++
++const SIDEBAR_KEY = 'auralis.sidebar.v1';
++
++function applyCollapsed(collapsed: boolean) {
++  if (typeof document === 'undefined') return;
++  document.documentElement.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
++  try {
++    window.localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'expanded');
++  } catch {
++    /* private mode: the state still holds for this page */
++  }
++}
++
++function Wordmark({ compact = false }: { compact?: boolean }) {
++  return (
++    <a
++      href="/"
++      className="flex min-w-0 items-center gap-2.5 rounded-lg outline-offset-4"
++      aria-label="Auralis home"
++    >
++      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-accent text-[var(--color-accent-ink)]">
++        <svg
++          width="17"
++          height="17"
++          viewBox="0 0 24 24"
++          fill="none"
++          stroke="currentColor"
++          strokeWidth="2.4"
++          strokeLinecap="round"
++          aria-hidden="true"
++        >
++          <path d="M4 14v-4M8.5 17V7M13 20V4M17.5 16V8M22 13v-2" />
++        </svg>
++      </span>
++      {!compact && (
++        <span className="truncate text-[16px] font-semibold tracking-[-0.01em]">Auralis</span>
++      )}
++    </a>
++  );
++}
++
++function NavList({
++  path,
++  onNavigate,
++  items = primaryNav,
++}: {
++  path: string;
++  onNavigate?: () => void;
++  items?: typeof primaryNav;
++}) {
++  return (
++    <nav aria-label="Main">
++      <ul className="space-y-0.5">
++        {items.map((item) => {
++          const active = item.match(path);
++          return (
++            <li key={item.href}>
++              <a
++                href={item.href}
++                onClick={onNavigate}
++                aria-current={active ? 'page' : undefined}
++                aria-label={item.label}
++                className={`sidebar-link flex items-center gap-3 rounded-[9px] px-2.5 py-2 text-[13.5px] transition-colors ${
++                  active
++                    ? 'bg-surface-2 font-medium text-ink-0'
++                    : 'text-ink-1 hover:bg-surface-2 hover:text-ink-0'
++                }`}
++              >
++                <span
++                  className={`grid h-7 w-7 shrink-0 place-items-center rounded-[8px] transition-colors ${
++                    active ? 'bg-[var(--color-accent-soft)] text-accent' : 'text-ink-2'
++                  }`}
++                >
++                  <Icon name={item.icon} size={18} />
++                </span>
++                <span className="sidebar-label truncate">{item.label}</span>
++                {active && (
++                  <span
++                    className="sidebar-label ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
++                    aria-hidden="true"
++                  />
++                )}
++              </a>
++            </li>
++          );
++        })}
++      </ul>
++    </nav>
++  );
++}
++
++function PlaylistList({ onNavigate }: { onNavigate?: () => void }) {
++  const playlists = useLibrary((state) => state.playlists);
++  const hydrated = useLibrary((state) => state.hydrated);
++
++  if (!hydrated) {
++    return (
++      <ul className="space-y-1.5 px-2.5 py-1" aria-busy="true">
++        {[0, 1, 2].map((i) => (
++          <li key={i} className="skeleton h-3" style={{ width: `${68 - i * 9}%` }} />
++        ))}
++      </ul>
++    );
++  }
++
++  if (playlists.length === 0) {
++    return (
++      <p className="px-2.5 py-1.5 text-[12px] leading-relaxed text-ink-2">
++        Playlists you create appear here.
++      </p>
++    );
++  }
++
++  return (
++    <ul className="space-y-0.5 text-[13px] text-ink-1">
++      {playlists.slice(0, 12).map((playlist) => (
++        <li key={playlist.id}>
++          <a
++            href={`/library#playlist-${playlist.id}`}
++            onClick={onNavigate}
++            className="flex items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 transition-colors hover:bg-surface-2 hover:text-ink-0"
++          >
++            <Icon name="library" size={14} className="shrink-0 text-ink-2" />
++            <span className="truncate">{playlist.name}</span>
++            <span className="ml-auto shrink-0 text-[10.5px] text-ink-2 nums">
++              {playlist.trackIds.length}
++            </span>
++          </a>
++        </li>
++      ))}
++    </ul>
++  );
++}
++
++function StatusRow({ status }: { status: ApiStatus }) {
++  return (
++    <div
++      className="flex items-center gap-2 text-[11px] text-ink-2"
++      role="status"
++      aria-label={STATUS_LABEL[status]}
++    >
++      <span
++        className="h-1.5 w-1.5 shrink-0 rounded-full transition-colors"
++        style={{ background: STATUS_COLOUR[status] }}
++        aria-hidden="true"
++      />
++      <span className="sidebar-label" aria-hidden="true">
++        {STATUS_LABEL[status]}
++      </span>
++    </div>
++  );
++}
++
++function LegalLinks({ onNavigate }: { onNavigate?: () => void }) {
++  return (
++    <nav aria-label="Legal" className="sidebar-legal flex flex-wrap gap-x-3 gap-y-1">
++      {legalNav.map((item) => (
++        <a
++          key={item.href}
++          href={item.href}
++          onClick={onNavigate}
++          className="rounded py-0.5 text-[11px] text-ink-2 transition-colors hover:text-ink-0"
++        >
++          {item.label}
++        </a>
++      ))}
++    </nav>
++  );
++}
++
++/** Off-canvas navigation for phones and small tablets. */
++function MobileDrawer({
++  open,
++  onClose,
++  path,
++  status,
++  onSearch,
++}: {
++  open: boolean;
++  onClose: () => void;
++  path: string;
++  status: ApiStatus;
++  onSearch: () => void;
++}) {
++  const [mounted, setMounted] = useState(false);
++  const panelRef = useRef<HTMLDivElement | null>(null);
++  const closeRef = useRef<HTMLButtonElement | null>(null);
++  const restoreFocus = useRef<HTMLElement | null>(null);
++
++  useEffect(() => setMounted(true), []);
++
++  useEffect(() => {
++    if (!mounted || !open) return;
++    restoreFocus.current = document.activeElement as HTMLElement | null;
++    const previousOverflow = document.body.style.overflow;
++    document.body.style.overflow = 'hidden';
++    closeRef.current?.focus();
++
++    function onKey(event: KeyboardEvent) {
++      if (event.key === 'Escape') {
++        event.preventDefault();
++        onClose();
++        return;
++      }
++      if (event.key !== 'Tab') return;
++      const focusable = panelRef.current?.querySelectorAll<HTMLElement>(
++        'button:not([disabled]), a[href], input, [tabindex]:not([tabindex="-1"])',
++      );
++      if (!focusable || focusable.length === 0) return;
++      const first = focusable[0]!;
++      const last = focusable[focusable.length - 1]!;
++      if (event.shiftKey && document.activeElement === first) {
++        event.preventDefault();
++        last.focus();
++      } else if (!event.shiftKey && document.activeElement === last) {
++        event.preventDefault();
++        first.focus();
++      }
++    }
++    document.addEventListener('keydown', onKey);
++
++    return () => {
++      document.removeEventListener('keydown', onKey);
++      document.body.style.overflow = previousOverflow;
++      restoreFocus.current?.focus?.();
++    };
++  }, [mounted, open, onClose]);
++
++  if (!mounted || !open) return null;
++
++  return createPortal(
++    <>
++      <div
++        className="animate-fade-in fixed inset-0 z-[var(--z-scrim)] bg-black/60 backdrop-blur-[2px] lg:hidden"
++        onClick={onClose}
++        aria-hidden="true"
++      />
++      <div
++        ref={panelRef}
++        id="mobile-nav"
++        role="dialog"
++        aria-modal="true"
++        aria-label="Menu"
++        className="animate-slide-left fixed inset-y-0 left-0 z-[var(--z-drawer)] flex w-[min(86vw,320px)] flex-col border-r border-line bg-surface-1 shadow-[24px_0_60px_-30px_rgba(0,0,0,.9)] lg:hidden"
++      >
++        <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-3">
++          <Wordmark />
++          <button
++            ref={closeRef}
++            type="button"
++            onClick={onClose}
++            aria-label="Close menu"
++            className="icon-btn h-9 w-9"
++          >
++            <Icon name="close" size={18} />
++          </button>
++        </div>
++
++        <div className="px-3 pt-3">
++          <button
++            type="button"
++            onClick={() => {
++              onClose();
++              onSearch();
++            }}
++            className="flex w-full items-center gap-2.5 rounded-[10px] border border-line bg-surface-2 px-3 py-2.5 text-left text-[13px] text-ink-2 transition hover:border-line-strong hover:text-ink-1"
++          >
++            <Icon name="search" size={16} />
++            <span className="flex-1 truncate">Search tracks, artists, playlists</span>
++          </button>
++        </div>
++
++        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
++          <NavList path={path} onNavigate={onClose} />
++
++          <div className="my-4 h-px bg-line" role="presentation" />
++
++          <div className="flex items-center justify-between px-1 pb-1.5">
++            <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">
++              Your playlists
++            </p>
++            <a
++              href="/library#playlists"
++              onClick={onClose}
++              className="grid h-6 w-6 place-items-center rounded-full text-ink-2 transition hover:bg-surface-2 hover:text-ink-0"
++              aria-label="Manage playlists"
++            >
++              <Icon name="plus" size={14} />
++            </a>
++          </div>
++          <PlaylistList onNavigate={onClose} />
++        </div>
++
++        <div className="border-t border-line px-3 py-3">
++          <div className="mb-2">
++            <StatusRow status={status} />
++          </div>
++          <LegalLinks onNavigate={onClose} />
++          <p className="mt-2 text-[10.5px] leading-relaxed text-ink-2">
++            Audio by its creators on SoundCloud. Stream only.
++          </p>
++        </div>
++      </div>
++    </>,
++    document.body,
++  );
++}
++
++export default function Sidebar({ current }: Props) {
++  const path = normalisePath(current);
++  const [collapsed, setCollapsed] = useState(false);
++  const [drawerOpen, setDrawerOpen] = useState(false);
++  const [paletteOpen, setPaletteOpen] = useState(false);
++  const [status, setStatus] = useState<ApiStatus>('checking');
++  const hydratedRef = useRef(false);
++
++  // Read the persisted choice (the attribute is already set by the inline
++  // script in <head>; this only syncs React's copy for aria/icon state).
++  useEffect(() => {
++    if (hydratedRef.current) return;
++    hydratedRef.current = true;
++    const stored = document.documentElement.dataset.sidebar;
++    setCollapsed(stored === 'collapsed');
++  }, []);
++
++  useEffect(() => {
++    useLibrary.getState().hydrate();
++    let alive = true;
++    api
++      .health()
++      .then((health) => {
++        if (alive) setStatus(health.status === 'ok' ? 'ok' : 'degraded');
++      })
++      .catch(() => {
++        if (alive) setStatus('down');
++      });
++    return () => {
++      alive = false;
++    };
++  }, []);
++
++  useEffect(() => {
++    const desktop = window.matchMedia('(min-width: 1024px)');
++    const closeOnDesktop = () => { if (desktop.matches) setDrawerOpen(false); };
++    desktop.addEventListener('change', closeOnDesktop);
++    return () => desktop.removeEventListener('change', closeOnDesktop);
++  }, []);
++
++  function toggleCollapsed() {
++    const next = !collapsed;
++    applyCollapsed(next);
++    setCollapsed(next);
++  }
++
++  return (
++    <>
++      {/* ── Mobile top bar ─────────────────────────────────────────────── */}
++      <header
++        className="fixed inset-x-0 top-0 z-[var(--z-topbar)] flex h-[var(--topbar-h)] items-center gap-1 border-b border-line bg-surface-0/85 px-2 backdrop-blur-md lg:hidden"
++      >
++        <button
++          type="button"
++          onClick={() => setDrawerOpen(true)}
++          aria-label="Open menu"
++          aria-expanded={drawerOpen}
++          aria-controls="mobile-nav"
++          className="icon-btn h-11 w-11"
++        >
++          <Icon name="menu" size={22} />
++        </button>
++        <Wordmark />
++        <div className="ml-auto flex items-center">
++          <button
++            type="button"
++            onClick={() => setPaletteOpen(true)}
++            aria-label="Search"
++            className="icon-btn h-11 w-11"
++          >
++            <Icon name="search" size={20} />
++          </button>
++        </div>
++      </header>
++
++      {/* ── Desktop rail ───────────────────────────────────────────────── */}
++      <aside
++        aria-label="Primary"
++        className="rail fixed inset-y-0 left-0 z-[var(--z-sidebar)] hidden w-[var(--sidebar-w)] flex-col border-r border-line bg-surface-1 transition-[width] duration-200 ease-[var(--ease-out-quint)] motion-reduce:transition-none lg:flex"
++      >
++        <div className="flex shrink-0 items-center gap-2 px-3 pb-3 pt-4">
++          {collapsed ? (
++            <div className="sidebar-pad flex w-full flex-col items-center gap-1.5">
++              <Wordmark compact />
++              <button
++                type="button"
++                onClick={toggleCollapsed}
++                aria-label="Expand sidebar"
++                aria-expanded="false"
++                title="Expand sidebar"
++                className="icon-btn h-8 w-8 text-ink-2"
++              >
++                <Icon name="panel-open" size={17} />
++              </button>
++            </div>
++          ) : (
++            <>
++              <div className="min-w-0 flex-1">
++                <Wordmark />
++              </div>
++              <button
++                type="button"
++                onClick={toggleCollapsed}
++                aria-label="Collapse sidebar"
++                aria-expanded="true"
++                title="Collapse sidebar"
++                className="icon-btn h-8 w-8 shrink-0 text-ink-2"
++              >
++                <Icon name="panel-close" size={17} />
++              </button>
++            </>
++          )}
++        </div>
++
++        <div className="shrink-0 px-3 pb-3">
++          {collapsed ? (
++            <div className="flex justify-center">
++              <button
++                type="button"
++                onClick={() => setPaletteOpen(true)}
++                aria-label="Search"
++                title="Search (⌘K)"
++                className="icon-btn h-10 w-10 border border-line bg-surface-2"
++              >
++                <Icon name="search" size={17} />
++              </button>
++            </div>
++          ) : (
++            <button
++              type="button"
++              onClick={() => setPaletteOpen(true)}
++              className="group flex w-full items-center gap-2.5 rounded-[10px] border border-line bg-surface-2 px-3 py-2 text-left text-[13px] text-ink-2 transition hover:border-line-strong hover:bg-surface-3 hover:text-ink-1"
++            >
++              <Icon name="search" size={15} />
++              <span className="flex-1 truncate">Search</span>
++              <kbd className="rounded border border-line bg-surface-1/60 px-1.5 py-0.5 font-mono text-[10px] text-ink-2">
++                ⌘K
++              </kbd>
++            </button>
++          )}
++        </div>
++
++        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2">
++          <NavList path={path} />
++
++          <div className="sidebar-playlists">
++            <div className="mx-1 my-3 h-px bg-line" role="presentation" />
++            <div className="flex items-center justify-between px-1.5 pb-1.5">
++              <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">
++                Your playlists
++              </p>
++              <a
++                href="/library#playlists"
++                className="grid h-6 w-6 place-items-center rounded-full text-ink-2 transition hover:bg-surface-2 hover:text-ink-0"
++                aria-label="Manage playlists"
++              >
++                <Icon name="plus" size={14} />
++              </a>
++            </div>
++            <PlaylistList />
++          </div>
++        </div>
++
++        <div className="shrink-0 border-t border-line px-3 py-3">
++          <div className="mb-2">
++            <StatusRow status={status} />
++          </div>
++          <LegalLinks />
++          <p className="sidebar-label mt-2 text-[10.5px] leading-relaxed text-ink-2">
++            Audio by its creators on SoundCloud. Stream only.
++          </p>
++        </div>
++      </aside>
++
++      <MobileDrawer
++        open={drawerOpen}
++        onClose={() => setDrawerOpen(false)}
++        path={path}
++        status={status}
++        onSearch={() => setPaletteOpen(true)}
++      />
++
++      <CommandSearch open={paletteOpen} onOpenChange={setPaletteOpen} />
++    </>
++  );
++}
+diff --git a/client/src/islands/SearchField.tsx b/client/src/islands/SearchField.tsx
+new file mode 100644
+index 0000000..e38f0a7
+--- /dev/null
++++ b/client/src/islands/SearchField.tsx
+@@ -0,0 +1,98 @@
++/**
++ * The search field on /search.
++ *
++ * The server owns the query (it is in the URL), so this island only handles the
++ * affordances that need state: a live clear button, Escape to reset, and quick
++ * seeds. The field shell (icon · input · clear) is one focusable surface from
++ * `.field` in global.css, with a real focus ring instead of the browser default.
++ */
++
++import { useRef, useState } from 'react';
++import { Icon } from './Icon';
++
++interface Props {
++  initialQuery?: string;
++  seeds?: string[];
++}
++
++const DEFAULT_SEEDS = ['lo-fi', 'house', 'ambient', 'hip-hop', 'jazz', 'techno', 'soul', 'drum & bass'];
++
++export default function SearchField({ initialQuery = '', seeds = DEFAULT_SEEDS }: Props) {
++  const [value, setValue] = useState(initialQuery);
++  const inputRef = useRef<HTMLInputElement | null>(null);
++
++  function clear() {
++    setValue('');
++    inputRef.current?.focus();
++  }
++
++  return (
++    <form action="/search" method="get" role="search" className="mb-7">
++      <label htmlFor="q" className="sr-only">
++        Search tracks, artists and playlists
++      </label>
++
++      <div className="flex flex-col gap-2 sm:flex-row">
++        <div className="field h-12 flex-1 gap-2.5 px-3.5">
++          <Icon name="search" size={17} className="shrink-0 text-ink-2" />
++          <input
++            ref={inputRef}
++            id="q"
++            name="q"
++            type="search"
++            value={value}
++            onChange={(event) => setValue(event.target.value)}
++            onKeyDown={(event) => {
++              if (event.key === 'Escape' && value) {
++                event.preventDefault();
++                clear();
++              }
++            }}
++            placeholder="Track, artist or playlist"
++            autoComplete="off"
++            enterKeyHint="search"
++            maxLength={120}
++            aria-describedby="search-hint"
++            className="h-full min-w-0 flex-1 bg-transparent text-[14.5px] text-ink-0 outline-none"
++          />
++          {value.length > 0 && (
++            <button
++              type="button"
++              onClick={clear}
++              aria-label="Clear search"
++              className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink-0"
++            >
++              <Icon name="x-circle" size={16} />
++            </button>
++          )}
++        </div>
++        <button
++          type="submit"
++          className="press inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-[12px] bg-accent px-6 text-[13.5px] font-semibold text-[var(--color-accent-ink)] transition-colors hover:brightness-105"
++        >
++          <Icon name="search" size={15} className="sm:hidden" />
++          Search
++        </button>
++      </div>
++
++      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
++        <span id="search-hint" className="mr-0.5 text-[11.5px] text-ink-2">
++          Try
++        </span>
++        {seeds.map((seed) => (
++          <a
++            key={seed}
++            href={`/search?q=${encodeURIComponent(seed)}`}
++            className="rounded-full border border-line px-2.5 py-1 text-[11.5px] text-ink-1 transition-colors hover:border-line-strong hover:bg-surface-2 hover:text-ink-0"
++          >
++            {seed}
++          </a>
++        ))}
++        <span className="ml-auto hidden items-center gap-1 text-[11px] text-ink-2 sm:flex">
++          <kbd className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px]">⌘K</kbd>
++          opens the quick palette
++        </span>
++      </div>
++    </form>
++  );
++}
+diff --git a/client/src/lib/nav.ts b/client/src/lib/nav.ts
+new file mode 100644
+index 0000000..1392f06
+--- /dev/null
++++ b/client/src/lib/nav.ts
+@@ -0,0 +1,46 @@
++/**
++ * One description of the app's destinations, shared by the desktop rail, the
++ * mobile drawer and the mobile tab bar. Duplicating this list is how a nav
++ * item ends up highlighted in one place and not the other.
++ */
++import type { IconName } from '../islands/Icon';
++
++export interface NavItem {
++  href: string;
++  label: string;
++  icon: IconName;
++  /** Short label used where space is tight (tab bar). */
++  short?: string;
++  match: (path: string) => boolean;
++}
++
++export const primaryNav: NavItem[] = [
++  { href: '/', label: 'Home', icon: 'home', match: (p) => p === '/' },
++  { href: '/search', label: 'Search', icon: 'search', match: (p) => p.startsWith('/search') },
++  { href: '/charts', label: 'Charts', icon: 'charts', match: (p) => p.startsWith('/charts') },
++  { href: '/genres', label: 'Genres', icon: 'spark', match: (p) => p.startsWith('/genre') },
++  { href: '/library', label: 'Library', icon: 'library', match: (p) => p.startsWith('/library') },
++  { href: '/recognize', label: 'Recognize', icon: 'mic', match: (p) => p.startsWith('/recognize') },
++];
++
++export const mobileTabs: NavItem[] = [
++  { href: '/', label: 'Home', icon: 'home', match: (p) => p === '/' },
++  { href: '/search', label: 'Search', icon: 'search', match: (p) => p.startsWith('/search') },
++  { href: '/charts', label: 'Charts', icon: 'charts', match: (p) => p.startsWith('/charts') },
++  { href: '/library', label: 'Library', icon: 'library', match: (p) => p.startsWith('/library') },
++  { href: '/recognize', label: 'Recognize', short: 'Listen', icon: 'mic', match: (p) => p.startsWith('/recognize') },
++];
++
++export const legalNav = [
++  { href: '/about', label: 'About' },
++  { href: '/privacy', label: 'Privacy' },
++  { href: '/terms', label: 'Terms' },
++  { href: '/dmca', label: 'DMCA' },
++  { href: '/design', label: 'Design' },
++];
++
++/** Normalise a pathname for matching (strips query, hash, trailing slash). */
++export function normalisePath(current: string): string {
++  const path = current.split('?')[0]?.split('#')[0] ?? '/';
++  return path.length > 1 ? path.replace(/\/+$/, '') : path || '/';
++}

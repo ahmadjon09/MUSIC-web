@@ -13,6 +13,7 @@ const cloudflare = useCloudflare
 /** @type {import('astro/config').AstroUserConfig} */
 const config = {
   output: 'server',
+  server: { host: '0.0.0.0' },
   // The app keeps its API session in the browser (see src/lib/api.ts) and never
   // uses Astro sessions. Disabling them stops the Cloudflare adapter from
   // requiring/auto-provisioning a "SESSION" KV namespace at deploy time,
@@ -32,6 +33,11 @@ const config = {
     // the Space-equivalent backend. In production the client is served from
     // Cloudflare and calls PUBLIC_API_BASE directly (the API answers CORS).
     server: {
+      // Bind on all interfaces and accept the sandbox preview host, so the dev
+      // server is reachable through the proxied preview URL (Vite rejects
+      // unknown Host headers by default).
+      host: true,
+      allowedHosts: ['.e2b.app'],
       // Only when the app has no separate public API origin; otherwise the
       // browser goes straight to the Space and this route would shadow it.
       proxy: process.env.PUBLIC_API_BASE
