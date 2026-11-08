@@ -1,12 +1,18 @@
 ---
 /**
  * The document: metadata, structured data, critical CSS, and the persistent
- * shell (sidebar · main · player). The player island is marked
- * transition:persist so navigating never interrupts playback.
+ * shell (mobile header · sidebar · main · tabs · player).
+ *
+ * Geometry contract with global.css:
+ *   --topbar-h   mobile header height (0 ≥ lg)
+ *   --tab-h      mobile tab bar height (0 ≥ lg)
+ *   --player-h   player height incl. safe-area inset
+ *   --sidebar-w  260px expanded / 76px collapsed / 0 below lg
+ * Main reserves all of them, so content is never hidden behind a fixed bar.
  */
 import '../styles/global.css';
 import Icons from '../components/Icons.astro';
-import Sidebar from '../components/Sidebar.astro';
+import Sidebar from '../components/Sidebar';
 import PlayerBar from '../islands/PlayerBar';
 import MobileTabs from '../components/MobileTabs.astro';
 import { API_BASE } from '../lib/api';
@@ -47,7 +53,7 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
 ---
 
 <!doctype html>
-<html lang="en" class="scroll-smooth">
+<html lang="en" class="scroll-smooth" data-sidebar="expanded">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -87,6 +93,18 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
 
     <link rel="alternate" type="application/rss+xml" title="Auralis — New & noteworthy" href="/feed.xml" />
 
+    {/* Apply the rail width before first paint: avoids a 260px → 76px jump. */}
+    <script is:inline>
+      (function () {
+        try {
+          var choice = localStorage.getItem('auralis.sidebar.v1');
+          document.documentElement.dataset.sidebar = choice === 'collapsed' ? 'collapsed' : 'expanded';
+        } catch (error) {
+          document.documentElement.dataset.sidebar = 'expanded';
+        }
+      })();
+    </script>
+
     {graph.length > 0 && (
       <script type="application/ld+json" is:inline set:html={JSON.stringify(graph.length === 1 ? graph[0] : { '@context': 'https://schema.org', '@graph': graph.map((node) => { const { '@context': _ctx, ...rest } = node as Record<string, unknown>; return rest; }) })} />
     )}
@@ -102,9 +120,13 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     <Icons size={22} />
 
     <div class="flex min-h-dvh">
-      <Sidebar current={canonicalPathOnly} />
+      <Sidebar current={canonicalPathOnly} client:load />
 
-      <main id="main" class="min-w-0 flex-1 pb-[calc(var(--player-h)+24px)] lg:ml-[var(--sidebar-w)]">
+      <main
+        id="main"
+        tabindex="-1"
+        class="min-w-0 flex-1 pt-[var(--topbar-h)] pb-[calc(var(--player-h)+var(--tab-h)+24px)] outline-none transition-[margin-left] duration-200 ease-[var(--ease-out-quint)] motion-reduce:transition-none lg:ml-[var(--sidebar-w)] lg:pt-0"
+      >
         <slot />
       </main>
     </div>

@@ -5,9 +5,10 @@ export type IconName =
   | 'user' | 'badge-check' | 'play' | 'pause' | 'prev' | 'next' | 'shuffle' | 'repeat'
   | 'repeat-one' | 'heart' | 'heart-filled' | 'queue' | 'queue-add' | 'volume'
   | 'volume-low' | 'volume-mute' | 'lyrics' | 'mic' | 'expand' | 'collapse' | 'gauge'
-  | 'chevron-down' | 'chevron-right' | 'chevron-left' | 'close' | 'plus' | 'more'
+  | 'chevron-down' | 'chevron-right' | 'chevron-left' | 'chevron-up' | 'close' | 'plus' | 'more'
   | 'share' | 'trash' | 'grip' | 'clock' | 'headphones' | 'download' | 'upload'
-  | 'external' | 'check' | 'alert' | 'info' | 'spinner' | 'spark';
+  | 'external' | 'check' | 'alert' | 'info' | 'spinner' | 'spark'
+  | 'menu' | 'panel-close' | 'panel-open' | 'x-circle';
 
 interface Props {
   name: IconName | (string & {});

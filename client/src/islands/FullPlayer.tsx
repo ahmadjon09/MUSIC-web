@@ -90,7 +90,7 @@ export function FullPlayer({ onClose }: { onClose: () => void }) {
   // Escape closes; the body must not scroll behind the overlay.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape' && !showLyrics) onClose();
     };
     document.addEventListener('keydown', onKey);
     const previousOverflow = document.body.style.overflow;
@@ -99,7 +99,7 @@ export function FullPlayer({ onClose }: { onClose: () => void }) {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
     };
-  }, [onClose]);
+  }, [onClose, showLyrics]);
 
   if (!track) return null;
 
@@ -129,7 +129,7 @@ export function FullPlayer({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex flex-col overflow-hidden"
+      className="fixed inset-0 z-[var(--z-fullplayer)] flex flex-col overflow-y-auto"
       style={{
         transform: `translateY(${dragY}px)`,
         transition: dragStart.current ? 'none' : 'transform 320ms var(--ease-out-quint)',
@@ -292,7 +292,7 @@ export function FullPlayer({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      {showLyrics && <LyricsPanel track={track} onClose={() => setShowLyrics(false)} />}
+      {showLyrics && <LyricsPanel elevated track={track} onClose={() => setShowLyrics(false)} />}
     </div>
   );
 }

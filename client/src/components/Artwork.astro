@@ -1,27 +1,45 @@
 ---
-/** Square artwork with a fixed aspect ratio — zero layout shift, lazy by default. */
+/**
+ * Square artwork with a fixed aspect ratio — zero layout shift, lazy by default.
+ *
+ * `fill` drops the fixed pixel box and lets the parent size it (cards want
+ * width:100% + aspect-square). Without it every consumer had to fight the
+ * inline width/height with `!important` overrides.
+ */
 interface Props {
   src?: string | null;
   alt: string;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   rounded?: 'sm' | 'md' | 'lg' | 'full';
   eager?: boolean;
+  fill?: boolean;
   class?: string;
 }
-const { src, alt, size = 'md', rounded = 'md', eager = false, class: className = '' } = Astro.props;
+const {
+  src,
+  alt,
+  size = 'md',
+  rounded = 'md',
+  eager = false,
+  fill = false,
+  class: className = '',
+} = Astro.props;
 
 const dimensions: Record<string, number> = { xs: 40, sm: 56, md: 160, lg: 232, xl: 480 };
 const px = dimensions[size] ?? 160;
-const radius = { sm: 'rounded-[8px]', md: 'rounded-[12px]', lg: 'rounded-[16px]', full: 'rounded-full' }[rounded];
+const radius = { sm: 'rounded-[8px]', md: 'rounded-[12px]', lg: 'rounded-[16px]', full: 'rounded-full' }[
+  rounded
+];
 ---
 
 <div
   class:list={[
     'relative shrink-0 overflow-hidden bg-surface-3',
     radius,
+    fill && 'aspect-square w-full',
     className,
   ]}
-  style={`width:${px}px;height:${px}px`}
+  style={fill ? undefined : `width:${px}px;height:${px}px`}
 >
   {
     src ? (
@@ -37,7 +55,14 @@ const radius = { sm: 'rounded-[8px]', md: 'rounded-[12px]', lg: 'rounded-[16px]'
       />
     ) : (
       <div class="grid h-full w-full place-items-center text-ink-2" aria-hidden="true">
-        <svg width={Math.round(px * 0.3)} height={Math.round(px * 0.3)} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <svg
+          width={Math.round(px * 0.3)}
+          height={Math.round(px * 0.3)}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        >
           <path d="M9 18V6l10-2v12" />
           <circle cx="6.5" cy="18" r="2.5" />
           <circle cx="16.5" cy="16" r="2.5" />
