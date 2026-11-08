@@ -36,6 +36,17 @@ requests ZeroGPU fails configuration with exactly that error.
 | `app_file` | `app.py` | The Space runs `python app.py` |
 | `python_version` | `3.12` | Newest Python the Spaces builder provisions (code stays 3.10-compatible either way) |
 
+> **ZeroGPU startup report.** ZeroGPU stops a Space with
+> "No @spaces.GPU function detected during startup" unless the startup
+> report reaches its device API. In spaces 0.51 that report is normally
+> sent from a patched `Blocks.launch()` — but this app serves the mounted
+> Gradio page through uvicorn and never calls `launch()`, so
+> `src/core/zero_gpu.report_zero_gpu_startup()` (called in `app.py` /
+> `main.py` before uvicorn starts) sends `spaces.zero.startup()`
+> explicitly. It is a no-op off ZeroGPU. The `@spaces.GPU` probe itself
+> lives in `src/status_page.py` (`gpu_probe`), imported before gradio as
+> the spaces package requires.
+
 System packages come from `packages.txt` (`ffmpeg`, needed by yt-dlp
 transcoding); Python packages from `requirements.txt`. NOTE: `packages.txt`
 is fed word-by-word to `apt-get install` by the builder (`xargs -a`), so it

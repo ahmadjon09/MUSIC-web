@@ -209,6 +209,12 @@ if __name__ == "__main__":
     port = pick_port(int(os.environ.get("PORT", settings.port)))
     if _GRADIO_BLOCKS is not None:
         normalize_advertised_port(_GRADIO_BLOCKS, port)
+    # ZeroGPU: Blocks.launch() is never called in this process (uvicorn
+    # serves the mounted app), so the spaces startup report must be sent
+    # explicitly or ZeroGPU stops the Space. No-op off ZeroGPU.
+    from src.core.zero_gpu import report_zero_gpu_startup
+
+    report_zero_gpu_startup()
     uvicorn.run(
         "app:app",
         host="0.0.0.0",
