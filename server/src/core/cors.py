@@ -1,8 +1,10 @@
-"""CORS for the Cloudflare-hosted client.
+"""CORS driven by the same origin policy the API itself enforces.
 
-The origin policy in ``security.origin_allowed`` guards which pages may spend the
-API; CORS is what makes the browser able to send the request at all. They read the
-same allow-list so a page can never pass one check and fail the other.
+The origin policy in ``security.OriginPolicy`` guards which pages may spend the
+API; CORS is what makes the browser able to send the request at all. Both read
+the same compiled allow-list, so a page can never pass one check and fail the
+other — which is exactly the failure mode where ``/session`` answers 200 while
+every catalogue call answers 403.
 
 Two details are deliberate:
 
@@ -20,13 +22,12 @@ from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-
-def _origin_from_headers(headers: MutableHeaders | dict[str, str]) -> str | None:
-    return headers.get("origin") or headers.get("referer")
+from .config import Settings
+from .security import OriginPolicy
 
 
 class CorsMiddleware:
-    """Minimal, dependency-free CORS layer driven by ``Settings.allowed_origins``.
+    """Minimal, dependency-free CORS layer backed by ``OriginPolicy``.
 
     Written by hand rather than using ``CORSMiddleware`` because the allow-list
     already exists in settings as normalised origins and because preflights must
@@ -37,20 +38,17 @@ class CorsMiddleware:
     PREFLIGHT_HEADERS = "authorization,content-type,x-session-token,x-turnstile-token"
     EXPOSE_HEADERS = "content-range,accept-ranges,content-length,retry-after,x-request-id"
 
-    def __init__(self, app: ASGIApp, *, origins: tuple[str, ...], allow_any_local: bool) -> None:
+    def __init__(self, app: ASGIApp, *, settings: Settings) -> None:
         self.app = app
-        self.origins = {o.rstrip("/").lower() for o in origins if o.strip()}
-        self.allow_any_local = allow_any_local
+        # A preflight is the browser asking permission, not the API granting it:
+        # answer preflights from any origin that would pass the gate, and never
+        # from an origin the gate would then reject with 403.
+        self.policy = OriginPolicy.from_settings(settings)
 
     def _allowed(self, origin: str | None) -> bool:
         if not origin:
             return False
-        normalised = origin.rstrip("/").lower()
-        if normalised in self.origins:
-            return True
-        if self.allow_any_local and ("://localhost:" in normalised or "://127.0.0.1:" in normalised):
-            return True
-        return False
+        return self.policy.matches(origin)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

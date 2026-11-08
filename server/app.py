@@ -36,6 +36,7 @@ from src.core.cors import CorsMiddleware
 from src.core.errors import register_error_handlers
 from src.core.logging import configure_logging
 from src.core.middleware import RequestContextMiddleware
+from src.core.security import OriginPolicy
 from src.core.process_control import (
     normalize_advertised_port,
     pick_port,
@@ -49,6 +50,12 @@ configure_logging(json_output=settings.log_json)
 log = logging.getLogger("auralis.app")
 
 ROBOTS = "User-agent: *\nDisallow: /\n"
+
+
+def _is_loopback_pattern(entry: str) -> bool:
+    """True for an allow-list entry that only ever names this machine."""
+    host = entry.partition("://")[2].split(":")[0]
+    return host in {"localhost", "127.0.0.1", "[::1]", "0.0.0.0"}
 
 
 @asynccontextmanager
@@ -93,6 +100,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     application.state.parking_task = asyncio.create_task(_park_gradio())
 
+    # Origin policy is the single most common cause of "sessions work, catalogue
+    # 403s". Say out loud, at boot, what will be allowed and what will not.
+    policy = OriginPolicy.from_settings(services.settings)
     log.info(
         "auralis ready",
         extra={"extra_fields": {
@@ -100,8 +110,22 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             "env": services.settings.environment,
             "session_required": services.settings.require_session,
             "turnstile": bool(services.settings.turnstile_secret),
+            "origin_enforced": policy.active,
+            "allowed_origins": list(policy.entries)[:8],
         }},
     )
+    if policy.active and all(_is_loopback_pattern(entry) for entry in policy.entries):
+        log.warning(
+            "origin allow-list contains only localhost — a deployed browser client "
+            "will get 403 forbidden_origin on every catalogue call. Set "
+            "ALLOWED_ORIGINS=https://<your-client-host> (comma-separated) on the Space.",
+            extra={"extra_fields": {"allowed_origins": list(policy.entries)}},
+        )
+    if services.settings.require_session and not services.settings.session_secret:
+        log.error(
+            "REQUIRE_SESSION is on but SESSION_SECRET is empty — sessions cannot be "
+            "signed. Set SESSION_SECRET in the Space settings."
+        )
     try:
         yield
     finally:
@@ -124,11 +148,9 @@ def create_app() -> FastAPI:
 
     # CORS is outermost so preflights never reach auth: /stream is read by the
     # <audio> element, which sends Range without a session header.
-    app.add_middleware(
-        CorsMiddleware,
-        origins=settings.allowed_origins,
-        allow_any_local=settings.environment != "production",
-    )
+    # CORS and the origin gate share one compiled policy (settings →
+    # OriginPolicy), so they cannot disagree about who is allowed in.
+    app.add_middleware(CorsMiddleware, settings=settings)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)

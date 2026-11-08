@@ -100,12 +100,20 @@ SESSION_SECRET=dev-secret PORT=7860 python app.py
 
 `GET /api/v1/healthz` should return `{"status": "ok", ...}`.
 
+When it says `status: degraded`, `upstream.soundcloud.last_error` says why (an
+empty catalogue is almost always a failed `client_id` bootstrap). For a
+per-path breakdown with a session token:
+
+```bash
+curl localhost:7860/api/v1/diagnostics/catalog -H "X-Session-Token: <token>"
+```
+
 ## Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SESSION_SECRET` | — | HMAC key for session tokens and stream links (required in production) |
-| `ALLOWED_ORIGINS` | `http://localhost:4321` | CORS allow-list for the web client |
+| `ALLOWED_ORIGINS` | the two shipped deployments + localhost | CORS *and* origin-gate allow-list; comma-separated, `https://*.workers.dev` wildcards supported. Empty falls back to `DEFAULT_ALLOWED_ORIGINS` in `src/core/config.py` |
 | `TURNSTILE_SECRET` | — | Enables Cloudflare Turnstile on session issue |
 | `AUDIO_CACHE_DIR` | `/home/user/.cache/auralis-audio` | Transcode output; evicted by size and age |
 | `PORT` | `7860` | HTTP port |

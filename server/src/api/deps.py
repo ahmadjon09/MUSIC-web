@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Annotated
@@ -13,11 +14,13 @@ from ..core.blocklist import default_path as default_blocklist_path
 from ..core.config import Settings, get_settings
 from ..core.errors import ForbiddenOrigin, SessionRequired
 from ..core.ratelimit import ByteBudget, ConcurrencyGuard, TokenBucketLimiter
-from ..core.security import Session, SessionStore, client_ip, origin_allowed, require_origin
+from ..core.security import OriginPolicy, Session, SessionStore, client_ip
 from ..services.audio import AudioCache
 from ..services.lyrics import LyricsService
 from ..services.recognize import Recognizer
 from ..services.soundcloud import SoundCloudClient
+
+log = logging.getLogger("auralis.origin")
 
 
 @dataclass
@@ -97,9 +100,32 @@ def require_origin_header(
     origin: Annotated[str | None, Header()] = None,
     referer: Annotated[str | None, Header()] = None,
 ) -> None:
-    """Browsers cannot forge Origin; scripts must pay to spoof it."""
-    if not origin_allowed(services.settings, origin, referer):
-        raise ForbiddenOrigin("This origin is not allowed to use the API.")
+    """Browsers cannot forge Origin; scripts must pay to spoof it.
+
+    The refusal names the offending origin (and the allow-list size) in the log
+    and in the error detail, because "403 on every endpoint while /session works"
+    is otherwise indistinguishable from an auth bug.
+    """
+    policy = OriginPolicy.from_settings(services.settings)
+    if policy.allows(origin, referer):
+        return
+
+    log.warning(
+        "origin rejected",
+        extra={"extra_fields": {
+            "path": request.url.path,
+            "origin": (origin or "")[:120],
+            "referer": (referer or "")[:120],
+            "allowed": len(policy.entries),
+        }},
+    )
+    raise ForbiddenOrigin(
+        "This origin is not allowed to use the API.",
+        detail={
+            "origin": (origin or referer or "")[:120],
+            "hint": "Add the site's origin to ALLOWED_ORIGINS on the server.",
+        },
+    )
 
 
 async def get_session(

@@ -36,6 +36,7 @@ from src.core.security import (  # noqa: E402
     stream_signature,
     verify_stream_link,
 )
+from src.api import deps, routes_catalog, routes_system  # noqa: E402
 from src.api.routes_media import parse_range  # noqa: E402
 from src.services.lyrics import LyricsService  # noqa: E402
 from src.services.soundcloud import artwork_variants, decode_cursor, upgrade_artwork  # noqa: E402
@@ -423,9 +424,14 @@ class TestCors:
             await send({"type": "http.response.start", "status": 200, "headers": []})
             await send({"type": "http.response.body", "body": b"ok"})
 
-        return CorsMiddleware(
-            endpoint, origins=("http://localhost:4321",), allow_any_local=False
-        ), seen
+        # The middleware now takes Settings and compiles the same OriginPolicy
+        # the API gate uses; test env keeps the port-flexible localhost rule off
+        # so the assertion stays exact.
+        cfg = settings(
+            allowed_origins=("http://localhost:4321",),
+            environment="production",
+        )
+        return CorsMiddleware(endpoint, settings=cfg), seen
 
     @pytest.mark.asyncio
     async def test_preflight_is_answered_without_reaching_the_app(self) -> None:
@@ -588,6 +594,19 @@ class TestZeroGpuStartupReport:
         assert report_zero_gpu_startup() is False
 
 
+class TestCorsMiddlewareShape:
+    def test_middleware_reads_the_shared_policy(self) -> None:
+        # Guards the wiring: constructing CORS with a stale keyword list is what
+        # silently produced a client where /session worked and nothing else did.
+        from src.core.cors import CorsMiddleware
+
+        cfg = settings(allowed_origins=("https://music.example.org",), environment="production")
+        policy = CorsMiddleware(lambda *_: None, settings=cfg).policy  # type: ignore[arg-type]
+        assert policy.active is True
+        assert policy.matches("https://music.example.org") is True
+        assert policy.matches("https://other.example") is False
+
+
 class TestStatusPage:
     def test_status_page_builds_with_gpu_probe(self) -> None:
         # Regression: build_status_page once referenced an undefined
@@ -599,3 +618,119 @@ class TestStatusPage:
         assert blocks is not None
         assert callable(gpu_probe)
         assert gpu_probe() == "GPU: ZeroGPU ready"
+
+
+# --------------------------------------------------------------------------- #
+# origin policy (regression: "session 200, every catalogue call 403")
+# --------------------------------------------------------------------------- #
+class TestOriginPatterns:
+    def test_wildcard_subdomain_matches_any_depth(self) -> None:
+        cfg = settings(allowed_origins=("https://*.workers.dev",))
+        assert origin_allowed(cfg, "https://auralis-client.maxmudov8883.workers.dev", None) is True
+        assert origin_allowed(cfg, "https://a.b.example.workers.dev", None) is True
+
+    def test_wildcard_does_not_match_bare_suffix_or_lookalike(self) -> None:
+        cfg = settings(allowed_origins=("https://*.workers.dev",))
+        assert origin_allowed(cfg, "https://workers.dev", None) is False
+        assert origin_allowed(cfg, "https://evil-workers.dev", None) is False
+        assert origin_allowed(cfg, "http://auralis-client.maxmudov8883.workers.dev", None) is False
+
+    def test_trailing_slash_and_path_are_normalised(self) -> None:
+        cfg = settings(allowed_origins=("https://music.example.org/",))
+        assert origin_allowed(cfg, "https://music.example.org:443/x?y=1", None) is True
+        assert origin_allowed(cfg, "HTTPS://Music.Example.Org", None) is True
+
+    def test_schemeless_entry_is_https(self) -> None:
+        cfg = settings(allowed_origins=("music.example.org",))
+        assert origin_allowed(cfg, "https://music.example.org", None) is True
+
+    def test_null_origin_rejected(self) -> None:
+        cfg = settings(allowed_origins=("https://music.example.org",))
+        assert origin_allowed(cfg, "null", None) is False
+
+    def test_absent_headers_are_allowed(self) -> None:
+        # curl / SSR / uptime checks send no Origin and no Referer.
+        cfg = settings(allowed_origins=("https://music.example.org",))
+        assert origin_allowed(cfg, None, None) is True
+
+    def test_local_dev_allows_any_port_but_production_does_not(self) -> None:
+        dev = settings(allowed_origins=("http://localhost:4321",), environment="development")
+        assert origin_allowed(dev, "http://localhost:5199", None) is True
+        prod = settings(allowed_origins=("http://localhost:4321",), environment="production")
+        assert origin_allowed(prod, "http://localhost:5199", None) is False
+
+    def test_shipped_defaults_cover_the_deployments(self) -> None:
+        # An empty ALLOWED_ORIGINS on the Space must not black-hole the client.
+        from src.core.config import DEFAULT_ALLOWED_ORIGINS
+
+        cfg = settings(allowed_origins=DEFAULT_ALLOWED_ORIGINS, environment="production")
+        assert origin_allowed(cfg, "https://auralis-client.maxmudov8883.workers.dev", None) is True
+        assert origin_allowed(cfg, "https://ahmadjon09-fd33d.hf.space", None) is True
+        assert origin_allowed(cfg, "https://evil.example", None) is False
+
+
+class TestCorsAgreesWithOriginGate:
+    """CORS and the origin gate must never disagree — that is the 200/403 split."""
+
+    def _client(self, **overrides: object) -> TestClient:
+        from src.core.cors import CorsMiddleware
+
+        cfg = settings(**overrides)
+        app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+        register_error_handlers(app)
+        app.add_middleware(CorsMiddleware, settings=cfg)
+        app.include_router(routes_system.router, prefix="/api/v1")
+        app.include_router(routes_catalog.router, prefix="/api/v1")
+        services = deps.Services(
+            settings=cfg,
+            soundcloud=object(),  # type: ignore[arg-type]  # never reached
+            audio=object(),  # type: ignore[arg-type]
+            lyrics=object(),  # type: ignore[arg-type]
+            recognizer=object(),  # type: ignore[arg-type]
+            sessions=SessionStore(cfg),
+            session_limiter=TokenBucketLimiter(1000),
+            ip_limiter=TokenBucketLimiter(1000),
+            search_limiter=TokenBucketLimiter(1000),
+            recognize_limiter=TokenBucketLimiter(1000),
+            stream_limiter=TokenBucketLimiter(1000),
+            byte_budget=ByteBudget(10**9),
+            stream_concurrency=ConcurrencyGuard(4),
+            started_at=time.time(),
+        )
+        app.state.services = services
+        return TestClient(app)
+
+    def test_allowed_origin_gets_cors_headers_and_no_403(self) -> None:
+        client = self._client(allowed_origins=("https://music.example.org",))
+        origin = {"Origin": "https://music.example.org"}
+        response = client.get("/api/v1/genres", headers=origin)
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == "https://music.example.org"
+
+    def test_preflight_for_allowed_origin(self) -> None:
+        client = self._client(allowed_origins=("https://music.example.org",))
+        response = client.options(
+            "/api/v1/charts",
+            headers={"Origin": "https://music.example.org", "Access-Control-Request-Method": "GET"},
+        )
+        assert response.status_code == 204
+        assert response.headers["access-control-allow-origin"] == "https://music.example.org"
+
+    def test_unlisted_origin_is_refused_by_both_layers(self) -> None:
+        client = self._client(allowed_origins=("https://music.example.org",))
+        headers = {"Origin": "https://evil.example"}
+        response = client.get("/api/v1/genres", headers=headers)
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "forbidden_origin"
+        assert "access-control-allow-origin" not in response.headers
+        preflight = client.options(
+            "/api/v1/charts",
+            headers={**headers, "Access-Control-Request-Method": "GET"},
+        )
+        assert preflight.status_code == 403
+
+    def test_rejection_names_the_origin_for_diagnosis(self) -> None:
+        client = self._client(allowed_origins=("https://music.example.org",))
+        body = client.get("/api/v1/genres", headers={"Origin": "https://new-host.example"}).json()
+        assert body["error"]["origin"] == "https://new-host.example"
+        assert "ALLOWED_ORIGINS" in body["error"]["hint"]

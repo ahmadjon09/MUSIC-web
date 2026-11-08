@@ -406,3 +406,39 @@ class TestStreaming:
     def test_recognize_requires_session(self, client: TestClient) -> None:
         response = client.post("/api/v1/recognize", data=b"x", headers={"Content-Type": "audio/webm"})
         assert response.status_code == 401
+
+
+class TestDiagnostics:
+    """`/healthz` and `/diagnostics/catalog` must explain empty catalogues."""
+
+    def test_health_reports_upstream_state(self, client: TestClient) -> None:
+        body = client.get("/api/v1/healthz").json()
+        assert "soundcloud" in body["upstream"]
+
+    def test_catalog_diagnostics_reports_each_upstream_path(
+        self, client: TestClient, auth: dict[str, str]
+    ) -> None:
+        response = client.get("/api/v1/diagnostics/catalog", headers=auth)
+        assert response.status_code == 200
+        body = response.json()
+        assert set(body["checks"]) == {"client_id", "charts", "search"}
+        assert all("ok" in check for check in body["checks"].values())
+        assert isinstance(body["verdict"], str)
+
+    def test_catalog_diagnostics_reports_failures_instead_of_500(
+        self, client: TestClient, auth: dict[str, str]
+    ) -> None:
+        services = client.app.state.services
+        soundcloud = services.soundcloud
+
+        async def broken(*_args: Any, **_kwargs: Any):
+            raise RuntimeError("upstream exploded")
+
+        soundcloud.chart_trending = broken  # type: ignore[assignment]
+        try:
+            body = client.get("/api/v1/diagnostics/catalog", headers=auth).json()
+        finally:
+            del soundcloud.chart_trending
+        assert body["ok"] is False
+        assert body["checks"]["charts"]["ok"] is False
+        assert "upstream exploded" in body["checks"]["charts"]["error"]
