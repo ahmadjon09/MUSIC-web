@@ -22,7 +22,13 @@ if (!/^https?:\/\//.test(API_BASE)) {
 }
 const SERVER_UA = 'AuralisSSR/1.0';
 
-const SSR_HEADERS = { 'User-Agent': SERVER_UA, Accept: 'application/json' } as const;
+// Catalogue routes enforce the same allow-list for server and browser calls.
+// A server fetch does not add Origin automatically; identify our configured site.
+const SSR_HEADERS = {
+  'User-Agent': SERVER_UA,
+  Accept: 'application/json',
+  Origin: import.meta.env.PUBLIC_SITE_URL || 'http://localhost:4321',
+} as const;
 
 interface SessionState {
   token: string;
