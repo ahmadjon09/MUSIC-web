@@ -144,6 +144,15 @@ export interface RecognitionResponse {
   soundcloud_matches: Track[];
 }
 
+/** Last observed upstream outcome, reported by the API on /healthz. */
+export interface SoundCloudDiagnostics {
+  client_id_cached?: boolean;
+  last_status?: number | null;
+  last_error?: string | null;
+  last_ok_age_s?: number | null;
+  available?: boolean;
+}
+
 export interface Health {
   status: 'ok' | 'degraded';
   version: string;
@@ -157,6 +166,17 @@ export interface Health {
     max_bytes: number;
     disk_free: number;
   };
+  upstream?: { soundcloud?: SoundCloudDiagnostics };
+}
+
+/** Result of GET /api/v1/diagnostics/catalog. */
+export interface CatalogDiagnostics {
+  ok: boolean;
+  checked_at: number;
+  ytdlp_version: string;
+  upstream: SoundCloudDiagnostics;
+  checks: Record<string, { ok: boolean; items?: number; ms: number; error?: string }>;
+  verdict: string;
 }
 
 export interface Genre {

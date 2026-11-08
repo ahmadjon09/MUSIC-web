@@ -205,31 +205,114 @@ def verify_stream_link(settings: Settings, track_id: str, sid: str, expires: str
 # origin policy
 # --------------------------------------------------------------------------- #
 def normalise_origin(value: str) -> str:
+    """Reduce an origin, URL or ``*.suffix`` pattern to a stable comparison form.
+
+    ``https://Music.example.org/`` -> ``https://music.example.org``
+    ``music.example.org``          -> ``https://music.example.org``
+    ``*.workers.dev``              -> ``https://*.workers.dev``
+    """
     value = value.strip().rstrip("/")
+    if not value:
+        return ""
     if "://" not in value:
         value = f"https://{value}"
-    return value.lower()
+    scheme, _, rest = value.partition("://")
+    authority = rest.split("/")[0].split("?")[0].split("#")[0].lower()
+    host, _, port = authority.partition(":")
+    # Browsers omit the default port; a hand-written allow-list entry often does
+    # not. Compare on the canonical form so ``https://site:443`` == ``https://site``.
+    if port and not (scheme.lower() == "https" and port == "443") and not (
+        scheme.lower() == "http" and port == "80"
+    ):
+        return f"{scheme.lower()}://{host}:{port}"
+    return f"{scheme.lower()}://{host}"
+
+
+def _origin_pattern_allows(pattern: str, candidate: str) -> bool:
+    """Match one allow-list entry against a browser origin.
+
+    A ``*`` label is supported for wildcard sub-domains (``https://*.workers.dev``
+    covers every Worker preview URL, which is what a deployment whose hostname is
+    issued per build actually needs). A single leading ``*`` may expand into
+    several labels, matching how TLS wildcards are commonly understood:
+    ``*.example.dev`` matches ``a.b.example.dev`` but never ``example.dev`` or
+    ``evil-example.dev``.
+    """
+    if pattern == candidate:
+        return True
+    if "*" not in pattern:
+        return False
+    scheme, sep, host = pattern.partition("://")
+    if not sep:
+        return False
+    c_scheme, c_sep, c_host = candidate.partition("://")
+    if not c_sep or c_scheme != scheme:
+        return False
+    if not host.startswith("*."):
+        return False
+    suffix = host[1:]  # ".workers.dev"
+    return c_host.endswith(suffix) and len(c_host) > len(suffix)
+
+
+@dataclass(frozen=True, slots=True)
+class OriginPolicy:
+    """The compiled origin allow-list, shared by CORS and the origin gate.
+
+    Compiled once per process so the two layers can never disagree: if CORS lets
+    a page send a request, the origin gate must accept the same request.
+    """
+
+    entries: tuple[str, ...] = ()
+    enforce: bool = True
+    allow_local: bool = False
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "OriginPolicy":
+        return cls(
+            entries=tuple(normalise_origin(o) for o in settings.allowed_origins if o.strip()),
+            enforce=settings.enforce_origin,
+            allow_local=settings.environment != "production",
+        )
+
+    @property
+    def active(self) -> bool:
+        """True when the allow-list is enforced and actually has entries."""
+        return self.enforce and bool(self.entries)
+
+    def matches(self, candidate: str | None) -> bool:
+        if not candidate:
+            return False
+        raw = candidate.strip()
+        if raw == "null":  # sandboxed iframe / file:// — never allowlisted
+            return False
+        normalised = normalise_origin(raw)
+        if not normalised:
+            return False
+        for entry in self.entries:
+            if _origin_pattern_allows(entry, normalised):
+                return True
+        # Development only: any localhost/loopback port, so previews that get a
+        # random port work without editing the allow-list on every run.
+        if self.allow_local:
+            _, _, host = normalised.partition("://")
+            if host.split(":")[0] in {"localhost", "127.0.0.1", "[::1]"}:
+                return True
+        return False
+
+    def allows(self, origin: str | None, referer: str | None) -> bool:
+        if not self.active:
+            return True
+        if not origin and not referer:
+            # No browser-supplied provenance at all: curl, SSR, uptime checks and
+            # the test suite land here. A script that wanted in would simply send
+            # a header, so refusing this only breaks legitimate non-browser
+            # callers — the allow-list exists to gate *pages*, not to be a wall.
+            return True
+        return self.matches(origin) or self.matches(referer)
 
 
 def origin_allowed(settings: Settings, origin: str | None, referer: str | None) -> bool:
-    if not settings.enforce_origin or not settings.allowed_origins:
-        return True
-    allowed = {normalise_origin(o) for o in settings.allowed_origins}
-    for candidate in (origin, referer):
-        if not candidate:
-            continue
-        if candidate == "null":
-            continue
-        try:
-            normalised = normalise_origin(candidate.split("/")[:3] and "/".join(candidate.split("/")[:3]))
-        except Exception:  # noqa: BLE001 - malformed headers must not 500
-            continue
-        if normalised in allowed:
-            return True
-        # Allow any localhost port in development so previews work unchanged.
-        if settings.environment != "production" and "localhost" in normalised or settings.environment != "production" and "127.0.0.1" in normalised:
-            return True
-    return False
+    return OriginPolicy.from_settings(settings).allows(origin, referer)
 
 
 def require_origin(settings: Settings, origin: str | None, referer: str | None) -> None:

@@ -6,6 +6,7 @@
 import Base from '../layouts/Base.astro';
 import Shelf from '../components/Shelf.astro';
 import RecentlyPlayed from '../islands/RecentlyPlayed';
+import DiagnosticsNotice from '../islands/DiagnosticsNotice';
 import { serverApi } from '../lib/server-api';
 import { organizationNode, websiteNode, breadcrumbNode } from '../lib/seo';
 import type { Genre } from '../lib/types';
@@ -105,6 +106,10 @@ const jsonLd = [
         </div>
       </section>
     )}
+
+    {/* Only when the server-rendered catalogue came back empty: an empty
+        homepage should say *why*, not just look unloved. */}
+    {(trendingItems.length === 0 || genreList.length === 0) && <DiagnosticsNotice client:visible />}
 
     <RecentlyPlayed client:visible />
 

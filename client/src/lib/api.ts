@@ -10,6 +10,7 @@
 import type {
   Artist,
   ArtistList,
+  CatalogDiagnostics,
   Genre,
   Health,
   Lyrics,
@@ -282,6 +283,8 @@ export const api = {
   resolve: (id: string) => apiGet<StreamTicket>(`/api/v1/resolve/${id}`),
   prefetch: (id: string) => apiPost<{ status: string }>(`/api/v1/prefetch/${id}`).catch(() => ({ status: 'skipped' })),
   streamStatus: (id: string) => apiGet<{ state: string; available_bytes: number; total_bytes: number }>(`/api/v1/stream/${id}/status`),
+
+  catalogDiagnostics: () => apiGet<CatalogDiagnostics>('/api/v1/diagnostics/catalog'),
 
   lyrics: (id: string) => apiGet<Lyrics>(`/api/v1/lyrics/${id}`),
 

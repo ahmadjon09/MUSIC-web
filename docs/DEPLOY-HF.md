@@ -52,3 +52,53 @@ curl https://<username>-auralis-api.hf.space/api/v1/healthz
 Muammo bo'lsa: Space sahifasi → **Logs** (build/runtime). Eng ko'p uchraydigani:
 token *read-only* bo'lishi, `HF_SPACE_ID` xato yozilishi, yoki Space'da
 `SESSION_SECRET` yo'qligi.
+
+## 5. `403 forbidden_origin` / bo'sh katalog — diagnostika
+
+Ikkita alohida holat bor va ular tashqaridan bir xil ko'rinadi ("hech qanday
+trek yo'q"), shuning uchun birinchi qadam — qaysi biri ekanini aniqlash.
+
+**A) `session` 200, qolgan hammasi 403 `forbidden_origin`.**
+Server ishlayapti, lekin so'rov yuborgan sayt `ALLOWED_ORIGINS` ro'yxatida yo'q.
+Endi kodda himoya qilingan:
+
+- `ALLOWED_ORIGINS` bo'sh qolsa ham sukut qiymati repo'dagi ikki domenni
+  (`auralis-client.maxmudov8883.workers.dev` va `ahmadjon09-fd33d.hf.space`)
+  qamrab oladi (`src/core/config.py`: `DEFAULT_ALLOWED_ORIGINS`).
+- CORS va origin tekshiruvi **bitta** `OriginPolicy` dan o'qiydi — ilgari ikki
+  joyda ikki xil hisoblanardi va aynan shu "200 / 403" bo'linishini berardi.
+- Har bir rad javobi `data.error.origin` va `hint` maydonlarini qaytaradi, logda
+  esa `auralis.origin` "origin rejected" yozuvi bo'ladi.
+- Startup logida `allowed_origins` ro'yxati ko'rinadi; faqat localhost bo'lsa
+  alohida WARNING chiqadi.
+
+Domenni o'zgartirsangiz (yoki `*.workers.dev` preview'lar uchun) yulduzcha
+ishlatish mumkin:
+
+```text
+ALLOWED_ORIGINS=https://*.workers.dev,https://ahmadjon09-fd33d.hf.space
+```
+
+`*` faqat subdomen uchun; `https://evil-workers.dev` kabi o'xshash domenlar
+o'tmaydi va `*` sxemani almashtirmaydi.
+
+**B) Hamma endpoint 502 `upstream_error`, katalog bo'sh.**
+Demak SoundCloud'ga `client_id` olinmayapti (odatda yt-dlp eskirgan). Tekshirish:
+
+```bash
+curl https://<space>/api/v1/healthz
+# "upstream":{"soundcloud":{"last_error":"yt-dlp could not obtain a SoundCloud client_id", ...}}
+```
+
+`/healthz` endi oxirgi upstream natijasini ko'rsatadi (`degraded` bo'ladi), va
+to'liq tekshiruv uchun sessiya bilan:
+
+```bash
+curl https://<space>/api/v1/diagnostics/catalog -H "X-Session-Token: <token>"
+```
+
+u `client_id` / `charts` / `search` yo'llarining har biri uchun `ok`, `items`,
+`error` qaytaradi. `YtDlpKeeper` fon rejimida yt-dlp'ni yangilab qayta urinadi;
+qo'lda hal qilish uchun Space'ni **Restart** qiling (yoki `YTDLP_AUTOUPDATE_HOURS`
+ni kichraytiring). Chart endpointi vaqtincha bo'sh qaytsa, `/charts` endi
+qidiruvdan yig'ilgan ro'yxatga tushadi — bosh sahifa bo'sh qolmaydi.

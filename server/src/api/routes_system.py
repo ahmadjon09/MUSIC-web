@@ -65,11 +65,27 @@ async def create_session(request: Request, services: ServicesDep) -> SessionResp
 
 @router.get("/healthz", response_model=HealthResponse)
 async def healthz(services: ServicesDep) -> HealthResponse:
-    """Cheap liveness probe — never touches yt-dlp, SoundCloud or ffmpeg."""
+    """Cheap liveness probe — never touches yt-dlp, SoundCloud or ffmpeg.
+
+    It does report the *last observed* upstream outcome, so an operator can tell
+    "the process is fine but SoundCloud is refusing our client_id" (empty
+    catalogue, every list renders an empty state) apart from "the process is
+    healthy and serving". Filling those fields costs nothing: they are written by
+    whatever request touched SoundCloud last.
+    """
     uptime = time.time() - services.started_at
     cache = services.audio.stats()
+    # getattr: test doubles and future upstream replacements need not implement
+    # diagnostics(); a missing probe is reported as "unknown", never a 500.
+    probe = getattr(services.soundcloud, "diagnostics", None)
+    soundcloud: dict[str, object] = (
+        probe() if callable(probe) else {"available": False}
+    )
+    upstream: dict[str, object] = {"soundcloud": soundcloud}
     status = "ok"
     if int(cache["tracks_transcoding"]) > 50 or cache["disk_free"] < 200 * 1024**2:
+        status = "degraded"
+    if soundcloud.get("last_error"):
         status = "degraded"
     return HealthResponse(
         status=status,
@@ -78,7 +94,58 @@ async def healthz(services: ServicesDep) -> HealthResponse:
         ytdlp_version=_ytdlp_version(),
         uptime_seconds=round(uptime, 1),
         audio_cache=cache,
+        upstream=upstream,
     )
+
+
+@router.get("/diagnostics/catalog", response_model=dict)
+async def catalog_diagnostics(services: ServicesDep, client: ClientDep) -> dict[str, Any]:
+    """One call that answers "why am I seeing no tracks?".
+
+    Runs the same three upstream paths the home page uses (trending chart, one
+    genre search, the client_id bootstrap) and reports what each returned instead
+    of hiding a failure behind an empty list. Requires a session like any other
+    catalogue route; the payload contains counts and error strings only.
+    """
+    checks: dict[str, Any] = {}
+    sc = services.soundcloud
+
+    async def probe(name: str, coro_factory) -> None:
+        started = time.perf_counter()
+        try:
+            value = await coro_factory()
+        except Exception as exc:  # noqa: BLE001 - this endpoint reports, never raises
+            checks[name] = {
+                "ok": False,
+                "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                "ms": round((time.perf_counter() - started) * 1000, 1),
+            }
+            return
+        count = len(value) if isinstance(value, list) else (1 if value else 0)
+        checks[name] = {
+            "ok": count > 0,
+            "items": count,
+            "ms": round((time.perf_counter() - started) * 1000, 1),
+        }
+
+    await probe("client_id", lambda: sc.client_id())
+    await probe("charts", lambda: sc.chart_trending(limit=5))
+    await probe("search", lambda: sc.search_tracks("lofi", limit=5))
+
+    ok = all(check["ok"] for check in checks.values())
+    probe_upstream = getattr(sc, "diagnostics", None)
+    return {
+        "ok": ok,
+        "checked_at": int(time.time()),
+        "ytdlp_version": _ytdlp_version(),
+        "upstream": probe_upstream() if callable(probe_upstream) else {},
+        "checks": checks,
+        "verdict": (
+            "Upstream is returning tracks."
+            if ok
+            else "At least one upstream path returned nothing — see checks and upstream.last_error."
+        ),
+    }
 
 
 @router.get("/lyrics/{track_id}", response_model=Lyrics)

@@ -85,8 +85,14 @@ def _iso(created: str | None) -> str | None:
     return created if "T" in created else f"{created}T00:00:00Z"
 
 
-class SoundCloudError(Exception):
-    pass
+class SoundCloudError(UpstreamError):
+    """A SoundCloud failure raised outside the api-v2 request path.
+
+    Subclasses ``UpstreamError`` on purpose: an upstream fault must reach the
+    client as a 502 with a machine code, never as an opaque 500. (The client_id
+    bootstrap runs in a thread pool, and before this it escaped as
+    ``SoundCloudError`` straight into the catch-all handler.)
+    """
 
 
 class SoundCloudClient:
@@ -98,6 +104,12 @@ class SoundCloudClient:
         self._client_id: str | None = None
         self._client_id_lock = asyncio.Lock()
         self._request_timeout = self.settings.upstream_timeout_seconds
+        # Last observed upstream outcome. Surfaced on /healthz so "the empty
+        # lists are SoundCloud's fault, not ours" needs one curl instead of a
+        # log hunt. Never contains the client_id itself.
+        self.last_status: int | None = None
+        self.last_error: str | None = None
+        self.last_ok_at: float | None = None
 
     # ------------------------------------------------------------------ transport
     async def _http(self) -> httpx.AsyncClient:
@@ -126,20 +138,40 @@ class SoundCloudClient:
         """Ask yt-dlp's extractor for a guest client_id (it maintains this)."""
         loop = asyncio.get_running_loop()
 
-        def _blocking() -> str:
+        def _blocking() -> str | None:
             import yt_dlp
 
             ydl = yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True})
             try:
                 ydl.extract_info("scsearch1:auralis", download=False)
             except Exception:  # noqa: BLE001 - the search result itself is irrelevant
-                pass
+                log.info("client_id warm search failed; reading yt-dlp cache directly")
             cached = ydl.cache.load("soundcloud", "client_id")
-            if not cached:
-                raise SoundCloudError("Could not obtain a SoundCloud client_id")
-            return str(cached)
+            return str(cached) if cached else None
 
-        return await loop.run_in_executor(None, _blocking)
+        try:
+            cached = await loop.run_in_executor(None, _blocking)
+        except Exception as exc:  # noqa: BLE001 - import/runtime failure of yt-dlp
+            self.last_error = f"yt-dlp unavailable: {type(exc).__name__}"
+            log.error(
+                "client_id bootstrap failed",
+                extra={"extra_fields": {"err": f"{type(exc).__name__}: {str(exc)[:160]}"}},
+            )
+            raise UpstreamError(
+                "SoundCloud access could not be initialised on the server (yt-dlp)."
+            ) from exc
+        if not cached:
+            # Surface *why* on /healthz: an empty catalogue with no explanation is
+            # what made this deployment look healthy while returning no tracks.
+            self.last_error = "yt-dlp could not obtain a SoundCloud client_id"
+            log.error(
+                "client_id bootstrap returned nothing — SoundCloud api-v2 calls cannot "
+                "be signed, so every catalogue list will be empty. Usually yt-dlp is "
+                "outdated or SoundCloud changed its site; the YtDlpKeeper retries in "
+                "the background."
+            )
+            raise UpstreamError("SoundCloud access could not be initialised (no client_id).")
+        return cached
 
     async def client_id(self, *, force: bool = False) -> str:
         if self._client_id and not force:
@@ -177,8 +209,14 @@ class SoundCloudClient:
                 await asyncio.sleep(0.4 * (attempt + 1))
                 continue
 
+            self.last_status = response.status_code
             if response.status_code in (401, 403):
                 self._client_id = None
+                self.last_error = f"api-v2 auth rejected ({response.status_code})"
+                log.warning(
+                    "soundcloud rejected the client_id; re-bootstrapping",
+                    extra={"extra_fields": {"status": response.status_code, "path": path}},
+                )
                 last_error = UpstreamError(f"SoundCloud rejected the API key ({response.status_code}).")
                 continue
             if response.status_code == 404:
@@ -190,12 +228,28 @@ class SoundCloudClient:
                 await asyncio.sleep(0.5 * (attempt + 1))
                 continue
             if response.status_code >= 400:
+                self.last_error = f"api-v2 returned {response.status_code}"
                 raise UpstreamError(f"SoundCloud returned {response.status_code}.")
             try:
-                return response.json()
+                payload = response.json()
             except ValueError as exc:
+                self.last_error = "api-v2 returned invalid JSON"
                 raise UpstreamError("SoundCloud returned invalid JSON.") from exc
+            self.last_error = None
+            self.last_ok_at = time.time()
+            return payload
         raise last_error if isinstance(last_error, Exception) else UpstreamError("SoundCloud request failed.")
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Upstream health for /healthz — no network call, no secrets."""
+        return {
+            "client_id_cached": bool(self._client_id),
+            "last_status": self.last_status,
+            "last_error": self.last_error,
+            "last_ok_age_s": (
+                round(time.time() - self.last_ok_at, 1) if self.last_ok_at else None
+            ),
+        }
 
     async def api_or_none(self, path: str, params: dict[str, Any] | None = None) -> Any:
         try:
@@ -395,13 +449,36 @@ class SoundCloudClient:
         return self.playlist(await self.api(f"playlists/{playlist_id}"), include_tracks=True)
 
     async def chart_trending(self, *, limit: int = 20) -> list[dict[str, Any]]:
-        data = await self.api("charts", {"kind": "trending", "limit": min(limit, 50)})
+        """Trending chart, with a search fallback.
+
+        ``charts`` is an undocumented endpoint: it has returned empty collections
+        (and, historically, 404) for whole days while search stayed healthy. An
+        empty homepage is indistinguishable from a broken deployment, so when the
+        chart yields nothing the same list is rebuilt from a broad search and the
+        substitution is logged once per call.
+        """
         out: list[dict[str, Any]] = []
-        for entry in data.get("collection", []):
-            track = entry.get("track") if isinstance(entry, dict) else None
-            if track:
-                out.append(self.track(track))
-        return self._listable(out)
+        try:
+            data = await self.api("charts", {"kind": "trending", "limit": min(limit, 50)})
+            for entry in (data.get("collection") or []) if isinstance(data, dict) else []:
+                track = entry.get("track") if isinstance(entry, dict) else None
+                if track:
+                    out.append(self.track(track))
+        except (NotFound, UpstreamError, UpstreamTimeout) as exc:
+            log.warning(
+                "trending chart unavailable; falling back to search",
+                extra={"extra_fields": {"err": str(exc)[:120]}},
+            )
+        items = self._listable(out)
+        if items:
+            return items
+        fallback, _cursor = await self.search_tracks("music", limit=min(limit, 50))
+        if fallback:
+            log.info(
+                "charts empty — serving search-derived trending list",
+                extra={"extra_fields": {"n": len(fallback)}},
+            )
+        return fallback
 
     # ------------------------------------------------------------------ resolve
     async def _resolve_via_api(self, track_id: str) -> dict[str, Any] | None:

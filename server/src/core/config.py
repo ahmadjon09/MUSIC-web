@@ -45,6 +45,17 @@ def env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+#: Origins every deployment in this repo is reached from. Used when
+#: ``ALLOWED_ORIGINS`` is unset, so a forgotten Space variable cannot make the web
+#: client fail every catalogue request with ``forbidden_origin``.
+DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
+    "http://localhost:4321",
+    "http://127.0.0.1:4321",
+    "https://auralis-client.maxmudov8883.workers.dev",
+    "https://ahmadjon09-fd33d.hf.space",
+)
+
+
 @dataclass(frozen=True)
 class Settings:
     """Everything environment-specific in one immutable object."""
@@ -121,13 +132,12 @@ class Settings:
 def get_settings() -> Settings:
     """Read settings from the environment. Cached; call ``get_settings.cache_clear()`` in tests."""
 
-    origins = env_list(
-        "ALLOWED_ORIGINS",
-        (
-            "http://localhost:4321",
-            "http://127.0.0.1:4321",
-        ),
-    )
+    # Defaults cover the two deployments this repo ships with, so an empty
+    # ALLOWED_ORIGINS on the Space cannot black-hole every request: the gate is
+    # enforced, and enforcing against a localhost-only list is exactly how the
+    # client ended up with "session 200, everything else 403". Localhost stays
+    # listed for local dev, where the environment also relaxes the check.
+    origins = env_list("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS)
     return Settings(
         version=env_str("APP_VERSION", "1.0.0"),
         environment=env_str("ENVIRONMENT", "production"),
