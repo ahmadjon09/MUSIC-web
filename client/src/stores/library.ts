@@ -71,7 +71,13 @@ function newId(): string {
   return `pl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export const useLibrary = create<LibraryStore>()((set, get) => ({
+declare global {
+  interface Window {
+    __auralis_library_store__?: any;
+  }
+}
+
+const rawLibraryStore = create<LibraryStore>()((set, get) => ({
   ...empty,
 
   hydrate: () => {
@@ -278,6 +284,13 @@ export const useLibrary = create<LibraryStore>()((set, get) => ({
     };
   },
 }));
+
+export const useLibrary =
+  (typeof window !== 'undefined' && window.__auralis_library_store__) || rawLibraryStore;
+
+if (typeof window !== 'undefined') {
+  window.__auralis_library_store__ = useLibrary;
+}
 
 export function playlistTracks(playlist: PlaylistLocal | undefined, tracks: Record<string, Track>): Track[] {
   if (!playlist) return [];

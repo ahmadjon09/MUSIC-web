@@ -82,18 +82,18 @@ function TrackList({
               <Icon name={isCurrent ? 'pause' : 'play'} size={13} />
             </button>
 
-            {track.artwork.small ? (
-              <img
-                src={track.artwork.small}
-                alt=""
-                width="40"
-                height="40"
-                loading="lazy"
-                className="h-10 w-10 shrink-0 rounded-[6px] object-cover"
-              />
-            ) : (
-              <span className="h-10 w-10 shrink-0 rounded-[6px] bg-surface-3" />
-            )}
+            <img
+              src={track.artwork.small || '/default-artwork.svg'}
+              alt=""
+              width="40"
+              height="40"
+              loading="lazy"
+              className="h-10 w-10 shrink-0 rounded-[6px] object-cover"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = '/default-artwork.svg';
+              }}
+            />
 
             <a href={`/track/${track.id}`} className="min-w-0 flex-1">
               <span className={`block truncate text-[13.5px] ${isCurrent ? 'text-accent' : 'text-ink-0'}`}>

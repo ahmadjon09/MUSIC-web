@@ -67,17 +67,16 @@ const jsonLd = [
       <section class="relative mb-10 overflow-hidden rounded-[18px] border border-line bg-surface-1" aria-labelledby="hero-title">
         <div class="grid gap-0 sm:grid-cols-[220px_minmax(0,1fr)]">
           <div class="relative aspect-square sm:aspect-auto">
-            {hero.artwork.large && (
-              <img
-                src={hero.artwork.large}
-                alt={`${hero.title} cover artwork`}
-                width={440}
-                height={440}
-                fetchpriority="high"
-                decoding="async"
-                class="h-full w-full object-cover"
-              />
-            )}
+            <img
+              src={hero.artwork.large || hero.artwork.medium || '/default-artwork.svg'}
+              alt={`${hero.title} cover artwork`}
+              width={440}
+              height={440}
+              fetchpriority="high"
+              decoding="async"
+              class="h-full w-full object-cover"
+              onerror="this.onerror=null;this.src='/default-artwork.svg';"
+            />
           </div>
           <div class="flex flex-col justify-center gap-2.5 p-5 sm:p-7">
             <p class="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-accent">Trending right now</p>

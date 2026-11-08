@@ -80,23 +80,16 @@ if (published) facts.push({ label: 'Published', value: formatRelativeDate(publis
     <div class="grid gap-7 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)] xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)_minmax(0,330px)]">
       <div>
         <div class="relative overflow-hidden rounded-[16px] bg-surface-3 shadow-[0_24px_60px_-30px_rgba(0,0,0,0.9)]">
-          {
-            track.artwork.large ? (
-              <img
-                src={track.artwork.large}
-                alt={`${track.title} cover artwork`}
-                width="720"
-                height="720"
-                fetchpriority="high"
-                decoding="async"
-                class="aspect-square h-auto w-full object-cover"
-              />
-            ) : (
-              <div class="grid aspect-square place-items-center text-ink-2" aria-hidden="true">
-                <svg width="56" height="56"><use href="#a-headphones" /></svg>
-              </div>
-            )
-          }
+          <img
+            src={track.artwork.large || track.artwork.medium || '/default-artwork.svg'}
+            alt={`${track.title} cover artwork`}
+            width="720"
+            height="720"
+            fetchpriority="high"
+            decoding="async"
+            class="aspect-square h-auto w-full object-cover"
+            onerror="this.onerror=null;this.src='/default-artwork.svg';"
+          />
           {
             !track.playable && (
               <p class="absolute inset-x-0 bottom-0 bg-black/75 px-3 py-2 text-center text-[12px] text-ink-0">

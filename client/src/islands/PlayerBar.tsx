@@ -224,7 +224,7 @@ export default function PlayerBar() {
     );
     return () => {
       window.clearInterval(interval);
-      engine.unmount();
+      // Do not unmount audio engine here so audio keeps playing continuously across pages
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -323,17 +323,17 @@ export default function PlayerBar() {
           onClick={() => setFullPlayerOpen(true)}
           aria-label="Open full player"
         >
-          {track.artwork.small ? (
-            <img
-              src={track.artwork.small}
-              alt=""
-              width={52}
-              height={52}
-              className="h-[52px] w-[52px] object-cover"
-            />
-          ) : (
-            <div className="h-[52px] w-[52px] bg-surface-3" />
-          )}
+          <img
+            src={track.artwork.small || '/default-artwork.svg'}
+            alt=""
+            width={52}
+            height={52}
+            className="h-[52px] w-[52px] object-cover"
+            onError={(e) => {
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = '/default-artwork.svg';
+            }}
+          />
           <span className="absolute inset-0 grid place-items-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
             <Icon name="expand" size={16} />
           </span>
@@ -543,13 +543,17 @@ export default function PlayerBar() {
             onClick={() => setFullPlayerOpen(true)}
             aria-label={track ? `Expand player: ${track.title}` : 'Expand player'}
           >
-            {track?.artwork.small ? (
+            {track ? (
               <img
-                src={track.artwork.small}
+                src={track.artwork.small || '/default-artwork.svg'}
                 alt=""
                 width={44}
                 height={44}
                 className="h-11 w-11 shrink-0 rounded-[8px] object-cover"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = '/default-artwork.svg';
+                }}
               />
             ) : (
               <div className="h-11 w-11 shrink-0 rounded-[8px] bg-surface-3" />

@@ -140,7 +140,13 @@ export function persistable(state: PlayerState): string {
   });
 }
 
-export const usePlayer = create<PlayerStore>()((set, get) => ({
+declare global {
+  interface Window {
+    __auralis_player_store__?: any;
+  }
+}
+
+const rawStore = create<PlayerStore>()((set, get) => ({
   ...initial,
 
   playTrack: (track, context) => {
@@ -363,6 +369,13 @@ export const usePlayer = create<PlayerStore>()((set, get) => ({
     }
   },
 }));
+
+export const usePlayer =
+  (typeof window !== 'undefined' && window.__auralis_player_store__) || rawStore;
+
+if (typeof window !== 'undefined') {
+  window.__auralis_player_store__ = usePlayer;
+}
 
 export function persistPlayer(): void {
   if (typeof window === 'undefined') return;
