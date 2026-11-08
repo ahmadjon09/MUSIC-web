@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "build:cf": "ADAPTER=cloudflare astro build",
+    "build:cf": "cross-env ADAPTER=cloudflare astro build",
     "preview": "astro preview",
     "check": "astro check",
     "lint": "eslint src --ext .ts,.tsx,.astro",
@@ -30,6 +30,7 @@
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "cross-env": "^10.1.0",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vitest": "4.1.12",
