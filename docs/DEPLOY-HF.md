@@ -30,12 +30,10 @@ secretlarini kiriting: kamida `SESSION_SECRET`, kerak bo'lsa
 ## 3. Deploy
 
 - **Avtomatik:** `main` ga **har bir commit** push qilinsa
-  `.github/workflows/deploy-huggingface.yml` ishlaydi — `server/` Space'ga
-  to'liq almashtirilib (rsync --delete) **force-push** qilinadi, shuning
-  uchun har commitda Space yangidan build bo'ladi. Health check ko'pi
-  bilan **20 marta** (build/runtime xatosi bo'lsa darrov to'xtaydi):
-  `pytest` → rsync → force-push → `/api/v1/healthz` ni ko'pi bilan 20 marta
-  tekshiradi (~5 daqiqa). Eski deploy yarmida qolsa, yangisi uni bekor qiladi
+  `.github/workflows/deploy-huggingface.yml` ishlaydi — bitta oddiy job:
+  clone → `server/` ni to'liq almashtirish (rsync --delete) → **force-push**.
+  Health-check ham, kutish ham yo'q: build holati Space sahifasining
+  o'zida ko'rinadi. Yangi commit kelsa eski deploy bekor qilinadi
   (`cancel-in-progress`) — navbat to'planmaydi.
 - **Qo'lda (Actions UI):** Actions → *Deploy server to Hugging Face Space* →
   Run workflow (`space_id` ni o'sha yerda ham berish mumkin).
