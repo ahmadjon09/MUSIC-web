@@ -349,12 +349,22 @@ function MobileDrawer({
 }
 
 export default function Sidebar({ current }: Props) {
-  const path = normalisePath(current);
+  const [path, setPath] = useState(() => normalisePath(current));
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [status, setStatus] = useState<ApiStatus>('checking');
   const hydratedRef = useRef(false);
+
+  useEffect(() => {
+    setPath(normalisePath(window.location.pathname));
+    const onPageLoad = () => {
+      setPath(normalisePath(window.location.pathname));
+      setDrawerOpen(false);
+    };
+    document.addEventListener('astro:page-load', onPageLoad);
+    return () => document.removeEventListener('astro:page-load', onPageLoad);
+  }, [current]);
 
   // Read the persisted choice (the attribute is already set by the inline
   // script in <head>; this only syncs React's copy for aria/icon state).

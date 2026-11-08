@@ -226,17 +226,17 @@ export default function RecognitionUI() {
         <div className="mt-5 rounded-[16px] border border-line bg-surface-1 p-4">
           <p className="mb-3 text-[11px] uppercase tracking-[0.14em] text-ink-2">Matched on Auralis</p>
           <div className="flex flex-wrap items-center gap-4">
-            {match.artwork.medium ? (
-              <img
-                src={match.artwork.medium}
-                alt={`${match.title} cover artwork`}
-                width="96"
-                height="96"
-                className="h-24 w-24 rounded-[10px] object-cover"
-              />
-            ) : (
-              <div className="h-24 w-24 rounded-[10px] bg-surface-3" />
-            )}
+            <img
+              src={match.artwork.medium || match.artwork.large || '/default-artwork.svg'}
+              alt={`${match.title} cover artwork`}
+              width="96"
+              height="96"
+              className="h-24 w-24 rounded-[10px] object-cover"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = '/default-artwork.svg';
+              }}
+            />
             <div className="min-w-0 flex-1">
               <a href={`/track/${match.id}`} className="block truncate text-[16px] font-semibold hover:text-accent">
                 {match.title}

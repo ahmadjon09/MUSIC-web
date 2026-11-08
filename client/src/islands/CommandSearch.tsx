@@ -375,17 +375,17 @@ export default function CommandSearch({ open, onOpenChange }: Props) {
                       >
                         {item.kind === 'track' ? (
                           <>
-                            {item.track.artwork.small ? (
-                              <img
-                                src={item.track.artwork.small}
-                                alt=""
-                                width={38}
-                                height={38}
-                                className="h-[38px] w-[38px] shrink-0 rounded-[6px] object-cover"
-                              />
-                            ) : (
-                              <div className="h-[38px] w-[38px] shrink-0 rounded-[6px] bg-surface-3" />
-                            )}
+                            <img
+                              src={item.track.artwork.small || '/default-artwork.svg'}
+                              alt=""
+                              width={38}
+                              height={38}
+                              className="h-[38px] w-[38px] shrink-0 rounded-[6px] object-cover"
+                              onError={(e) => {
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src = '/default-artwork.svg';
+                              }}
+                            />
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-[13.5px] text-ink-0">
                                 {item.track.title}

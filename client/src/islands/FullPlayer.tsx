@@ -170,11 +170,15 @@ export function FullPlayer({ onClose }: { onClose: () => void }) {
 
         <div className="flex flex-1 items-center justify-center py-4">
           <div className="relative aspect-square w-full max-w-[min(78vw,420px)] overflow-hidden rounded-[18px] shadow-[0_30px_80px_-30px_rgba(0,0,0,.9)]">
-            {track.artwork.large ? (
-              <img src={track.artwork.large} alt={`${track.title} artwork`} className="h-full w-full object-cover" />
-            ) : (
-              <div className="h-full w-full bg-surface-2" />
-            )}
+            <img
+              src={track.artwork.large || track.artwork.medium || '/default-artwork.svg'}
+              alt={`${track.title} artwork`}
+              className="h-full w-full object-cover"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = '/default-artwork.svg';
+              }}
+            />
           </div>
         </div>
 

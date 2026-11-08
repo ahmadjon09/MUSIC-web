@@ -11,6 +11,7 @@
  * Main reserves all of them, so content is never hidden behind a fixed bar.
  */
 import '../styles/global.css';
+import { ClientRouter } from 'astro:transitions';
 import Icons from '../components/Icons.astro';
 import Sidebar from '../components/Sidebar';
 import PlayerBar from '../islands/PlayerBar';
@@ -81,6 +82,7 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     <meta name="twitter:description" content={description} />
     {ogImage && <meta name="twitter:image" content={ogImage} />}
 
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -92,6 +94,8 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     {preconnect.map((href) => <link rel="preconnect" href={href} />)}
 
     <link rel="alternate" type="application/rss+xml" title="Auralis — New & noteworthy" href="/feed.xml" />
+
+    <ClientRouter />
 
     {/* Apply the rail width before first paint: avoids a 260px → 76px jump. */}
     <script is:inline>
@@ -132,7 +136,7 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     </div>
 
     <MobileTabs current={canonicalPathOnly} />
-    <PlayerBar client:load transition:persist />
+    <PlayerBar client:load transition:persist="player-bar" />
 
     <footer class="sr-only">
       <p>

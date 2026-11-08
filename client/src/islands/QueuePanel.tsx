@@ -222,18 +222,18 @@ function QueueRow({
         )}
       </button>
 
-      {track.artwork.small ? (
-        <img
-          src={track.artwork.small}
-          alt=""
-          width={34}
-          height={34}
-          loading="lazy"
-          className="h-[34px] w-[34px] shrink-0 rounded-[6px] object-cover"
-        />
-      ) : (
-        <div className="h-[34px] w-[34px] shrink-0 rounded-[6px] bg-surface-3" />
-      )}
+      <img
+        src={track.artwork.small || '/default-artwork.svg'}
+        alt=""
+        width={34}
+        height={34}
+        loading="lazy"
+        className="h-[34px] w-[34px] shrink-0 rounded-[6px] object-cover"
+        onError={(e) => {
+          e.currentTarget.onerror = null;
+          e.currentTarget.src = '/default-artwork.svg';
+        }}
+      />
 
       <div className="min-w-0 flex-1">
         <p className={`line-clamp-1 text-[12.5px] ${active ? 'text-accent' : 'text-ink-0'}`}>{track.title}</p>

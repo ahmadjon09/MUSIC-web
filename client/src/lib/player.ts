@@ -1,15 +1,16 @@
 /**
  * Audio engine.
  *
- * One <audio> element for the whole app, created once and reused across route
- * changes (the player island persists). Responsibilities:
+ * One persistent <audio> element for the entire application, surviving route
+ * changes, ClientRouter swaps, and island remounts.
  *
+ * Responsibilities:
  *  - resolve a signed stream URL for the current track (and refresh it when it
  *    expires mid-playback, resuming at the same position);
  *  - keep the store in sync with media events;
  *  - preload the next track and prefetch its resolve on the server;
  *  - wire the Media Session API;
- *  - translate failures into either a silent recovery or a designed error.
+ *  - ensure playback NEVER stops during client page navigation.
  */
 
 import { api, absoluteStreamUrl, ApiError } from './api';
@@ -20,7 +21,14 @@ type Listener = () => void;
 
 const RESOLVE_REFRESH_MARGIN = 45_000; // refresh a signed URL this long before expiry
 
-class AudioEngine {
+declare global {
+  interface Window {
+    __auralis_audio__?: HTMLAudioElement;
+    __auralis_engine__?: AudioEngine;
+  }
+}
+
+export class AudioEngine {
   private el: HTMLAudioElement | null = null;
   private listeners = new Set<Listener>();
   private activeTrackId: string | null = null;
@@ -29,30 +37,49 @@ class AudioEngine {
   private preloaded: { id: string; el: HTMLAudioElement } | null = null;
   private unsubscribe: (() => void) | null = null;
   private refreshing = false;
+  private isMounted = false;
 
   /** Must be called once, from the player island's effect. */
   mount(): void {
-    if (this.el) return;
-    const audio = new Audio();
-    audio.preload = 'auto';
-    audio.crossOrigin = 'anonymous'; // enables the visualiser's Web Audio tap
-    this.el = audio;
+    if (this.isMounted && this.el) {
+      this.subscribeToStore();
+      return;
+    }
 
-    audio.addEventListener('play', () => this.state._setPlaying(true));
-    audio.addEventListener('pause', () => {
-      if (!audio.ended) this.state._setPlaying(false);
-    });
-    audio.addEventListener('waiting', () => this.state._setBuffering(true));
-    audio.addEventListener('playing', () => this.state._setBuffering(false));
-    audio.addEventListener('canplay', () => this.state._setBuffering(false));
-    audio.addEventListener('timeupdate', () => {
-      this.state._setTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
-    });
-    audio.addEventListener('durationchange', () => {
-      this.state._setTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
-    });
-    audio.addEventListener('ended', () => this.state.next({ auto: true }));
-    audio.addEventListener('error', () => this.handleMediaError());
+    let audio: HTMLAudioElement;
+    if (typeof window !== 'undefined' && window.__auralis_audio__) {
+      audio = window.__auralis_audio__;
+    } else {
+      audio = new Audio();
+      audio.preload = 'auto';
+      audio.crossOrigin = 'anonymous'; // enables the visualiser's Web Audio tap
+      if (typeof window !== 'undefined') {
+        window.__auralis_audio__ = audio;
+      }
+    }
+    this.el = audio;
+    this.isMounted = true;
+
+    // Attach media listeners only once per audio element
+    if (typeof (audio as unknown as { _auralisBound?: boolean })._auralisBound === 'undefined') {
+      (audio as unknown as { _auralisBound?: boolean })._auralisBound = true;
+
+      audio.addEventListener('play', () => this.state._setPlaying(true));
+      audio.addEventListener('pause', () => {
+        if (!audio.ended) this.state._setPlaying(false);
+      });
+      audio.addEventListener('waiting', () => this.state._setBuffering(true));
+      audio.addEventListener('playing', () => this.state._setBuffering(false));
+      audio.addEventListener('canplay', () => this.state._setBuffering(false));
+      audio.addEventListener('timeupdate', () => {
+        this.state._setTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
+      });
+      audio.addEventListener('durationchange', () => {
+        this.state._setTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
+      });
+      audio.addEventListener('ended', () => this.state.next({ auto: true }));
+      audio.addEventListener('error', () => this.handleMediaError());
+    }
 
     usePlayer.getState()._hydrate();
     this.applyVolume();
@@ -63,15 +90,9 @@ class AudioEngine {
   }
 
   unmount(): void {
-    this.unsubscribe?.();
-    this.unsubscribe = null;
+    // NOTE: In an SPA with page transitions, unmount must NEVER pause the ongoing playback!
+    // We only clean up external subscribers, not the audio element.
     this.listeners.clear();
-    if (this.preloaded) {
-      this.preloaded.el.src = '';
-      this.preloaded = null;
-    }
-    this.el?.pause();
-    this.el = null;
   }
 
   subscribe(callback: Listener): () => void {
@@ -87,8 +108,13 @@ class AudioEngine {
     return usePlayer.getState();
   }
 
-  /** React to store intents. Called once; compares against the last rendered state. */
+  /** React to store intents. Compares against the last rendered state. */
   private subscribeToStore(): void {
+    if (this.unsubscribe) {
+      this.unsubscribe();
+      this.unsubscribe = null;
+    }
+
     let lastIndex = this.state.index;
     let lastQueueLength = this.state.queue.length;
     let lastIsPlaying = this.state.isPlaying;
@@ -113,8 +139,11 @@ class AudioEngine {
 
       if (state.isPlaying !== lastIsPlaying) {
         lastIsPlaying = state.isPlaying;
-        if (state.isPlaying) void this.el?.play().catch(() => this.state._setBuffering(false));
-        else this.el?.pause();
+        if (state.isPlaying) {
+          void this.el?.play().catch(() => this.state._setBuffering(false));
+        } else {
+          this.el?.pause();
+        }
         this.updatePositionState();
       }
 
@@ -143,7 +172,16 @@ class AudioEngine {
   private syncToStore(): void {
     const state = this.state;
     const track = currentTrack(state);
-    if (track) void this.load(track.id, { autoplay: false, startAt: 0 });
+
+    // If audio is already playing the current track, leave it running seamlessly!
+    if (this.el && !this.el.paused && this.activeTrackId === track?.id) {
+      this.notify();
+      return;
+    }
+
+    if (track && (!this.activeTrackId || this.activeTrackId !== track.id)) {
+      void this.load(track.id, { autoplay: state.isPlaying, startAt: state.currentTime });
+    }
     this.notify();
   }
 
@@ -284,7 +322,7 @@ class AudioEngine {
 
     if (this.preloaded) {
       this.preloaded.el.src = '';
-      this.preloaded.el = null as unknown as HTMLAudioElement;
+      this.preloaded = null as unknown as HTMLAudioElement;
     }
 
     void api.prefetch(upcoming.id);
@@ -386,4 +424,11 @@ class AudioEngine {
   }
 }
 
-export const engine = new AudioEngine();
+export const engine: AudioEngine =
+  typeof window !== 'undefined' && window.__auralis_engine__
+    ? window.__auralis_engine__
+    : new AudioEngine();
+
+if (typeof window !== 'undefined') {
+  window.__auralis_engine__ = engine;
+}

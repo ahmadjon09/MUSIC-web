@@ -31,11 +31,18 @@ function MiniCard({ track, context, label }: { track: Track; context: Track[]; l
         className="relative shrink-0 overflow-hidden rounded-[8px]"
         aria-label={isCurrent && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
       >
-        {track.artwork.small ? (
-          <img src={track.artwork.small} alt="" width={44} height={44} loading="lazy" className="h-11 w-11 object-cover" />
-        ) : (
-          <span className="block h-11 w-11 bg-surface-3" />
-        )}
+        <img
+          src={track.artwork.small || '/default-artwork.svg'}
+          alt=""
+          width={44}
+          height={44}
+          loading="lazy"
+          className="h-11 w-11 object-cover"
+          onError={(e) => {
+            e.currentTarget.onerror = null;
+            e.currentTarget.src = '/default-artwork.svg';
+          }}
+        />
         <span className="absolute inset-0 grid place-items-center bg-black/50 opacity-0 transition group-hover:opacity-100">
           <Icon name={isCurrent && isPlaying ? 'pause' : 'play'} size={14} />
         </span>
