@@ -294,6 +294,38 @@ class TestSoundCloudHelpers:
         assert decode_cursor(None) == 0
         assert decode_cursor("garbage") == 0
 
+    @staticmethod
+    def _svc_track(**overrides):  # type: ignore[no-untyped-def]
+        from src.services.soundcloud import SoundCloudClient
+
+        raw = {
+            "id": 42,
+            "title": "Song",
+            "duration": 200_000,
+            "streamable": True,
+            "user": {"id": 7, "username": "Artist"},
+        }
+        raw.update(overrides)
+        return SoundCloudClient().track(raw)
+
+    def test_list_filter_drops_over_30_min(self) -> None:
+        assert self._svc_track(duration=31 * 60 * 1000)["playable"] is False
+        assert self._svc_track(duration=29 * 60 * 1000)["playable"] is True
+        assert self._svc_track(duration=0)["playable"] is True  # unknown kept
+
+    def test_list_filter_drops_drm_only(self) -> None:
+        media = {"media": {"transcodings": [{"format": {"protocol": "ctr-encrypted"}}]}}
+        track = self._svc_track(**media)
+        assert track["drm"] is True
+        assert track["playable"] is False
+
+    def test_list_filter_keeps_mixed_renditions(self) -> None:
+        media = {"media": {"transcodings": [
+            {"format": {"protocol": "ctr-encrypted"}},
+            {"format": {"protocol": "hls"}},
+        ]}}
+        assert self._svc_track(**media)["playable"] is True
+
 
 # --------------------------------------------------------------------------- ports
 class TestProcessControl:

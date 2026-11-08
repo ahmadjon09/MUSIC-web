@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Manual deploy of server/ to a Hugging Face Space (same force-sync CI does):
-# full replace of the Space tree + force-push, then at most 20 health checks.
+# Manual deploy of server/ to a Hugging Face Space: full replace + force-push.
+# No health polling — build status lives on the Space page.
 #
 #   HF_TOKEN=hf_xxx HF_SPACE_ID=your-name/auralis-api bash scripts/deploy_hf.sh
 #
@@ -30,21 +30,4 @@ cd "$TMP/space"
 git add -A
 git commit --quiet --allow-empty -m "deploy: manual $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 git push --quiet --force origin HEAD:main
-echo "✓ Force-pushed. Build log: https://huggingface.co/spaces/${HF_SPACE_ID}"
-
-HOST="$(echo "$HF_SPACE_ID" | tr '[:upper:]' '[:lower:]' | tr '/' '-').hf.space"
-echo "→ Waiting for https://${HOST}/api/v1/healthz (max 20 checks)"
-for i in $(seq 1 20); do
-  stage="$(curl -s --max-time 10 -H "Authorization: Bearer ${HF_TOKEN}" "https://huggingface.co/api/spaces/${HF_SPACE_ID}" \
-    | grep -o '"stage":"[A-Z_]*"' | head -1 | cut -d'"' -f4 || true)"
-  case "$stage" in
-    BUILD_ERROR|RUNTIME_ERROR) echo "✗ Space is in stage $stage — check the Space logs." >&2; exit 1 ;;
-  esac
-  if curl -fsS --max-time 10 "https://${HOST}/api/v1/healthz" 2>/dev/null | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'; then
-    echo "✅ Space is healthy (check $i/20)."
-    exit 0
-  fi
-  echo "  check $i/20 — stage ${stage:-?}…"; sleep 15
-done
-echo "✗ Space did not become healthy after 20 checks (~5 min) — check the Space logs." >&2
-exit 1
+echo "✓ Force-pushed: https://huggingface.co/spaces/${HF_SPACE_ID} (build status is on the Space page)"

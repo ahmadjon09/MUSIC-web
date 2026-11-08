@@ -215,6 +215,27 @@ class SoundCloudClient:
         publisher = raw.get("publisher_metadata") or {}
         title = raw.get("title") or "Untitled"
         artist_name = user.get("username") or publisher.get("artist") or "Unknown artist"
+        duration_ms = _int(raw.get("full_duration") or raw.get("duration"))
+        # DRM at metadata level: every rendition is an encrypted protocol
+        # (ctr-/cbc-…). One clear rendition is enough to stay playable.
+        transcodings = ((raw.get("media") or {}).get("transcodings")) or []
+        protocols = [
+            str(((item.get("format") or {}).get("protocol")) or "").lower()
+            for item in transcodings
+            if isinstance(item, dict)
+        ]
+        drm = bool(protocols) and all(
+            p.startswith(("ctr-", "cbc-")) or "encrypted" in p for p in protocols
+        )
+        # playable folds in every list filter: blocked/unstreamable, DRM-only,
+        # and over-length mixes (> MAX_TRACK_DURATION_MS). Unknown duration
+        # (0) is kept — upstream does not always report it.
+        playable = (
+            bool(raw.get("streamable", True))
+            and raw.get("policy") != "BLOCK"
+            and not drm
+            and (duration_ms == 0 or duration_ms <= self.settings.max_track_duration_ms)
+        )
         return {
             "id": str(raw.get("id", "")),
             "title": title,
@@ -231,9 +252,10 @@ class SoundCloudClient:
                 "large": big,
                 "crop": variants.get("crop") or big,
             },
-            "duration_ms": _int(raw.get("full_duration") or raw.get("duration")),
+            "duration_ms": duration_ms,
             "genre": (raw.get("genre") or "").strip() or None,
-            "playable": bool(raw.get("streamable", True)) and raw.get("policy") != "BLOCK",
+            "playable": playable,
+            "drm": drm,
             "playback_count": _int(raw.get("playback_count")),
             "likes_count": _int(raw.get("likes_count")),
             "reposts_count": _int(raw.get("reposts_count")),
@@ -251,6 +273,15 @@ class SoundCloudClient:
             "waveform_url": raw.get("waveform_url"),
             "user_favorite": bool(raw.get("user_favorite")),
         }
+
+    @staticmethod
+    def _listable(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drop tracks that must never be listed: blocked, DRM-only, >30 min.
+
+        All of those are already folded into ``playable`` by ``track()``; a
+        missing flag (older cached payloads) counts as playable.
+        """
+        return [t for t in items if t.get("playable", True)]
 
     def artist(self, raw: dict[str, Any]) -> dict[str, Any]:
         if not raw:
@@ -302,7 +333,7 @@ class SoundCloudClient:
             "permalink_url": raw.get("permalink_url") or "",
         }
         if include_tracks:
-            payload["tracks"] = [self.track(t) for t in (raw.get("tracks") or []) if t and t.get("kind") == "track"]
+            payload["tracks"] = self._listable([self.track(t) for t in (raw.get("tracks") or []) if t and t.get("kind") == "track"])
         return payload
 
     # ------------------------------------------------------------------ endpoints
@@ -311,7 +342,7 @@ class SoundCloudClient:
             "search/tracks",
             {"q": query, "limit": min(limit, 50), "offset": offset, "linked_partitioning": 1},
         )
-        items = [self.track(t) for t in data.get("collection", []) if t]
+        items = self._listable([self.track(t) for t in data.get("collection", []) if t])
         next_cursor = _cursor_from_next(data.get("next_href"), len(items) + offset)
         return items, next_cursor, _int(data.get("total_results"))
 
@@ -341,7 +372,7 @@ class SoundCloudClient:
         if not clean:
             return []
         data = await self.api("tracks", {"ids": ",".join(clean[:50])})
-        return [self.track(t) for t in data if t]
+        return self._listable([self.track(t) for t in data if t])
 
     async def get_artist(self, artist_id: str) -> dict[str, Any]:
         return self.artist(await self.api(f"users/{artist_id}"))
@@ -350,14 +381,14 @@ class SoundCloudClient:
         data = await self.api(
             f"users/{artist_id}/tracks", {"limit": min(limit, 50), "offset": offset, "linked_partitioning": 1}
         )
-        items = [self.track(t) for t in data.get("collection", []) if t]
+        items = self._listable([self.track(t) for t in data.get("collection", []) if t])
         return items, _cursor_from_next(data.get("next_href"), len(items) + offset)
 
     async def related(self, track_id: str, *, limit: int = 12, offset: int = 0) -> tuple[list[dict[str, Any]], str | None]:
         data = await self.api(
             f"tracks/{track_id}/related", {"limit": min(limit, 50), "offset": offset, "linked_partitioning": 1}
         )
-        items = [self.track(t) for t in data.get("collection", []) if t]
+        items = self._listable([self.track(t) for t in data.get("collection", []) if t])
         return items, _cursor_from_next(data.get("next_href"), len(items) + offset)
 
     async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
@@ -370,7 +401,7 @@ class SoundCloudClient:
             track = entry.get("track") if isinstance(entry, dict) else None
             if track:
                 out.append(self.track(track))
-        return out
+        return self._listable(out)
 
     # ------------------------------------------------------------------ resolve
     async def _resolve_via_api(self, track_id: str) -> dict[str, Any] | None:

@@ -90,6 +90,10 @@ class Settings:
     # A reader that asks past the transcoded frontier waits at most this long
     # before the server returns whatever is available with a short Retry-After.
     stream_wait_seconds: float = 4.0
+    # Catalogue filter: anything longer than this is a mix/set, not a track,
+    # and is dropped from every list (search, charts, artist, related, …).
+    # 0 (unknown duration from upstream) is always kept.
+    max_track_duration_ms: int = 30 * 60 * 1000
 
     # Upstreams
     soundcloud_api_base: str = "https://api-v2.soundcloud.com"
@@ -151,6 +155,7 @@ def get_settings() -> Settings:
         max_concurrent_transcodes=env_int("MAX_CONCURRENT_TRANSCODES", 3),
         stream_chunk_size=env_int("STREAM_CHUNK_SIZE", 64 * 1024),
         stream_wait_seconds=float(env_int("STREAM_WAIT_SECONDS", 4)),
+        max_track_duration_ms=env_int("MAX_TRACK_DURATION_MS", 30 * 60 * 1000),
         upstream_timeout_seconds=float(env_int("UPSTREAM_TIMEOUT_SECONDS", 20)),
         ytdlp_autoupdate_hours=env_int("YTDLP_AUTOUPDATE_HOURS", 8),
         recognize_max_bytes=env_int("RECOGNIZE_MAX_BYTES", 3 * 1024 * 1024),

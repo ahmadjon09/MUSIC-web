@@ -79,41 +79,6 @@ STATUS_HTML = """
       <span>Health: <a href="/api/v1/healthz">/api/v1/healthz</a></span>
     </div>
   </div>
-  <script>
-    (function () {
-      var base = (window.location.origin || '').split('#')[0];
-      function text(id, value) { var el = document.getElementById(id); if (el) el.textContent = value; }
-      function fmtUptime(seconds) {
-        seconds = Math.max(0, Math.floor(seconds));
-        var h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
-        if (h > 0) return h + 'h ' + m + 'm';
-        if (m > 0) return m + 'm ' + (seconds % 60) + 's';
-        return seconds + 's';
-      }
-      function poll() {
-        var started = performance.now();
-        fetch('/api/v1/healthz', { cache: 'no-store' })
-          .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-          .then(function (data) {
-            var dot = document.getElementById('auralis-dot');
-            dot.className = 'dot ' + (data.status === 'ok' ? 'ok' : 'warn');
-            text('auralis-state', data.status === 'ok' ? 'All systems operational' : 'Degraded — serving with reduced capacity');
-            text('auralis-latency', Math.round(performance.now() - started) + ' ms');
-            text('auralis-version', data.version);
-            text('auralis-ytdlp', data.ytdlp_version);
-            text('auralis-uptime', fmtUptime(data.uptime_seconds));
-            text('auralis-cached', (data.audio_cache && data.audio_cache.tracks_cached) || 0);
-          })
-          .catch(function () {
-            document.getElementById('auralis-dot').className = 'dot bad';
-            text('auralis-state', 'API unreachable');
-            text('auralis-latency', '');
-          });
-      }
-      poll();
-      setInterval(poll, 15000);
-    })();
-  </script>
 </div>
 """
 
@@ -168,4 +133,9 @@ def build_status_page() -> tuple[gr.Blocks, str, str]:
     """Return (blocks, css, js) — Gradio 6 takes theme/css/js at mount time."""
     with gr.Blocks(title="Auralis API", analytics_enabled=False) as demo:
         gr.HTML(STATUS_HTML, container=False, show_label=False, js_on_load=STATUS_JS)
+        # Hidden sink for the ZeroGPU probe; the load event is what registers
+        # the @spaces.GPU function with the Spaces runtime at startup.
+        probe = gr.Textbox(value="GPU: …", label="GPU", visible=False)
+        demo.load(fn=gpu_probe, outputs=probe, show_progress="hidden")
+        log.info("status page built (ZeroGPU probe registered)")
     return demo, STATUS_CSS, ""
