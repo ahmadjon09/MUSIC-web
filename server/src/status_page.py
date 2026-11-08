@@ -6,7 +6,44 @@ tells the truth rather than pretending.
 
 from __future__ import annotations
 
-import gradio as gr
+import logging
+
+# ZeroGPU: `spaces` must be imported before gradio/CUDA-adjacent modules —
+# its __init__ refuses to load into a half-initialised gradio, and importing
+# it installs the launch patch + torch patching the Spaces runtime expects.
+# `spaces` only exists inside the Spaces builder/runtime, hence the guard:
+# everywhere else the decorator degrades to identity and the probe is CPU.
+try:
+    import spaces
+
+    _gpu = spaces.GPU(duration=10)
+except Exception:  # noqa: BLE001 - local/test environments have no spaces pkg
+    def _gpu(fn):  # type: ignore[no-redef]
+        return fn
+
+import gradio as gr  # noqa: E402 - must follow the spaces import, see above
+
+log = logging.getLogger("auralis.status_page")
+
+
+@_gpu
+def gpu_probe() -> str:
+    """The @spaces.GPU function ZeroGPU's startup check looks for.
+
+    The API itself is CPU-only; this is a tiny capability probe wired to the
+    status page load. Decorating it registers it in
+    ``spaces.zero.decorator.decorated_cache`` at import time — the cache the
+    startup report (src/core/zero_gpu.py) is built from.
+    """
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return f"GPU: {torch.cuda.get_device_name(0)}"
+    except Exception:  # noqa: BLE001 - torch absent off-Space; report readiness
+        pass
+    return "GPU: ZeroGPU ready"
+
 
 STATUS_HTML = """
 <div class="auralis-status">

@@ -542,3 +542,60 @@ class TestBlocklist:
 
         blocklist = load_blocklist(default_path())
         assert isinstance(blocklist.tracks, frozenset)
+
+
+# --------------------------------------------------------------------------- #
+# ZeroGPU startup report (uvicorn-served Spaces never call Blocks.launch)
+# --------------------------------------------------------------------------- #
+class TestZeroGpuStartupReport:
+    def test_noop_without_zerogpu_env(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        from src.core.zero_gpu import report_zero_gpu_startup
+
+        monkeypatch.delenv("SPACES_ZERO_GPU", raising=False)
+        assert report_zero_gpu_startup() is False
+
+    def test_sends_report_on_zerogpu(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        import sys
+        import types
+
+        from src.core.zero_gpu import report_zero_gpu_startup
+
+        calls: list[bool] = []
+        fake_zero = types.SimpleNamespace(startup=lambda: calls.append(True))
+        fake_spaces = types.ModuleType("spaces")
+        fake_spaces.zero = fake_zero  # type: ignore[attr-defined]
+        monkeypatch.setenv("SPACES_ZERO_GPU", "true")
+        monkeypatch.setitem(sys.modules, "spaces", fake_spaces)
+        monkeypatch.setitem(sys.modules, "spaces.zero", fake_zero)
+        assert report_zero_gpu_startup() is True
+        assert calls == [True]
+
+    def test_failed_report_never_raises(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        import sys
+        import types
+
+        from src.core.zero_gpu import report_zero_gpu_startup
+
+        def boom() -> None:
+            raise RuntimeError("device api down")
+
+        fake_zero = types.SimpleNamespace(startup=boom)
+        fake_spaces = types.ModuleType("spaces")
+        fake_spaces.zero = fake_zero  # type: ignore[attr-defined]
+        monkeypatch.setenv("SPACES_ZERO_GPU", "true")
+        monkeypatch.setitem(sys.modules, "spaces", fake_spaces)
+        monkeypatch.setitem(sys.modules, "spaces.zero", fake_zero)
+        assert report_zero_gpu_startup() is False
+
+
+class TestStatusPage:
+    def test_status_page_builds_with_gpu_probe(self) -> None:
+        # Regression: build_status_page once referenced an undefined
+        # gpu_probe, so the mount silently fell back to plain text and no
+        # @spaces.GPU function was ever registered on the Space.
+        from src.status_page import build_status_page, gpu_probe
+
+        blocks, _css, _js = build_status_page()
+        assert blocks is not None
+        assert callable(gpu_probe)
+        assert gpu_probe() == "GPU: ZeroGPU ready"

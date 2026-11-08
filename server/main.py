@@ -30,6 +30,10 @@ PORT = pick_port(int(os.environ.get("PORT", get_settings().port)))
 def main() -> None:
     if PORT != int(os.environ.get("PORT", get_settings().port)):
         log.warning("requested port was busy; serving on %s instead", PORT)
+    # ZeroGPU startup report (no-op off ZeroGPU) — see src/core/zero_gpu.py.
+    from src.core.zero_gpu import report_zero_gpu_startup
+
+    report_zero_gpu_startup()
     uvicorn.run(
         app,
         host="0.0.0.0",
