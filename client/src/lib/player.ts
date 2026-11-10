@@ -7,6 +7,8 @@
  * Responsibilities:
  *  - resolve a signed stream URL for the current track (and refresh it when it
  *    expires mid-playback, resuming at the same position);
+ *  - start every new track at zero. A track change is a hard reset: the old
+ *    element state, the old restore handler and the old playhead all go;
  *  - keep the store in sync with media events;
  *  - preload the next track and prefetch its resolve on the server;
  *  - wire the Media Session API;
@@ -38,6 +40,14 @@ export class AudioEngine {
   private unsubscribe: (() => void) | null = null;
   private refreshing = false;
   private isMounted = false;
+  /** Bumped on every load attempt; stale async continuations compare and bail. */
+  private loadToken = 0;
+  /** The pending `loadedmetadata` restore, kept so it can be detached. */
+  private restore: (() => void) | null = null;
+  /** True while a new source is being attached: media events are not state. */
+  private switching = false;
+  /** True between attaching a source and that source reporting metadata. */
+  private awaitingFresh = false;
 
   /** Must be called once, from the player island's effect. */
   mount(): void {
@@ -64,21 +74,49 @@ export class AudioEngine {
     if (typeof (audio as unknown as { _auralisBound?: boolean })._auralisBound === 'undefined') {
       (audio as unknown as { _auralisBound?: boolean })._auralisBound = true;
 
-      audio.addEventListener('play', () => this.state._setPlaying(true));
+      // `currentSrc` is empty from the moment the old source is detached until
+      // the new one is attached, which is a reliable "this event is not about a
+      // track the listener can see" signal.
+      audio.addEventListener('play', () => {
+        if (audio.currentSrc && !this.switching) this.state._setPlaying(true);
+      });
       audio.addEventListener('pause', () => {
-        if (!audio.ended) this.state._setPlaying(false);
+        if (audio.ended || !audio.currentSrc) return;
+        if (!this.switching) this.state._setPlaying(false);
       });
       audio.addEventListener('waiting', () => this.state._setBuffering(true));
-      audio.addEventListener('playing', () => this.state._setBuffering(false));
-      audio.addEventListener('canplay', () => this.state._setBuffering(false));
+      audio.addEventListener('playing', () => {
+        this.awaitingFresh = false;
+        this.switching = false;
+        this.state._setBuffering(false);
+      });
+      audio.addEventListener('loadedmetadata', () => {
+        this.awaitingFresh = false;
+        this.switching = false;
+      });
+      audio.addEventListener('canplay', () => {
+        this.awaitingFresh = false;
+        this.switching = false;
+        this.state._setBuffering(false);
+      });
+      // Until the new source reports metadata, every time/duration event still
+      // describes the outgoing track. Reporting one is how a fresh track used to
+      // inherit the old one's progress bar — and, through the seek branch below,
+      // the old one's playhead.
       audio.addEventListener('timeupdate', () => {
+        if (this.switching || this.awaitingFresh) return;
         this.state._setTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
       });
       audio.addEventListener('durationchange', () => {
+        if (this.switching || this.awaitingFresh) return;
         this.state._setTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
       });
       audio.addEventListener('ended', () => this.state.next({ auto: true }));
-      audio.addEventListener('error', () => this.handleMediaError());
+      audio.addEventListener('error', () => {
+        this.awaitingFresh = false;
+        this.switching = false;
+        this.handleMediaError();
+      });
     }
 
     usePlayer.getState()._hydrate();
@@ -127,8 +165,10 @@ export class AudioEngine {
     this.unsubscribe = usePlayer.subscribe((state) => {
       const track = currentTrack(state);
       const trackId = track?.id ?? null;
+      let trackChanged = false;
 
       if (trackId !== lastTrackId || state.index !== lastIndex || state.queue.length !== lastQueueLength) {
+        trackChanged = true;
         lastTrackId = trackId;
         lastIndex = state.index;
         lastQueueLength = state.queue.length;
@@ -140,14 +180,22 @@ export class AudioEngine {
       if (state.isPlaying !== lastIsPlaying) {
         lastIsPlaying = state.isPlaying;
         if (state.isPlaying) {
-          void this.el?.play().catch(() => this.state._setBuffering(false));
+          if (!trackChanged) void this.el?.play().catch(() => this.state._setBuffering(false));
         } else {
           this.el?.pause();
         }
         this.updatePositionState();
       }
 
-      if (Math.abs(state.currentTime - (this.el?.currentTime ?? 0)) > 0.5 && state.isPlaying === lastIsPlaying) {
+      // Never treat the outgoing track's playhead as a seek request for the
+      // incoming one. That comparison is only meaningful inside one track.
+      if (
+        !trackChanged &&
+        !this.switching &&
+        !this.awaitingFresh &&
+        Math.abs(state.currentTime - (this.el?.currentTime ?? 0)) > 0.5 &&
+        state.isPlaying === lastIsPlaying
+      ) {
         // External seek request (progress bar, lyrics line, keyboard).
         if (this.el && state.currentTime !== lastSeekTarget) {
           lastSeekTarget = state.currentTime;
@@ -180,7 +228,12 @@ export class AudioEngine {
     }
 
     if (track && (!this.activeTrackId || this.activeTrackId !== track.id)) {
-      void this.load(track.id, { autoplay: state.isPlaying, startAt: state.currentTime });
+      // Resume only inside the same audio session. A different (or missing)
+      // element means the position in the store belongs to something that is no
+      // longer loaded, and starting there is exactly the "new track continues
+      // from the old one" bug.
+      const resumeAt = this.activeTrackId === track.id ? state.currentTime : 0;
+      void this.load(track.id, { autoplay: state.isPlaying, startAt: resumeAt });
     }
     this.notify();
   }
@@ -201,18 +254,23 @@ export class AudioEngine {
    * restore position. Safe to call repeatedly for the same id.
    */
   async load(trackId: string, options: { autoplay: boolean; startAt?: number }): Promise<void> {
-    if (!this.el) return;
+    const audio = this.el;
+    if (!audio) return;
     if (this.activeTrackId === trackId && this.ticket && this.ticket.expires_at * 1000 > Date.now()) {
-      if (options.autoplay && this.el.paused) void this.el.play().catch(() => undefined);
+      if (options.autoplay && audio.paused) void audio.play().catch(() => undefined);
       return;
     }
     if (this.resolvingFor === trackId) return;
+
+    const token = ++this.loadToken;
     this.resolvingFor = trackId;
     this.state._setBuffering(true);
     this.state._setError(null);
 
     try {
       const ticket = await api.resolve(trackId);
+      // A newer load started while this one was in flight: drop it silently.
+      if (token !== this.loadToken) return;
       if (currentTrack(this.state)?.id !== trackId) return; // user moved on
       this.activeTrackId = trackId;
 
@@ -226,22 +284,18 @@ export class AudioEngine {
         });
       }
       this.ticket = ticket;
-      const audio = this.el;
-      audio.src = absoluteStreamUrl(ticket.stream_url);
-      audio.load();
-      if (options.startAt && options.startAt > 0) {
-        const restore = () => {
-          audio.currentTime = options.startAt ?? 0;
-          audio.removeEventListener('loadedmetadata', restore);
-        };
-        audio.addEventListener('loadedmetadata', restore);
-      }
+      this.attachSource(audio, absoluteStreamUrl(ticket.stream_url), {
+        token,
+        trackId,
+        startAt: options.startAt ?? 0,
+      });
       this.updateMediaMetadata();
       if (options.autoplay) {
         try {
           await audio.play();
         } catch {
           // Autoplay policy: leave it paused and let the user press play.
+          this.switching = false;
           this.state._setPlaying(false);
           this.state._setBuffering(false);
         }
@@ -249,10 +303,65 @@ export class AudioEngine {
       this.scheduleRefresh();
       this.preloadNext();
     } catch (error) {
-      this.handleLoadError(error, trackId);
+      if (token === this.loadToken) this.handleLoadError(error, trackId);
     } finally {
-      this.resolvingFor = null;
+      if (this.resolvingFor === trackId) this.resolvingFor = null;
     }
+  }
+
+  /**
+   * Point the element at a new source, from zero.
+   *
+   * Clearing `src` first is deliberate. Assigning a new `src` alone leaves the
+   * element's previous playhead and pending `loadedmetadata` handlers alive in
+   * some browsers, so a restore queued for the last track fires on this one and
+   * seeks it to the old position. Everything here is guarded by the load token
+   * so a superseded load cannot touch the element at all.
+   */
+  private attachSource(
+    audio: HTMLAudioElement,
+    url: string,
+    options: { token: number; trackId: string; startAt: number },
+  ): void {
+    this.switching = true;
+    this.awaitingFresh = true;
+    this.detachRestore();
+
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    audio.src = url;
+    audio.load();
+    this.state._setTime(0, 0);
+
+    if (options.startAt > 0) {
+      const { token, trackId, startAt } = options;
+      const restore = () => {
+        this.detachRestore();
+        if (token !== this.loadToken || this.activeTrackId !== trackId) return;
+        try {
+          audio.currentTime = startAt;
+          this.state._setTime(startAt, Number.isFinite(audio.duration) ? audio.duration : 0);
+        } catch {
+          /* seeking before metadata settles is not fatal */
+        }
+      };
+      this.restore = restore;
+      audio.addEventListener('loadedmetadata', restore, { once: true });
+    }
+
+    // Safety net: a source that never reports metadata (dead network, expired
+    // ticket) must not leave the engine deaf to media events forever.
+    window.setTimeout(() => {
+      if (options.token !== this.loadToken) return;
+      this.switching = false;
+      this.awaitingFresh = false;
+    }, 8000);
+  }
+
+  private detachRestore(): void {
+    if (this.restore && this.el) this.el.removeEventListener('loadedmetadata', this.restore);
+    this.restore = null;
   }
 
   private handleLoadError(error: unknown, trackId: string): void {
@@ -321,8 +430,10 @@ export class AudioEngine {
     if (this.preloaded?.id === upcoming.id) return;
 
     if (this.preloaded) {
+      // Detach the ghost element so the buffer it holds is released.
+      this.preloaded.el.pause();
       this.preloaded.el.src = '';
-      this.preloaded = null as unknown as HTMLAudioElement;
+      this.preloaded = null;
     }
 
     void api.prefetch(upcoming.id);

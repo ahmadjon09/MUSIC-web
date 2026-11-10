@@ -73,7 +73,8 @@ function newId(): string {
 
 declare global {
   interface Window {
-    __auralis_library_store__?: any;
+    /** One store per tab, shared by every island that mounts. */
+    __auralis_library_store__?: typeof rawLibraryStore;
   }
 }
 
