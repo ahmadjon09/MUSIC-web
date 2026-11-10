@@ -734,3 +734,42 @@ class TestCorsAgreesWithOriginGate:
         body = client.get("/api/v1/genres", headers={"Origin": "https://new-host.example"}).json()
         assert body["error"]["origin"] == "https://new-host.example"
         assert "ALLOWED_ORIGINS" in body["error"]["hint"]
+
+
+class TestHealthWindow:
+    def test_empty_window_makes_no_claims(self) -> None:
+        from src.core.health import HealthWindow
+
+        snapshot = HealthWindow().snapshot()
+        assert snapshot["samples"] == 0
+        assert snapshot["uptime_percent"] is None
+
+    def test_duplicate_polls_do_not_inflate_history(self) -> None:
+        from src.core.health import HealthWindow
+
+        window = HealthWindow()
+        window.record(True, now=1000.0)
+        window.record(True, now=1001.0)
+        window.record(False, now=1002.0)
+        assert len(window.samples) == 1
+        assert window.samples[-1][1] is False
+
+    def test_percentage_counts_only_recent_samples(self) -> None:
+        from src.core.health import HealthWindow
+
+        window = HealthWindow()
+        window.record(False, now=0.0)
+        window.record(True, now=1000.0)
+        window.record(True, now=2000.0)
+        snapshot = window.snapshot(window_seconds=1500, now=2000.0)
+        assert snapshot["samples"] == 2
+        assert snapshot["healthy"] == 2
+        assert snapshot["uptime_percent"] == 100.0
+
+    def test_format_uptime_reads_like_a_sentence(self) -> None:
+        from src.core.health import format_uptime
+
+        assert format_uptime(0) == "0 s"
+        assert format_uptime(90) == "1 min"
+        assert format_uptime(3 * 3600 + 60) == "3 h 1 min"
+        assert format_uptime(2 * 86400 + 5 * 3600) == "2 d 5 h"

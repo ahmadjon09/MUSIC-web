@@ -122,3 +122,81 @@ engagement breaks ties) in a single request, memoised for 180 s.
 Two reasons not to do it in the browser: it would be four to six upstream calls
 per home page, and ranking in the client leaks the whole candidate set into the
 page. A listener with no history gets the chart, never an empty shelf.
+
+## D20 — One icon vocabulary, rendered by Lucide
+
+The old icon system was a hand-drawn `<symbol>` sprite with a React wrapper that
+pointed `<use>` at it. It worked, and it was unmaintainable: adding a glyph meant
+drawing path data, and the sprite had already drifted out of date.
+Every glyph now comes from Lucide, through two thin renderers that read one map
+(`client/src/lib/icon-names.ts`): `components/Icon.astro` inlines icon data at
+build time via `astro-icon` (no JavaScript ships), and `islands/Icon.tsx` renders
+`lucide-react` inside islands. Call sites keep reading `<Icon name="play" />`, so
+no page had to learn a new vocabulary, and the two renderers cannot disagree
+about what "queue" means.
+The map is also the build-time include list, so a typo fails the build instead of
+rendering an empty box.
+
+## D21 — The player row is exactly `--player-h` tall, inset included
+
+`--player-h` is `56px + env(safe-area-inset-bottom)`, but the mini-player row was
+`h-16` *plus* a bottom inset — 64px of bar against 64px + inset of reserved
+space. On any iPhone that left a strip of page visible between the player and the
+tab bar, which is what read as "the nav bar and the player overlap".
+The row now takes its height from the same variable and pads the inset inside it,
+so bar, tab bar and content padding are one number. Phones landed at 56 + 52 px
+of chrome instead of 64 + 56, which is also the "mini-player blocks content"
+complaint: less to block with.
+Landscape gets its own, smaller set (48/44/48) and drops the tab labels when
+height drops below 520px. The mobile shell is chosen by width, so a rotated phone
+stays in the mobile layout instead of turning into a desktop one.
+
+## D22 — Search docks in the thumb zone on a phone
+
+The field sat at the top of `/search`, which on a 6-inch screen is the one control
+a thumb cannot reach. Below `lg` the whole form is fixed just above the player
+(`.search-dock`), with 12px side margins, a 52px field and the submit button
+folded inside it; the seed chips move out of the way. The page adds matching
+bottom padding so the last result is never under the dock. On a wide screen the
+form is an ordinary block with the labelled submit button back in place.
+
+## D23 — Home adapts without a profile
+
+Two layers, because they answer different questions:
+*The server* cannot see a listener's history, so it rotates two genre rows by
+calendar day (`lib/shelves.ts`, pure and unit-tested): everyone gets a coherent
+page, nobody gets a different one on every reload, and the other ten genre pages
+get visited.
+*The browser* adds the personal rows (`islands/PersonalShelves.tsx`): neighbours
+of the last track played, and the genre the listener keeps returning to. Both stay
+silent until there is a history, and a row that comes back short is not rendered
+at all — a shelf with three tiles looks broken.
+`components/TrackRow.tsx` is a snapping row, not a grid: one flick moves through
+it, and the next section is still a short scroll away.
+
+## D24 — `/status` publishes health, not topology
+
+`GET /api/v1/status` is public and uncached (`LIVE_PAGES` in `cache-policy.ts`),
+because a status page behind a session cannot report the failure people care about
+and a cached one reports last minute's weather. It returns component checks, API
+version, process uptime and an availability window.
+That window is honest about what it is: the process records one observation a
+minute while it runs, and the percentage is the share of healthy observations in
+the window — not a lifetime SLA, not a projection. Fresh processes start with an
+empty window and say `—` rather than `100%`. Latency is measured in the browser,
+because a server cannot time its own network hop.
+It deliberately publishes no hostnames, addresses, paths, build identifiers or
+configuration — only whether the three things that have to work, work.
+
+## D25 — Legal copy names no infrastructure
+
+The privacy notice listed the hosting providers by name, and the diagnostics band
+printed an internal setting name and raw upstream errors. That is a map of the
+deployment drawn for anyone who asks a page, and it is not needed to meet any
+transparency obligation: what a reader needs is *what* is processed, *why*, *how
+long*, and *how it is protected*.
+Both pages now describe processors generically (managed cloud infrastructure,
+ordinary request metadata, processing terms) and add explicit security and
+retention sections. Third parties that a listener directly interacts with —
+SoundCloud for catalogue and audio, Shazam for recognition, LRCLIB for lyrics —
+are still named, because those are content relationships, not topology.

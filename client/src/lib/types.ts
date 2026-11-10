@@ -200,3 +200,26 @@ export interface QueueOrigin {
   label: string;
   href?: string;
 }
+
+/** One line of the public status page (mirrors StatusCheck in the API). */
+export interface ServiceCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** What /api/v1/status returns. Deliberately free of hosts, paths and secrets. */
+export interface ServiceStatus {
+  status: 'ok' | 'degraded';
+  version: string;
+  uptime_seconds: number;
+  uptime_human: string;
+  window: {
+    window_seconds: number;
+    samples: number;
+    healthy: number;
+    uptime_percent: number | null;
+  };
+  checks: ServiceCheck[];
+  checked_at: string;
+}

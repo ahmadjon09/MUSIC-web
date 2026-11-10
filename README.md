@@ -47,6 +47,9 @@ cd client && npm test && npx tsc --noEmit && npm run build:cf && npm run check:c
 cd server && python -m pytest tests/ -q
 ```
 
+`/status` on the site is the public health page; `GET /api/v1/status` is the
+uncached endpoint behind it.
+
 ## Deploy
 
 Cloudflare (site): [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). One Worker.

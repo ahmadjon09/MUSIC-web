@@ -1,53 +1,44 @@
 /**
- * "No tracks" diagnostics band.
+ * "No tracks" note.
  *
- * An empty catalogue has two very different causes and they looked identical in
- * the UI: the API refusing us (origin/auth) or the API being healthy but the
- * upstream returning nothing. This band asks the API which one it is and says so
- * in one sentence, with the machine reason attached. Rendered on the home page
- * only when its shelves came back empty, so a normal visit never sees it.
+ * An empty catalogue has two different causes that used to look identical: the
+ * service refusing this site, or the catalogue source returning nothing. This
+ * band says which one it is, in one sentence a listener can act on.
  *
- * Deliberately quiet: one line of text, no alarm styling, no retry storm. A
- * listener should read it as "here is what is going on", not as an error page.
+ * It never prints internal detail: no configuration names, no upstream error
+ * strings, no hostnames. Rendered on the home page only when its shelves came
+ * back empty, so a normal visit never sees it.
  */
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import type { CatalogDiagnostics } from '../lib/types';
 
-type State =
-  | { kind: 'checking' }
-  | { kind: 'ok'; data: CatalogDiagnostics }
-  | { kind: 'blocked'; message: string; code: string }
-  | { kind: 'failed'; message: string };
+type State = { kind: 'checking' } | { kind: 'ok'; data: CatalogDiagnostics } | { kind: 'blocked' } | { kind: 'failed' };
 
 function describe(state: State): { headline: string; detail: string } | null {
   if (state.kind === 'checking') return null;
   if (state.kind === 'blocked') {
     return {
-      headline: 'This site is not allowed to use the API.',
-      detail: `The API answered ${state.code}. Its origin allow-list (ALLOWED_ORIGINS on the server) does not include this site — that is a server setting, not something this page can fix.`,
+      headline: 'This site is not authorised to use the service.',
+      detail:
+        'The service refused the request from this address. Nothing on the page can change that — the status page says whether the service itself is healthy.',
     };
   }
   if (state.kind === 'failed') {
     return {
-      headline: 'The API is not answering.',
-      detail: `${state.message} If the Space is asleep it wakes on the next request; otherwise check the Space logs.`,
+      headline: 'The service is not answering.',
+      detail:
+        'It may be starting up. The status page shows the live picture, including how long it has been running.',
     };
   }
   if (state.data.ok) {
     // Upstream is fine, so the emptiness is a filter/refresh artefact, not a fault.
     return null;
   }
-  const failing = Object.entries(state.data.checks)
-    .filter(([, check]) => !check.ok)
-    .map(([name, check]) => (check.error ? `${name}: ${check.error}` : `${name}: returned nothing`));
-  const upstream = state.data.upstream;
-  const upstreamNote = upstream.last_error
-    ? ` Last upstream error: ${upstream.last_error}.`
-    : '';
   return {
-    headline: 'The catalogue upstream returned no tracks.',
-    detail: `${failing.join(' · ')}.${upstreamNote} This is SoundCloud's side of the wire, not your connection.`,
+    headline: 'The catalogue returned nothing for this request.',
+    detail:
+      'The service is reachable and SoundCloud is not answering it. This is upstream of us, not your connection — trying again in a minute usually works.',
   };
 }
 
@@ -63,16 +54,8 @@ export default function DiagnosticsNotice() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        if (error instanceof ApiError) {
-          const blocked = error.code === 'forbidden_origin' || error.status === 403;
-          setState(
-            blocked
-              ? { kind: 'blocked', message: error.message, code: error.code }
-              : { kind: 'failed', message: error.message },
-          );
-          return;
-        }
-        setState({ kind: 'failed', message: 'The request failed for an unknown reason.' });
+        const blocked = error instanceof ApiError && (error.code === 'forbidden_origin' || error.status === 403);
+        setState(blocked ? { kind: 'blocked' } : { kind: 'failed' });
       });
     return () => {
       cancelled = true;
@@ -89,6 +72,12 @@ export default function DiagnosticsNotice() {
     >
       <p className="font-medium text-ink-0">{copy.headline}</p>
       <p className="mt-1 text-ink-2">{copy.detail}</p>
+      <a
+        href="/status"
+        className="mt-2 inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline"
+      >
+        See the live status page
+      </a>
     </aside>
   );
 }

@@ -1,0 +1,36 @@
+---
+/**
+ * Build-time icon renderer for `.astro` pages.
+ *
+ * `astro-icon` reads Lucide's published icon data, so nothing is drawn by hand
+ * and no JavaScript ships. Names come from `lib/icon-names.ts`, the same map the
+ * React `<Icon>` uses, so a glyph cannot look different depending on which
+ * renderer produced it.
+ */
+import { Icon as IconifyIcon } from 'astro-icon/components';
+import { filledIcons, lucideNames, type IconName } from '../lib/icon-names';
+
+interface Props {
+  name: IconName;
+  size?: number;
+  class?: string;
+  strokeWidth?: number;
+  title?: string;
+}
+
+const { name, size = 20, class: className = '', strokeWidth = 1.8, title } = Astro.props;
+const lucideName = lucideNames[name];
+const filled = filledIcons.has(name);
+---
+
+<IconifyIcon
+  is:inline
+  name={`lucide:${lucideName}`}
+  size={size}
+  class={className}
+  stroke-width={strokeWidth}
+  fill={filled ? 'currentColor' : 'none'}
+  aria-hidden={title ? undefined : 'true'}
+  aria-label={title}
+  role={title ? 'img' : undefined}
+/>

@@ -3,9 +3,11 @@
 import { defineConfig } from 'astro/config';
 import node from '@astrojs/node';
 import react from '@astrojs/react';
+import icon from 'astro-icon';
 import tailwindcss from '@tailwindcss/vite';
 import { loadEnv } from 'vite';
 import { deployment } from './deployment.mjs';
+import { lucideIconList } from './src/lib/icon-names.ts';
 
 const mode = process.argv.includes('dev') ? 'development' : 'production';
 const buildEnv = { ...loadEnv(mode, process.cwd(), ''), ...process.env };
@@ -29,7 +31,13 @@ const config = {
   adapter: cloudflare
     ? cloudflare({ imageService: 'passthrough' })
     : node({ mode: 'standalone' }),
-  integrations: [react()],
+  integrations: [
+    react(),
+    // Lucide data is inlined at build time, so pages ship no icon JavaScript.
+    // The include list is the app's whole vocabulary — a typo in a page fails
+    // the build instead of rendering an empty box.
+    icon({ include: { lucide: lucideIconList } }),
+  ],
   vite: {
     plugins: [tailwindcss()],
     // Explicit build-time constants: Wrangler runtime vars alone cannot change

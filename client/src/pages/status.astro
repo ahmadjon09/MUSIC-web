@@ -1,0 +1,84 @@
+---
+/**
+ * Public service status.
+ *
+ * Server-rendered so the first paint already carries a real answer, then kept
+ * live by StatusBoard. The page is never cached (see LIVE_PAGES in
+ * lib/cache-policy.ts): a status page that reports last minute's health is
+ * worse than no status page.
+ */
+import Base from '../layouts/Base.astro';
+import PageHeader from '../components/PageHeader.astro';
+import Icon from '../components/Icon.astro';
+import StatusBoard from '../islands/StatusBoard';
+import { serverApi } from '../lib/server-api';
+
+const initial = await serverApi.status();
+
+const title = 'Service status';
+const description =
+  'Live availability, response times and component health for Auralis. Measured by the server and by this browser, refreshed every 15 seconds.';
+---
+
+<Base title={`${title} — Auralis`} description={description} canonicalPath="/status">
+  <div class="mx-auto max-w-[1100px] px-4 pb-16 pt-6 sm:px-6 lg:px-8">
+    <PageHeader
+      eyebrow="Status"
+      title="Everything that has to work, right now"
+      description="Live availability, response times and component health. Nothing here is a projection or an average of last month: it is what the service observed while it was running, plus the round trip this browser just made."
+    >
+      <aside class="flex items-center gap-2 text-[12px] text-ink-2">
+        <span class="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1">
+          <Icon name="activity" size={13} />
+          Live
+        </span>
+        <a
+          href="/privacy"
+          class="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 transition-colors hover:border-line-strong hover:text-ink-0"
+        >
+          What we collect
+        </a>
+      </aside>
+    </PageHeader>
+
+    <StatusBoard client:load initial={initial} />
+
+    <section class="mt-10 rounded-[16px] border border-line bg-surface-1 p-5 sm:p-6" aria-labelledby="measure-heading">
+      <h2 id="measure-heading" class="text-[15px] font-semibold tracking-[-0.01em]">
+        How these numbers are produced
+      </h2>
+      <dl class="mt-3 grid gap-4 text-[12.5px] leading-relaxed text-ink-1 sm:grid-cols-2">
+        <div>
+          <dt class="font-medium text-ink-0">Availability</dt>
+          <dd class="mt-1">
+            The service records one health observation a minute while it is running. The percentage is the share
+            of those observations that were healthy inside the window shown, so it starts again whenever the
+            process restarts. It is a measurement, not an SLA.
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium text-ink-0">Latency</dt>
+          <dd class="mt-1">
+            Timed by your browser, from the moment it asks to the moment the answer arrives. It therefore
+            includes your own connection, which is the number you actually feel.
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium text-ink-0">Components</dt>
+          <dd class="mt-1">
+            Three moving parts decide whether playback works: the API answering, the catalogue upstream
+            responding, and the audio pipeline keeping up. Each reports its own state.
+          </dd>
+        </div>
+        <div>
+          <dt class="font-medium text-ink-0">What is not published</dt>
+          <dd class="mt-1">
+            Hostnames, addresses, build paths and internal configuration. A status page exists to say whether
+            the service works, not where it lives — see the <a class="underline decoration-line underline-offset-2 hover:text-ink-0" href="/terms">terms</a>
+            and <a class="underline decoration-line underline-offset-2 hover:text-ink-0" href="/privacy">privacy notice</a>.
+          </dd>
+        </div>
+      </dl>
+    </section>
+  </div>
+</Base>

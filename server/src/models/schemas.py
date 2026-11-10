@@ -167,3 +167,21 @@ class HealthResponse(BaseModel):
     uptime_seconds: float
     audio_cache: dict[str, object]
     upstream: dict[str, object] = Field(default_factory=dict)
+
+
+class StatusCheck(BaseModel):
+    """One line of the public status page. No hosts, paths or versions."""
+
+    name: str
+    ok: bool
+    detail: str
+
+
+class StatusResponse(BaseModel):
+    status: Literal["ok", "degraded"]
+    version: str
+    uptime_seconds: float
+    uptime_human: str
+    window: dict[str, object]
+    checks: list[StatusCheck] = Field(default_factory=list)
+    checked_at: str

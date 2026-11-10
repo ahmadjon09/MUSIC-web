@@ -34,6 +34,7 @@ from src.api import routes_catalog, routes_media, routes_system
 from src.core.config import get_settings
 from src.core.cors import CorsMiddleware
 from src.core.errors import register_error_handlers
+from src.core.health import probe_upstream
 from src.core.logging import configure_logging
 from src.core.middleware import RequestContextMiddleware
 from src.core.security import OriginPolicy
@@ -100,6 +101,16 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     application.state.parking_task = asyncio.create_task(_park_gradio())
 
+    # One observation a minute feeds the public status page. Without it the page
+    # could only ever say "the process is up", which is the least useful thing a
+    # status page can say.
+    async def _sample_health() -> None:
+        while True:
+            services.health.record(probe_upstream(services))
+            await asyncio.sleep(60)
+
+    application.state.health_task = asyncio.create_task(_sample_health())
+
     # Origin policy is the single most common cause of "sessions work, catalogue
     # 403s". Say out loud, at boot, what will be allowed and what will not.
     policy = OriginPolicy.from_settings(services.settings)
@@ -129,6 +140,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        application.state.health_task.cancel()
         await keeper.stop()
         await services.audio.shutdown()
         await services.soundcloud.close()

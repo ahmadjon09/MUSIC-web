@@ -152,7 +152,7 @@ import { Icon } from './Icon';
 
 ```tsx
 import '../styles/global.css';
-import Icons from '../components/Icons.astro';
+import Icon from '../components/Icon.astro';
 import Sidebar from '../components/Sidebar';
 import PlayerBar from '../islands/PlayerBar';
 import MobileTabs from '../components/MobileTabs.astro';

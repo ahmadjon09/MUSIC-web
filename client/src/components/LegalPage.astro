@@ -9,7 +9,7 @@ interface Props {
   path: string;
   updated?: string;
 }
-const { title, intro, path, updated = '7 November 2026' } = Astro.props;
+const { title, intro, path, updated = '10 November 2026' } = Astro.props;
 const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace(/\/$/, '');
 const jsonLd = [
   breadcrumbNode(site, [
@@ -36,6 +36,7 @@ const jsonLd = [
       <a href="/privacy" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Privacy</a>
       <a href="/terms" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Terms</a>
       <a href="/dmca" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Copyright</a>
+      <a href="/status" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Status</a>
     </nav>
   </div>
 </Base>

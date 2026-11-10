@@ -10,12 +10,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLibrary } from '../stores/library';
-import { usePlayer } from '../stores/player';
 import { api } from '../lib/api';
 import { topGenres } from '../lib/genre';
-import { artistPath, trackPath } from '../lib/nav';
-import { formatCount, formatDuration } from '../lib/format';
-import { Icon } from './Icon';
+import { TrackTile } from '../components/TrackTile';
 import type { Track } from '../lib/types';
 
 const EXCLUDE_LIMIT = 120;
@@ -89,11 +86,6 @@ export default function ForYou() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, signals.seeds, signals.genres, signals.exclude]);
 
-  const playQueue = usePlayer((state) => state.playQueue);
-  const toggle = usePlayer((state) => state.toggle);
-  const currentId = usePlayer((state) => state.queue[state.index]?.id);
-  const isPlaying = usePlayer((state) => state.isPlaying);
-
   if (status === 'empty' || (status === 'ready' && tracks.length === 0)) return null;
 
   const reasons = signals.genres.length > 0 ? signals.genres.slice(0, 2).join(' and ') : null;
@@ -120,60 +112,11 @@ export default function ForYou() {
         </ul>
       ) : (
         <ul className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
-          {tracks.map((track, index) => {
-            const isCurrent = track.id === currentId;
-            return (
-              <li key={track.id} className="group relative flex min-w-0 flex-col gap-2.5">
-                <div className="relative">
-                  <a href={trackPath(track)} className="block overflow-hidden rounded-[12px]">
-                    <img
-                      src={track.artwork.medium ?? track.artwork.small ?? '/default-artwork.svg'}
-                      alt={`${track.title} artwork`}
-                      width={320}
-                      height={320}
-                      loading="lazy"
-                      decoding="async"
-                      className="aspect-square w-full object-cover transition-transform duration-200 ease-[var(--ease-out-quint)] group-hover:scale-[1.02]"
-                      onError={(event) => {
-                        event.currentTarget.onerror = null;
-                        event.currentTarget.src = '/default-artwork.svg';
-                      }}
-                    />
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isCurrent) return toggle();
-                      if (tracks.length > 1)
-                        playQueue(tracks, index, { label: 'Picked for you', href: '/' });
-                    }}
-                    aria-label={isCurrent && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
-                    className="absolute bottom-2 right-2 grid h-11 w-11 place-items-center rounded-full bg-accent text-[var(--color-accent-ink)] shadow-[0_6px_20px_-6px_rgba(0,0,0,.7)] transition-transform duration-150 ease-[var(--ease-out-quint)] hover:scale-105 active:scale-95"
-                  >
-                    <Icon name={isCurrent && isPlaying ? 'pause' : 'play'} size={18} />
-                  </button>
-                </div>
-                <div className="min-w-0">
-                  <a
-                    href={trackPath(track)}
-                    title={track.title}
-                    className="line-clamp-2 text-[13.5px] font-medium leading-[1.35] text-ink-0 transition-colors hover:text-accent"
-                  >
-                    {track.title}
-                  </a>
-                  <a
-                    href={artistPath(track.artist)}
-                    className="mt-1 block truncate text-[12.5px] text-ink-1 transition-colors hover:text-ink-0"
-                  >
-                    {track.artist.username}
-                  </a>
-                  <p className="mt-1 text-[11.5px] text-ink-2 nums">
-                    {formatCount(track.playback_count)} plays · {formatDuration(track.duration_ms)}
-                  </p>
-                </div>
-              </li>
-            );
-          })}
+          {tracks.map((track, index) => (
+            <li key={track.id} className="min-w-0">
+              <TrackTile track={track} row={tracks} index={index} label="Picked for you" href="/" />
+            </li>
+          ))}
         </ul>
       )}
     </section>

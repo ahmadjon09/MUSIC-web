@@ -12,6 +12,7 @@ describe('what may be cached', () => {
       '/api/v1/recognize',
       '/api/v1/metrics',
       '/api/v1/diagnostics/catalog',
+      '/api/v1/status',
     ]) {
       expect(cacheRule('GET', url(path)), path).toBeNull();
     }
@@ -29,6 +30,11 @@ describe('what may be cached', () => {
     expect(cacheRule('GET', url('/api/v1/search?q=x&type=tracks'))?.ttl).toBe(60);
     expect(cacheRule('GET', url('/charts'))?.ttl).toBeGreaterThan(0);
     expect(cacheRule('GET', url('/track/123-some-title'))?.ttl).toBeGreaterThan(0);
+  });
+
+  it('never caches the status page or its endpoint', () => {
+    expect(cacheRule('GET', url('/status'))).toBeNull();
+    expect(cacheRule('GET', url('/api/v1/status'))).toBeNull();
   });
 
   it('leaves static assets to the CDN', () => {

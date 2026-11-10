@@ -1,6 +1,7 @@
 ---
 /** Horizontal shelf of track cards with a "see all" affordance. */
 import TrackCard from './TrackCard.astro';
+import Icon from './Icon.astro';
 import type { Track } from '../lib/types';
 
 interface Props {
@@ -31,15 +32,11 @@ const headingId = `shelf-${label.replace(/\W+/g, '-').toLowerCase()}`;
             class="group inline-flex shrink-0 items-center gap-1 rounded text-[12.5px] text-ink-2 transition-colors hover:text-ink-0"
           >
             See all
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
+            <Icon
+              name="chevron-right"
+              size={12}
               class="transition-transform group-hover:translate-x-0.5"
-            >
-              <use href="#a-chevron-right" />
-            </svg>
+            />
           </a>
         )}
       </div>

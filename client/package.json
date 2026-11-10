@@ -20,8 +20,11 @@
   "dependencies": {
     "@astrojs/node": "11.1.11",
     "@astrojs/react": "7.1.4",
+    "@iconify-json/lucide": "^1.2.153",
     "@tanstack/react-query": "5.107.1",
     "astro": "7.4.7",
+    "astro-icon": "^1.2.0",
+    "lucide-react": "^1.71.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zustand": "5.1.0"

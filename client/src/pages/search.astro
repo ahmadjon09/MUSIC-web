@@ -7,6 +7,7 @@
  * count is the truth. (It used to only restyle the pill while all three groups
  * stayed on the page, which made the tabs look broken.)
  */
+import Icon from '../components/Icon.astro';
 import Base from '../layouts/Base.astro';
 import SearchField from '../islands/SearchField';
 import InfiniteTrackList from '../islands/InfiniteTrackList';
@@ -68,7 +69,7 @@ const queryHref = (nextType: string) =>
   noindex={Boolean(query)}
   jsonLd={jsonLd}
 >
-  <div class="mx-auto max-w-[1600px] px-4 pb-10 pt-6 sm:px-6 lg:px-8">
+  <div class="mx-auto max-w-[1600px] px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-10">
     <header class="mb-5">
       <p class="mb-1 text-[11px] uppercase tracking-[0.14em] text-ink-2">Search</p>
       <h1 class="text-[24px] font-semibold leading-tight tracking-[-0.025em] sm:text-[30px]">
@@ -81,7 +82,9 @@ const queryHref = (nextType: string) =>
       </p>
     </header>
 
-    <SearchField client:load initialQuery={query} />
+    <div class="search-dock">
+      <SearchField client:load initialQuery={query} />
+    </div>
 
     {
       !query ? (
@@ -91,7 +94,7 @@ const queryHref = (nextType: string) =>
             class="group rounded-[14px] border border-line bg-surface-1 p-4 transition-colors hover:border-line-strong hover:bg-surface-2"
           >
             <span class="flex items-center gap-2 text-[13.5px] font-medium text-ink-0 group-hover:text-accent">
-              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-charts" /></svg>
+              <Icon name="charts" size={15} />
               Charts
             </span>
             <span class="mt-1.5 block text-[12.5px] leading-relaxed text-ink-2">
@@ -103,7 +106,7 @@ const queryHref = (nextType: string) =>
             class="group rounded-[14px] border border-line bg-surface-1 p-4 transition-colors hover:border-line-strong hover:bg-surface-2"
           >
             <span class="flex items-center gap-2 text-[13.5px] font-medium text-ink-0 group-hover:text-accent">
-              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-spark" /></svg>
+              <Icon name="spark" size={15} />
               Genres
             </span>
             <span class="mt-1.5 block text-[12.5px] leading-relaxed text-ink-2">
@@ -115,7 +118,7 @@ const queryHref = (nextType: string) =>
             class="group rounded-[14px] border border-line bg-surface-1 p-4 transition-colors hover:border-line-strong hover:bg-surface-2"
           >
             <span class="flex items-center gap-2 text-[13.5px] font-medium text-ink-0 group-hover:text-accent">
-              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-mic" /></svg>
+              <Icon name="mic" size={15} />
               Identify a song
             </span>
             <span class="mt-1.5 block text-[12.5px] leading-relaxed text-ink-2">

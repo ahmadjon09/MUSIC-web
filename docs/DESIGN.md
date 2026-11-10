@@ -65,7 +65,8 @@ Tabular numerals (`font-variant-numeric: tabular-nums`) on every time, count, an
 
 ## 3. Iconography
 
-**Auralis Icon Set v2** — 48 icons drawn on a 24 px grid, 1.8 px stroke, round caps and joins, static currentColor. Inline SVG `<symbol>` sprite in the layout (one HTTP request, zero icon-font risk). Every icon is paired with a text label or an `aria-label`. Transport glyphs (play/pause/prev/next, heart-filled) are filled for legibility at 12–16 px; everything else stays outline. Active nav icons sit in an `accent-soft` pill (sidebar + mobile tabs); pressed icons scale to 0.92, liked hearts pop with the spring easing.
+**Lucide, one vocabulary.** Every glyph comes from Lucide at 24 px, 1.8 px stroke, round caps and joins, currentColor. Two renderers read one map (`client/src/lib/icon-names.ts`): `components/Icon.astro` inlines Lucide data at build time through `astro-icon` (no JavaScript ships), and `islands/Icon.tsx` renders `lucide-react` inside islands. Call sites write `<Icon name="play" />`; the map decides that "play" is Lucide's `play`, so a page and an island cannot disagree. No path data is written by hand anywhere in the app.
+Every icon is paired with a text label or an `aria-label`. `heart-filled` is the only glyph painted solid; everything else stays outline. Active nav icons sit in an `accent-soft` pill (sidebar + mobile tabs); pressed icons scale to 0.92, liked hearts pop with the spring easing.
 
 ## 4. Components
 
@@ -73,7 +74,7 @@ Tabular numerals (`font-variant-numeric: tabular-nums`) on every time, count, an
 |---|---|
 | Track card | square art, 12 px radius, play FAB 44 px that rises 8 px + fades in on hover/focus-within; title 2-line clamp; artist 1-line; meta row with plays + duration in tabular numerals |
 | Track row | 56 px tall, index / art 40 px / title+artist / genre / plays / duration / like; hover reveals play index swap |
-| Player bar | 88 px desktop, 64 px mobile; three zones: now-playing (art + title marquee on hover + like + expand), transport (shuffle, prev, play 44 px filled, next, repeat), right (lyrics, queue, volume, speed). Progress: 4 px track, 8 px on hover, buffered range in `--surface-4`, played in `--accent`, thumb appears on hover |
+| Player bar | 88 px desktop, 56 px mobile (48 px in landscape); three zones: now-playing (art + title marquee on hover + like + expand), transport (shuffle, prev, play 44 px filled, next, repeat), right (lyrics, queue, volume, speed). Progress: 4 px track, 8 px on hover, buffered range in `--surface-4`, played in `--accent`, thumb appears on hover |
 | Sidebar | 248 px, logo lockup, nav (Home, Search, Charts, Library, Recognize), divider, "Your playlists" list, footer with legal links + API status dot |
 | Now-playing panel | 320 px right rail, artwork 1:1 with dynamic accent wash, queue list drag-reorderable |
 | Full-screen player (mobile) | 100dvh panel, art 78vw, swipe-down dismiss with velocity, lyrics toggle, queue sheet |

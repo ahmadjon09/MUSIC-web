@@ -4,6 +4,7 @@
  * exactly above the player — never on top of it. Height comes from --tab-h so
  * the content padding in Base.astro stays in sync.
  */
+import Icon from './Icon.astro';
 import { mobileTabs, normalisePath } from '../lib/nav';
 
 interface Props {
@@ -44,22 +45,9 @@ const path = normalisePath(current);
                   active && 'bg-[var(--color-accent-soft)]',
                 ]}
               >
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  focusable="false"
-                >
-                  <use href={`#a-${tab.icon}`} />
-                </svg>
+                <Icon name={tab.icon} size={20} />
               </span>
-              <span class="text-[10.5px] leading-none">{tab.short ?? tab.label}</span>
+              <span class="tab-label text-[10.5px] leading-none">{tab.short ?? tab.label}</span>
             </a>
           </li>
         );

@@ -536,7 +536,7 @@ export default function PlayerBar() {
         </div>
 
         {/* ── Mobile mini-player ──────────────────────────────────────── */}
-        <div className="flex h-16 items-center gap-2 px-2 pb-[env(safe-area-inset-bottom,0px)] lg:hidden">
+        <div className="flex h-[var(--player-h)] items-center gap-2 px-2 pb-[env(safe-area-inset-bottom,0px)] lg:hidden">
           <button
             type="button"
             className="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] p-1 text-left transition-colors active:bg-surface-2"
@@ -547,16 +547,16 @@ export default function PlayerBar() {
               <img
                 src={track.artwork.small || '/default-artwork.svg'}
                 alt=""
-                width={44}
-                height={44}
-                className="h-11 w-11 shrink-0 rounded-[8px] object-cover"
+                width={40}
+                height={40}
+                className="h-10 w-10 shrink-0 rounded-[8px] object-cover"
                 onError={(e) => {
                   e.currentTarget.onerror = null;
                   e.currentTarget.src = '/default-artwork.svg';
                 }}
               />
             ) : (
-              <div className="h-11 w-11 shrink-0 rounded-[8px] bg-surface-3" />
+              <div className="h-10 w-10 shrink-0 rounded-[8px] bg-surface-3" />
             )}
             <div className="min-w-0">
               <p className="line-clamp-1 text-[13px] font-medium">

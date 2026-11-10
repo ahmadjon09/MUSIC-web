@@ -33,9 +33,31 @@ import LegalPage from '../components/LegalPage.astro';
     <li><strong>SoundCloud</strong> — track metadata and audio are fetched from SoundCloud's public endpoints. Their terms and privacy policy apply to that traffic.</li>
     <li><strong>Shazam</strong> — only if you use the recognition feature, and only the audio sample you actively record.</li>
     <li><strong>LRCLIB</strong> — lyric lookups send the track title and artist name.</li>
-    <li><strong>Cloudflare</strong> — the site is served from Cloudflare Pages, which sees normal HTTP request metadata.</li>
-    <li><strong>Hugging Face</strong> — the API runs on a Hugging Face Space, which sees normal HTTP request metadata.</li>
+    <li><strong>Hosting and delivery providers</strong> — the site and the API run on managed cloud infrastructure operated by third parties on our behalf. Those providers process ordinary request metadata (IP address, timestamp, requested path, user agent) under data-processing terms; we do not sell it, share it for advertising, or build profiles from it.</li>
   </ul>
+
+  <h2>Security</h2>
+  <p>
+    Traffic between your browser and the service is encrypted in transit with TLS 1.2 or newer. Session
+    tokens are short-lived and signed, and are bound to the client that created them, so a token copied from
+    one device does not work from another. Rate limits and byte budgets cap how much any single client can
+    pull, which protects the service and the upstream catalogue from automated scraping. Nothing sensitive is
+    kept in the browser beyond the local library described above.
+  </p>
+  <p>
+    No system is perfectly secure, and we do not claim otherwise. What we can say is the shape of the design:
+    no accounts, so no password database; no personal profiles, so nothing to leak from one; user data does not
+    leave your device. If you believe you have found a vulnerability, report it before disclosing it publicly
+    and allow reasonable time to fix it.
+  </p>
+
+  <h2>Retention</h2>
+  <p>
+    Request logs are kept briefly for debugging and abuse prevention, then discarded on a rolling basis.
+    Transcoded audio is a cache: it is deleted after a short period and is never treated as an archive. Data
+    in your browser stays until you clear it. There is no long-term store of personal data to request, export
+    or delete, because none is created.
+  </p>
 
   <h2>Cookies</h2>
   <p>None. Auralis sets no cookies at all — no analytics, no advertising, no consent banner, because there is nothing to consent to.</p>

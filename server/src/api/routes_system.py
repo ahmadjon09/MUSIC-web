@@ -12,9 +12,10 @@ from starlette.concurrency import run_in_threadpool
 
 from ..core.config import get_settings
 from ..core.errors import InvalidRequest, SessionRequired
+from ..core.health import degraded_reasons, format_uptime, probe_upstream
 from ..core.logging import metrics
 from ..core.security import client_ip, verify_turnstile
-from ..models.schemas import HealthResponse, Lyrics, SessionResponse, Track
+from ..models.schemas import HealthResponse, Lyrics, SessionResponse, StatusCheck, StatusResponse, Track
 from ..services.soundcloud import validate_id
 from .deps import ClientDep, ServicesDep, require_origin_header
 
@@ -95,6 +96,44 @@ async def healthz(services: ServicesDep) -> HealthResponse:
         uptime_seconds=round(uptime, 1),
         audio_cache=cache,
         upstream=upstream,
+    )
+
+
+@router.get("/status", response_model=StatusResponse)
+async def public_status(services: ServicesDep) -> StatusResponse:
+    """What the status page shows, and nothing an operator would not publish.
+
+    Deliberately public: a status page that needs a session cannot report the one
+    failure people care about (sessions not being issued). The payload carries
+    component health and an observation window, never hosts, paths or versions of
+    anything but this API.
+    """
+    healthy = probe_upstream(services)
+    reasons = degraded_reasons(services)
+    services.health.record(healthy)
+    uptime = time.time() - services.started_at
+
+    checks = [
+        StatusCheck(name="API", ok=True, detail="Answering requests"),
+        StatusCheck(
+            name="Catalogue",
+            ok=healthy,
+            detail="Upstream responding" if healthy else "Upstream failing; lists may be empty",
+        ),
+        StatusCheck(
+            name="Playback",
+            ok=not reasons,
+            detail="Transcoding and streaming normally" if not reasons else "; ".join(reasons),
+        ),
+    ]
+    return StatusResponse(
+        status="degraded" if reasons or not healthy else "ok",
+        version=services.settings.version,
+        uptime_seconds=round(uptime, 1),
+        uptime_human=format_uptime(uptime),
+        window=services.health.snapshot(),
+        checks=checks,
+        checked_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     )
 
 

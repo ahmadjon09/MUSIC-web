@@ -93,10 +93,30 @@
 @media (max-width: 1023px) {
   :root {
     --topbar-h: 56px;
-    --tab-h: 56px;
-    --player-h: calc(64px + env(safe-area-inset-bottom, 0px));
+    --tab-h: 52px;
+    /* 56px of controls plus the home-indicator inset: the player row and this
+       variable are the same number, so the tab bar sits flush on the player. */
+    --player-h: calc(56px + env(safe-area-inset-bottom, 0px));
     /* The rail is an off-canvas drawer below lg; main carries no margin. */
     --sidebar-w: 0px;
+  }
+}
+
+/* A rotated phone keeps the mobile shell. Height, not width, is what runs out
+   here, so the bars slim down and the page gets its vertical space back. */
+@media (max-width: 1023px) and (orientation: landscape) {
+  :root {
+    --topbar-h: 48px;
+    --tab-h: 44px;
+    --player-h: calc(48px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* With 44px of tab bar there is no room for a label under the icon: the icon
+   carries the meaning, and the accessible name is still on the link. */
+@media (max-width: 1023px) and (max-height: 520px) {
+  .tab-label {
+    display: none;
   }
 }
 
@@ -140,22 +160,6 @@ time,
 .tabular {
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
-}
-
-/* Sprite icons used as <svg><use href="#a-…"/></svg>.
-   The presentation attributes live on the sprite's root <svg> in Icons.astro,
-   which the shadow tree of <use> does not inherit — so inline usages rendered
-   as solid black silhouettes (invisible on the dark surfaces). Setting the
-   geometry on <use> itself inherits into the symbol, and filled glyphs
-   (play/pause/prev/next/hearts) still override it on their own paths.
-   Icon.tsx sets stroke-width on the outer <svg>, so it is excluded here and
-   keeps honouring its `strokeWidth` prop. */
-svg:not([stroke-width]) use {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* Focus: visible, brand-coloured, never removed. */
@@ -401,16 +405,22 @@ svg:not([stroke-width]) use {
 /* ── Icon polish (v2) ───────────────────────────────────────────────────
    Icons inherit size/colour from the call site; here we only guarantee
    crisp rendering, a gentle press response, and a playing equalizer. */
-.auralis-icon {
+/* Lucide sets carry their own geometry; these rules only handle placement and
+   the press/active feedback, so a glyph never looks different between the
+   build-time renderer and the React one. */
+svg[data-icon] {
   display: inline-block;
   vertical-align: middle;
-  transition: transform 180ms var(--ease-out-quint), color 180ms ease, opacity 180ms ease;
+  transition:
+    transform 180ms var(--ease-out-quint),
+    color 180ms ease,
+    opacity 180ms ease;
 }
-button:active .auralis-icon,
-a:active .auralis-icon {
+button:active svg[data-icon],
+a:active svg[data-icon] {
   transform: scale(0.92);
 }
-[data-liked='true'] .auralis-icon {
+[data-liked='true'] svg[data-icon] {
   color: var(--color-accent);
   animation: auralis-pop 240ms var(--ease-spring);
 }
@@ -493,6 +503,30 @@ a:active .auralis-icon {
   }
   .group:hover .art-lift {
     box-shadow: none;
+  }
+}
+
+/* Phone: the search form docks just above the player, inside the thumb zone,
+   with real side margins so it never touches the screen edge. It hides the seed
+   chips (the results below already carry that content) and gives the page the
+   bottom padding it needs so the last result is not covered. */
+@media (max-width: 1023px) {
+  .search-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--player-h) + var(--tab-h));
+    z-index: var(--z-tabbar);
+    padding: 10px 12px;
+    background: color-mix(in oklab, var(--color-surface-0) 94%, transparent);
+    border-top: 1px solid var(--color-line);
+    backdrop-filter: blur(14px);
+  }
+  .search-dock form {
+    margin-bottom: 0;
+  }
+  .search-dock .search-seeds {
+    display: none;
   }
 }
 

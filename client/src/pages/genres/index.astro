@@ -1,5 +1,6 @@
 ---
 /** Genre index: every curated genre with a straight-to-listening link. */
+import Icon from '../../components/Icon.astro';
 import Base from '../../layouts/Base.astro';
 import PageHeader from '../../components/PageHeader.astro';
 import { serverApi } from '../../lib/server-api';
@@ -51,9 +52,11 @@ const jsonLd = [
               >
                 <span class="flex items-baseline justify-between gap-3">
                   <span class="text-[17px] font-medium text-ink-0 group-hover:text-accent">{genre.name}</span>
-                  <svg width="14" height="14" aria-hidden="true" class="text-ink-2 transition group-hover:translate-x-0.5 group-hover:text-accent">
-                    <use href="#a-chevron-right" />
-                  </svg>
+                  <Icon
+                    name="chevron-right"
+                    size={14}
+                    class="text-ink-2 transition group-hover:translate-x-0.5 group-hover:text-accent"
+                  />
                 </span>
                 <span class="mt-1.5 text-[12.5px] leading-relaxed text-ink-2">{genre.blurb}</span>
               </a>

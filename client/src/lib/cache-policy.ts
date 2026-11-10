@@ -25,6 +25,8 @@ const IGNORED_PARAMS = new Set(['fbclid', 'gclid', 'ref', 'source']);
 /** Endpoints whose body is per-session, signed, or a one-shot write. */
 const UNCACHEABLE_API = [
   '/api/v1/session',
+  // The status page is a health claim; a cached one is a guess.
+  '/api/v1/status',
   '/api/v1/resolve/',
   '/api/v1/prefetch/',
   '/api/v1/stream/',
@@ -47,6 +49,9 @@ const API_RULES: { prefix: string; rule: CacheRule }[] = [
   { prefix: '/api/v1/lyrics', rule: { ttl: 600, swr: 1800 } },
   { prefix: '/api/v1/healthz', rule: { ttl: 30, swr: 60 } },
 ];
+
+/** Pages that must be rebuilt for every request (live state on the page). */
+const LIVE_PAGES = new Set(['/status']);
 
 /** Pages that are cheap to rebuild and never change between requests. */
 const STATIC_PAGES = new Set(['/about', '/privacy', '/terms', '/dmca', '/design', '/404']);
@@ -77,6 +82,7 @@ export function cacheRule(method: string, url: URL): CacheRule | null {
     const match = API_RULES.find((entry) => path.startsWith(entry.prefix));
     return match ? match.rule : null;
   }
+  if (LIVE_PAGES.has(path)) return null;
   if (STATIC_PAGES.has(path)) return STATIC_PAGE_RULE;
   return DEFAULT_PAGE_RULE;
 }

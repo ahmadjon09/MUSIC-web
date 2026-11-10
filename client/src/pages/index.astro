@@ -3,10 +3,13 @@
  * Home: server-rendered shelves, so the page is useful with JavaScript off.
  * The two library shelves hydrate client-side from local storage.
  */
+import Icon from '../components/Icon.astro';
 import Base from '../layouts/Base.astro';
 import Shelf from '../components/Shelf.astro';
 import RecentlyPlayed from '../islands/RecentlyPlayed';
 import ForYou from '../islands/ForYou';
+import PersonalShelves from '../islands/PersonalShelves';
+import { dailyShelves } from '../lib/shelves';
 import DiagnosticsNotice from '../islands/DiagnosticsNotice';
 import { serverApi } from '../lib/server-api';
 import { organizationNode, websiteNode, breadcrumbNode } from '../lib/seo';
@@ -14,19 +17,24 @@ import type { Genre } from '../lib/types';
 
 const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace(/\/$/, '');
 
-const [trending, genres, lofi, house] = await Promise.all([
-  serverApi.charts(18),
-  serverApi.genres(),
-  serverApi.genre('lofi', 12),
-  serverApi.genre('house', 12),
-]);
+const [trending, genres] = await Promise.all([serverApi.charts(18), serverApi.genres()]);
 
 const trendingItems = trending.items;
 const trendingIds = new Set(trendingItems.map((track) => track.id));
-const lofiItems = lofi.items.filter((track) => !trendingIds.has(track.id)).slice(0, 10);
-const houseItems = house.items.filter((track) => !trendingIds.has(track.id)).slice(0, 10);
-const hero = trendingItems[0] ?? null;
 const genreList = (genres as Genre[]).slice(0, 8);
+
+// Two genre rows, rotated once a day: the page a regular visitor sees tomorrow
+// is not the page they saw today, and it costs no extra request beyond the two
+// lists actually shown.
+const picks = dailyShelves(genres as Genre[]);
+const genrePages = await Promise.all(picks.map((pick) => serverApi.genre(pick.slug, 12)));
+const dailyRows = picks
+  .map((pick, index) => ({
+    ...pick,
+    tracks: (genrePages[index]?.items ?? []).filter((track) => !trendingIds.has(track.id)).slice(0, 10),
+  }))
+  .filter((row) => row.tracks.length >= 3);
+const hero = trendingItems[0] ?? null;
 
 const title = 'Auralis — stream independent music, no account needed';
 const description =
@@ -54,11 +62,11 @@ const jsonLd = [
       </div>
       <div class="flex items-center gap-2 text-[12px] text-ink-2">
         <span class="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1">
-          <svg width="13" height="13" aria-hidden="true"><use href="#a-headphones"></use></svg>
+          <Icon name="headphones" size={13} />
           Stream only
         </span>
         <span class="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1">
-          <svg width="13" height="13" aria-hidden="true"><use href="#a-lyrics"></use></svg>
+          <Icon name="lyrics" size={13} />
           Synced lyrics
         </span>
       </div>
@@ -98,7 +106,7 @@ const jsonLd = [
                 href={`/track/${hero.id}`}
                 class="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-[13px] font-semibold text-[var(--color-accent-ink)] transition hover:brightness-105"
               >
-                <svg width="14" height="14" aria-hidden="true"><use href="#a-play"></use></svg>
+                <Icon name="play" size={14} />
                 Open track
               </a>
             </div>
@@ -115,6 +123,10 @@ const jsonLd = [
 
     {/* Built from this browser's own history; silent until there is a history. */}
     <ForYou client:visible />
+
+    {/* Personal rows: neighbours of what this browser played last, plus the
+        genre it keeps returning to. Silent until there is a history. */}
+    <PersonalShelves client:visible />
 
     <Shelf title="Trending now" href="/charts" tracks={trendingItems.slice(0, 12)} label="Trending now" ranked={true} eager={true} />
 
@@ -139,8 +151,9 @@ const jsonLd = [
       </section>
     )}
 
-    <Shelf title="Lo-fi for long hours" href="/genre/lofi" tracks={lofiItems} label="Lo-fi for long hours" />
-    <Shelf title="House, all night" href="/genre/house" tracks={houseItems} label="House, all night" />
+    {dailyRows.map((row) => (
+      <Shelf key={row.slug} title={row.title} href={`/genre/${row.slug}`} tracks={row.tracks} label={row.title} />
+    ))}
 
     <section class="mt-12 rounded-[16px] border border-line bg-surface-1 p-6 sm:p-8" aria-labelledby="about-heading">
       <h2 id="about-heading" class="text-[17px] font-semibold tracking-[-0.01em]">A player, not a platform</h2>

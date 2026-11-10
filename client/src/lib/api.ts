@@ -17,6 +17,7 @@ import type {
   Playlist,
   PlaylistList,
   RecognitionResponse,
+  ServiceStatus,
   Session,
   StreamTicket,
   Track,
@@ -174,6 +175,12 @@ async function safeJson(response: Response): Promise<{ error?: { code?: string; 
 
 interface RequestOptions {
   signal?: AbortSignal;
+  /**
+   * Skip the session handshake. Only for endpoints that are deliberately public
+   * (the status page): a health check that cannot run because sessions are down
+   * would report the one outage it exists to describe.
+   */
+  anonymous?: boolean;
   /** Internal: prevents infinite refresh loops. */
   _retried?: boolean;
 }
@@ -192,8 +199,11 @@ async function request<T>(
   body: unknown,
   options: RequestOptions,
 ): Promise<T> {
-  const { token } = await ensureSession();
-  const headers: Record<string, string> = { 'X-Session-Token': token };
+  const headers: Record<string, string> = {};
+  if (!options.anonymous) {
+    const { token } = await ensureSession();
+    headers['X-Session-Token'] = token;
+  }
   if (body !== undefined && !(body instanceof Blob)) headers['Content-Type'] = 'application/json';
 
   let response: Response;
@@ -209,7 +219,7 @@ async function request<T>(
     throw new ApiError('The server is unreachable. Check your connection.', 'network_error', 0);
   }
 
-  if (response.status === 401 && !options._retried) {
+  if (response.status === 401 && !options._retried && !options.anonymous) {
     storeSession(null);
     await ensureSession(true);
     return request<T>(method, path, body, { ...options, _retried: true });
@@ -268,6 +278,7 @@ function cachedGenres(): Promise<Genre[]> {
 
 export const api = {
   health: () => apiGet<Health>('/api/v1/healthz'),
+  status: () => apiGet<ServiceStatus>('/api/v1/status', { anonymous: true }),
 
   searchTracks: (q: string, cursor?: string | null, limit = 24, signal?: AbortSignal) =>
     apiGet<TrackList>(

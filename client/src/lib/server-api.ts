@@ -12,7 +12,7 @@
  * navigations land on a warm isolate in a row.
  */
 
-import type { Artist, ArtistList, Genre, PlaylistList, Track, TrackList } from './types';
+import type { Artist, ArtistList, Genre, PlaylistList, ServiceStatus, Track, TrackList } from './types';
 
 // Server-side requests can use an internal base (e.g. the Space's own origin);
 // PUBLIC_API_BASE stays the browser-facing one.
@@ -130,6 +130,13 @@ async function read<T>(path: string, ttlSeconds: number): Promise<T> {
   return task;
 }
 
+/** A read that needs no session: the status page must work when sessions do not. */
+async function publicGet<T>(path: string): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, { headers: SSR_HEADERS });
+  if (!response.ok) throw new ServerApiError(`Request failed (${response.status})`, response.status);
+  return (await response.json()) as T;
+}
+
 export class ServerApiError extends Error {
   status: number;
   code?: string;
@@ -166,6 +173,8 @@ export const serverApi = {
       emptyTracks,
     ),
   genres: () => safe(read<Genre[]>('/api/v1/genres', TTL.genres), [] as Genre[]),
+  /** Live server health. Never memoised, never held by the edge cache. */
+  status: () => safe<ServiceStatus | null>(publicGet<ServiceStatus>('/api/v1/status'), null),
   searchTracks: (query: string, limit = 24) =>
     safe(
       read<TrackList>(

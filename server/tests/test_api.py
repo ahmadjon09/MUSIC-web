@@ -179,7 +179,7 @@ class FakeAudio:
         return True
 
     def stats(self) -> dict[str, object]:
-        return {"tracks_cached": 1, "tracks_transcoding": 0, "bytes_cached": len(self.payload), "max_bytes": 1, "disk_free": 1}
+        return {"tracks_cached": 1, "tracks_transcoding": 0, "bytes_cached": len(self.payload), "max_bytes": 1, "disk_free": 50 * 1024**3}
 
     async def shutdown(self) -> None:
         return None
@@ -481,3 +481,27 @@ class TestDiagnostics:
         assert body["ok"] is False
         assert body["checks"]["charts"]["ok"] is False
         assert "upstream exploded" in body["checks"]["charts"]["error"]
+
+
+class TestPublicStatus:
+    def test_status_needs_no_session(self, client: TestClient) -> None:
+        response = client.get("/api/v1/status")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "ok"
+        assert body["uptime_seconds"] >= 0
+        assert body["uptime_human"]
+        names = [check["name"] for check in body["checks"]]
+        assert names == ["API", "Catalogue", "Playback"]
+        assert all(check["ok"] for check in body["checks"])
+
+    def test_status_publishes_nothing_internal(self, client: TestClient) -> None:
+        raw = client.get("/api/v1/status").text.lower()
+        for forbidden in ("http://", "https://", "localhost", "127.0.0.1", "/tmp", "huggingface", "cloudflare", "yt-dlp"):
+            assert forbidden not in raw, forbidden
+
+    def test_status_window_records_observations(self, client: TestClient) -> None:
+        client.get("/api/v1/status")
+        window = client.get("/api/v1/status").json()["window"]
+        assert window["samples"] >= 1
+        assert window["uptime_percent"] is None or 0 <= window["uptime_percent"] <= 100

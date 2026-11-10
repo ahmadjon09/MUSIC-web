@@ -1,3 +1,7 @@
+> **Superseded in part.** This audit predates the Lucide icon migration: the hand-drawn
+> sprite it describes (`components/Icons.astro`) no longer exists, and the icon section below
+> is kept only as a record of what was fixed at the time. See `DECISIONS.md` D20.
+
 # Frontend UI/UX auditi va refaktor
 
 ## 1. Skanerlash natijasi

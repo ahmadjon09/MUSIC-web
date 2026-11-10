@@ -3,6 +3,7 @@
  * Track page: canonical metadata, a full MusicRecording graph, the original
  * SoundCloud credit, related tracks and an embedded lyric sheet.
  */
+import Icon from '../../components/Icon.astro';
 import Base from '../../layouts/Base.astro';
 import Shelf from '../../components/Shelf.astro';
 import PlayTrack from '../../islands/PlayTrack';
@@ -118,7 +119,7 @@ if (published) facts.push({ label: 'Published', value: formatRelativeDate(publis
             class="flex items-center justify-between gap-2 text-[13px] text-ink-0 hover:text-accent"
           >
             <span class="truncate">Original upload</span>
-            <svg width="13" height="13" aria-hidden="true" class="shrink-0"><use href="#a-external" /></svg>
+            <Icon name="external" size={13} class="shrink-0" />
           </a>
           <p class="mt-2 text-[11.5px] leading-relaxed text-ink-2">
             Plays, likes and comments belong to SoundCloud and reflect the last fetch. Auralis does not host,

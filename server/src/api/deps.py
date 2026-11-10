@@ -13,6 +13,7 @@ from ..core.blocklist import Blocklist, load_blocklist
 from ..core.blocklist import default_path as default_blocklist_path
 from ..core.config import Settings, get_settings
 from ..core.errors import ForbiddenOrigin, SessionRequired
+from ..core.health import HealthWindow
 from ..core.ratelimit import ByteBudget, ConcurrencyGuard, TokenBucketLimiter
 from ..core.security import OriginPolicy, Session, SessionStore, client_ip
 from ..services.audio import AudioCache
@@ -42,6 +43,7 @@ class Services:
     stream_concurrency: ConcurrencyGuard
     started_at: float
     blocklist: Blocklist = field(default_factory=Blocklist)
+    health: HealthWindow = field(default_factory=HealthWindow)
 
     @classmethod
     def create(cls, settings: Settings) -> "Services":

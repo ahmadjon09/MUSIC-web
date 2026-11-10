@@ -3,7 +3,7 @@
  * mobile drawer and the mobile tab bar. Duplicating this list is how a nav
  * item ends up highlighted in one place and not the other.
  */
-import type { IconName } from '../islands/Icon';
+import type { IconName } from './icon-names';
 
 export interface NavItem {
   href: string;
@@ -36,6 +36,7 @@ export const legalNav = [
   { href: '/privacy', label: 'Privacy' },
   { href: '/terms', label: 'Terms' },
   { href: '/dmca', label: 'DMCA' },
+  { href: '/status', label: 'Status' },
   { href: '/design', label: 'Design' },
 ];
 
