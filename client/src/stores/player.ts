@@ -142,7 +142,8 @@ export function persistable(state: PlayerState): string {
 
 declare global {
   interface Window {
-    __auralis_player_store__?: any;
+    /** One store per tab, shared by every island that mounts. */
+    __auralis_player_store__?: typeof rawStore;
   }
 }
 
@@ -160,6 +161,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
         isPlaying: true,
         isBuffering: true,
         currentTime: 0,
+        duration: 0,
         error: null,
         originLabel: context.label ?? state.originLabel,
         originHref: context.href ?? state.originHref,
@@ -171,7 +173,14 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     const queue = [...state.queue];
     const existing = queue.findIndex((item) => item.id === track.id);
     if (existing >= 0) {
-      set({ index: existing, isPlaying: true, isBuffering: true, currentTime: 0, error: null });
+      set({
+        index: existing,
+        isPlaying: true,
+        isBuffering: true,
+        currentTime: 0,
+        duration: 0,
+        error: null,
+      });
       return;
     }
     const insertAt = queue.length === 0 ? 0 : state.index + 1;
@@ -182,6 +191,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
       isPlaying: true,
       isBuffering: true,
       currentTime: 0,
+      duration: 0,
       error: null,
       shuffleOrder: state.shuffle ? buildShuffleOrder(queue.length, insertAt) : [],
     });
@@ -197,6 +207,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
       isPlaying: true,
       isBuffering: true,
       currentTime: 0,
+      duration: 0,
       error: null,
       originLabel: context?.label ?? state.originLabel,
       originHref: context?.href ?? state.originHref,
@@ -256,10 +267,10 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     const state = get();
     const index = nextIndex(state, options?.auto ?? false);
     if (index === -1) {
-      set({ isPlaying: false, currentTime: 0 });
+      set({ isPlaying: false, currentTime: 0, duration: 0 });
       return;
     }
-    set({ index, currentTime: 0, isBuffering: true, error: null });
+    set({ index, currentTime: 0, duration: 0, isBuffering: true, error: null });
   },
 
   previous: () => {
@@ -272,7 +283,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     }
     const index = previousIndex(state);
     if (index === -1) return;
-    set({ index, currentTime: 0, isBuffering: true, error: null });
+    set({ index, currentTime: 0, duration: 0, isBuffering: true, error: null });
   },
 
   seek: (seconds) => set({ currentTime: Math.max(0, seconds) }),
@@ -299,7 +310,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     }
     const queue = [...state.queue];
     if (queue.length === 0) {
-      set({ queue: [track], index: 0, isPlaying: false, currentTime: 0 });
+      set({ queue: [track], index: 0, isPlaying: false, currentTime: 0, duration: 0 });
       return;
     }
     const insertAt = position === 'next' ? state.index + 1 : queue.length;
@@ -370,7 +381,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
   },
 }));
 
-export const usePlayer =
+export const usePlayer: typeof rawStore =
   (typeof window !== 'undefined' && window.__auralis_player_store__) || rawStore;
 
 if (typeof window !== 'undefined') {

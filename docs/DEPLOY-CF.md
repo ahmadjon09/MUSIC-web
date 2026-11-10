@@ -2,6 +2,8 @@
 
 `@astrojs/cloudflare` v14 **Workers** uchun mo'ljallangan (Pages emas).
 Repo tayyor: build ham, `wrangler deploy --dry-run` ham tekshirilgan.
+Deploy natijasi **bitta** Worker: `auralis-client`. Boshqa Worker, Pages loyihasi
+yoki preview Worker kerak emas — sababi quyida.
 
 ## Cloudflare dashboard sozlamalari (Workers Builds)
 
@@ -77,12 +79,71 @@ curl -i https://auralis-client.maxmudov8883.workers.dev/api/v1/session \
 Health `status=ok`, Turnstile o'chirilgan backend'da session HTTP 200 kutiladi.
 Token javobini yoki secret'larni public issue/chat'ga joylamang.
 
+## Worker sonini kamaytirish
+
+Cloudflare'da Worker'lar soni o'z-o'zidan ko'payadi: har bir preview URL, har bir
+sinov deploy'i va har bir eski loyiha nomi akkauntda alohida script qoldiradi.
+Bu repo uchun to'g'ri holat — **bitta** Worker.
+
+`client/wrangler.jsonc` da shu narsa qulflangan:
+
+| Sozlama | Qiymat | Nega |
+| --- | --- | --- |
+| `name` | `auralis-client` | bitta nom, bitta Worker |
+| `preview_urls` | `false` | har upload uchun alohida preview Worker/URL yaratilmaydi |
+| `workers_dev` | `true` | sayt bitta `*.workers.dev` manzilida; qo'shimcha route shart emas |
+| `placement` | `smart` | isolate API turgan joyga yaqinlashadi — SSR kutish vaqti qisqaradi |
+| `observability.head_sampling_rate` | `0.1` | log hajmi emas, Worker soni emas; shovqinni kamaytiradi |
+
+Lokal sinov endi akkauntga tegmaydi:
+
+```bash
+cd client
+npm run preview:cf       # build:cf + wrangler dev --local
+```
+
+Eski/keraksiz Worker'lar allaqachon yig'ilgan bo'lsa:
+
+```bash
+# 1. Avval ro'yxatni ko'ring (hech narsa o'chirilmaydi)
+CF_API_TOKEN=... CF_ACCOUNT_ID=... bash scripts/cloudflare_workers_cleanup.sh
+
+# 2. Faqat kerak bo'lsa, o'chirish
+CF_API_TOKEN=... CF_ACCOUNT_ID=... bash scripts/cloudflare_workers_cleanup.sh --apply
+```
+
+Skript faqat `auralis-` prefiksi bilan boshlanadigan va `KEEP` ro'yxatida
+bo'lmagan Worker'larni o'chiradi. Boshqa loyihalaringizga tegmaydi. `KEEP`
+default: `auralis-client`.
+
+Pages loyihasi ham qolgan bo'lsa, u bu arxitekturada ishlatilmaydi:
+
+```bash
+npx wrangler pages project list
+npx wrangler pages project delete <loyiha-nomi>
+```
+
+`wrangler deploy` har safar yangi **versiya** yaratadi, yangi Worker emas.
+Cloudflare oxirgi 100 tasini o'zi saqlaydi; ularni qo'lda tozalash shart emas.
+
+## Tezlik: nima uchun sahifalar endi tez ochiladi
+
+1. **Edge cache** (`client/src/middleware.ts`): ommaviy sahifalar va katalog
+   GET'lari colo ichida saqlanadi. Qoidalar `client/src/lib/cache-policy.ts` da,
+   session/stream/resolve/recognize kabi javoblar hech qachon keshlanmaydi.
+2. **SSR memoisation** (`client/src/lib/server-api.ts`): bitta isolate ichida
+   bir xil so'rov qayta yuborilmaydi.
+3. **Prefetch** — navigatsiya havolalari (`data-astro-prefetch="viewport"`)
+   ko'rinishida oldindan yuklanadi.
+4. **`placement: smart`** — Worker HF Space'ga yaqin joyda ishlaydi.
+
 ## Lokal deploy
 
 ```bash
 cd client
 npm run deploy:cf        # build:cf + wrangler deploy -c dist/server/wrangler.json
-npm run preview:cf       # build:cf + wrangler dev (workerd lokal)
+npm run check:cf         # build:cf + wrangler deploy --dry-run (deploy qilmaydi)
+npm run preview:cf       # build:cf + wrangler dev --local
 ```
 
 ## "Build failed" bo'lsa — sabablar (hammasi tuzatilgan)

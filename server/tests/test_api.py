@@ -25,6 +25,7 @@ from src.api import deps, routes_catalog, routes_media, routes_system  # noqa: E
 from src.core.config import Settings  # noqa: E402
 from src.core.errors import register_error_handlers  # noqa: E402
 from src.services.audio import AudioEntry  # noqa: E402
+from src.services.soundcloud import encode_cursor  # noqa: E402
 
 
 def fake_track(track_id: str = "111", **overrides: Any) -> dict[str, Any]:
@@ -63,8 +64,8 @@ class FakeSoundCloud:
 
     async def search_tracks(self, query: str, *, limit: int = 30, offset: int = 0):
         self.calls.append(("search_tracks", (query, limit, offset)))
-        items = [fake_track(str(1000 + i)) for i in range(min(limit, 3))]
-        return items, ("cursor-2" if offset == 0 else None), 42
+        items = [fake_track(str(1000 + offset + i)) for i in range(min(limit, 3))]
+        return items, (encode_cursor(offset + limit) if offset == 0 else None), 42
 
     async def search_artists(self, query: str, *, limit: int = 30, offset: int = 0):
         return (
@@ -121,8 +122,12 @@ class FakeSoundCloud:
         payload["tracks"] = [fake_track("444")]
         return payload
 
-    async def chart_trending(self, *, limit: int = 20):
-        return [fake_track("555") for _ in range(min(limit, 2))]
+    async def chart_trending(self, *, limit: int = 20, offset: int = 0):
+        self.calls.append(("chart_trending", (limit, offset)))
+        if offset >= 4:
+            return [], None
+        page = [fake_track(str(5000 + offset + i)) for i in range(min(limit, 2))]
+        return page, encode_cursor(offset + limit)
 
     async def waveform(self, track_id: str):
         return {"peaks": [0.1, 0.5, 0.9]}
@@ -297,7 +302,7 @@ class TestCatalog:
         body = response.json()
         assert len(body["items"]) == 3
         assert body["items"][0]["id"] == "1000"
-        assert body["next_cursor"] == "cursor-2"
+        assert body["next_cursor"] == encode_cursor(3)
 
     def test_search_validation(self, client: TestClient, auth: dict[str, str]) -> None:
         assert client.get("/api/v1/search?q=lofi&type=bogus", headers=auth).status_code == 400
@@ -336,6 +341,40 @@ class TestCatalog:
         genres = client.get("/api/v1/genres").json()
         assert any(genre["slug"] == "lofi" for genre in genres)
         assert client.get("/api/v1/genres/unknown-genre", headers=auth).status_code == 404
+
+    def test_charts_paginate_with_cursor(self, client: TestClient, auth: dict[str, str]) -> None:
+        first = client.get("/api/v1/charts?limit=2", headers=auth).json()
+        assert [item["id"] for item in first["items"]] == ["5000", "5001"]
+        assert first["next_cursor"]
+
+        second = client.get(f"/api/v1/charts?limit=2&cursor={first['next_cursor']}", headers=auth).json()
+        assert [item["id"] for item in second["items"]] == ["5002", "5003"]
+        assert {item["id"] for item in first["items"]}.isdisjoint(item["id"] for item in second["items"])
+
+    def test_genre_paginates_with_cursor(self, client: TestClient, auth: dict[str, str]) -> None:
+        first = client.get("/api/v1/genres/lofi?limit=3", headers=auth).json()
+        assert len(first["items"]) == 3
+        assert first["next_cursor"]
+
+        second = client.get(f"/api/v1/genres/lofi?limit=3&cursor={first['next_cursor']}", headers=auth).json()
+        seen = {item["id"] for item in first["items"]}
+        assert all(item["id"] not in seen for item in second["items"])
+
+    def test_recommendations_prefer_seeds_and_drop_known_tracks(self, client: TestClient, auth: dict[str, str]) -> None:
+        body = client.get(
+            "/api/v1/recommendations?seeds=111&genres=lofi&exclude=1000&limit=6", headers=auth
+        ).json()
+        ids = [item["id"] for item in body["items"]]
+        assert ids[0] == "222"  # related to the seed outranks genre filler
+        assert "1000" not in ids  # the client already knows this one
+        assert "111" not in ids  # never recommend the seed back
+
+    def test_recommendations_ignore_junk_input_and_fall_back_to_charts(self, client: TestClient, auth: dict[str, str]) -> None:
+        body = client.get(
+            "/api/v1/recommendations?seeds=..%2Fetc&genres=not-a-genre&exclude=x&limit=4", headers=auth
+        ).json()
+        assert body["items"], "an empty shelf should fall back to the chart"
+        assert all(item["id"].isdigit() for item in body["items"])
 
     def test_resolve_issues_signed_url(self, client: TestClient, auth: dict[str, str]) -> None:
         body = client.get("/api/v1/resolve/111", headers=auth).json()

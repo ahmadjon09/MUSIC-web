@@ -2,7 +2,7 @@
 /** Artist page: header, bio, complete track list, and the original profile link. */
 import Base from '../../layouts/Base.astro';
 import Shelf from '../../components/Shelf.astro';
-import TrackRow from '../../components/TrackRow.astro';
+import InfiniteTrackList from '../../islands/InfiniteTrackList';
 import EmptyState from '../../components/EmptyState.astro';
 import { serverApi, ServerApiError } from '../../lib/server-api';
 import { breadcrumbNode, musicGroupNode } from '../../lib/seo';
@@ -24,7 +24,6 @@ try {
 const tracks = await serverApi.artistTracks(artist.id, 50);
 const items = tracks.items;
 const top = items.slice(0, 5);
-const contextIds = items.map((track) => track.id);
 const artistHref = `/artist/${artist.id}-${artist.permalink || 'artist'}`;
 
 const location = [artist.city, artist.country_code].filter(Boolean).join(', ');
@@ -155,21 +154,16 @@ const stats = [
       items.length > 0 ? (
         <section aria-labelledby="all-tracks" class="mt-2">
           <div class="mb-3 flex items-baseline justify-between">
-            <h2 id="all-tracks" class="text-[19px] font-semibold tracking-[-0.01em]">
-              All tracks <span class="text-[13px] font-normal text-ink-2 nums">({items.length})</span>
-            </h2>
+            <h2 id="all-tracks" class="text-[19px] font-semibold tracking-[-0.01em]">All tracks</h2>
           </div>
-          <ol class="overflow-hidden rounded-[12px] border border-line bg-surface-1">
-            {items.map((track, index) => (
-              <TrackRow
-                track={track}
-                index={index}
-                contextIds={contextIds}
-                contextLabel={`${artist.username} — all tracks`}
-                contextHref={artistHref}
-              />
-            ))}
-          </ol>
+          <InfiniteTrackList
+            client:visible
+            initialTracks={items}
+            initialCursor={tracks.next_cursor}
+            source={{ kind: 'artist', artistId: artist.id }}
+            contextLabel={`${artist.username} — all tracks`}
+            contextHref={artistHref}
+          />
         </section>
       ) : (
         <div class="mt-6">

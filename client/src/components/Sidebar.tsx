@@ -100,6 +100,7 @@ function NavList({
               <a
                 href={item.href}
                 onClick={onNavigate}
+                data-astro-prefetch="viewport"
                 aria-current={active ? 'page' : undefined}
                 aria-label={item.label}
                 className={`sidebar-link flex items-center gap-3 rounded-[9px] px-2.5 py-2 text-[13.5px] transition-colors ${

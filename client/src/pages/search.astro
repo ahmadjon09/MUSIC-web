@@ -9,7 +9,7 @@
  */
 import Base from '../layouts/Base.astro';
 import SearchField from '../islands/SearchField';
-import TrackRow from '../components/TrackRow.astro';
+import InfiniteTrackList from '../islands/InfiniteTrackList';
 import EmptyState from '../components/EmptyState.astro';
 import { serverApi } from '../lib/server-api';
 import { breadcrumbNode } from '../lib/seo';
@@ -34,7 +34,6 @@ const [trackResult, artistResult, playlistResult] = query
 const tracks = trackResult.items;
 const artists = artistResult.items as Artist[];
 const playlists = playlistResult.items as Playlist[];
-const contextIds = tracks.map((track) => track.id);
 
 const tabs = [
   { key: 'tracks', label: 'Tracks', count: tracks.length },
@@ -78,7 +77,7 @@ const queryHref = (nextType: string) =>
       <p class="mt-1.5 max-w-[64ch] text-[13px] leading-relaxed text-ink-1">
         {query
           ? `${total} ${total === 1 ? 'result' : 'results'} across tracks, artists and playlists.`
-          : 'The public SoundCloud catalogue: millions of independent uploads, mixes and edits. Try a genre, a mood, or an artist name.'}
+          : 'Everything public on SoundCloud: uploads, mixes, edits. Try a genre, a mood or an artist name.'}
       </p>
     </header>
 
@@ -156,17 +155,14 @@ const queryHref = (nextType: string) =>
           ) : (
             <>
               {type === 'tracks' && (
-                <ol class="overflow-hidden rounded-[12px] border border-line bg-surface-1">
-                  {tracks.map((track, index) => (
-                    <TrackRow
-                      track={track}
-                      index={index}
-                      contextIds={contextIds}
-                      contextLabel={`Search: ${query}`}
-                      contextHref={`/search?q=${encodeURIComponent(query)}`}
-                    />
-                  ))}
-                </ol>
+                <InfiniteTrackList
+                  client:visible
+                  initialTracks={tracks}
+                  initialCursor={trackResult.next_cursor}
+                  source={{ kind: 'search', query }}
+                  contextLabel={`Search: ${query}`}
+                  contextHref={`/search?q=${encodeURIComponent(query)}`}
+                />
               )}
 
               {type === 'artists' && (

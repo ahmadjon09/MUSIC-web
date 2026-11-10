@@ -27,6 +27,7 @@ const headingId = `shelf-${label.replace(/\W+/g, '-').toLowerCase()}`;
         {href && (
           <a
             href={href}
+            data-astro-prefetch="viewport"
             class="group inline-flex shrink-0 items-center gap-1 rounded text-[12.5px] text-ink-2 transition-colors hover:text-ink-0"
           >
             See all

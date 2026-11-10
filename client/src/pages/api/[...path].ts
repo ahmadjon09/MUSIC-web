@@ -14,6 +14,7 @@
  * never buffered in memory — a full track must not sit in the render worker.
  */
 import type { APIRoute } from 'astro';
+import { cacheControl, cacheRule } from '../../lib/cache-policy';
 
 export const prerender = false;
 
@@ -79,7 +80,13 @@ async function proxy({ request, params, url }: { request: Request; params: Recor
     if (!STRIP.has(name.toLowerCase())) out.set(name, value);
   }
   // Only the endpoints that opt into caching upstream may be cached here.
-  if (!out.has('cache-control')) out.set('cache-control', 'no-store');
+  // Catalogue reads get a real Cache-Control so the edge layer in
+  // src/middleware.ts is allowed to store them; everything session-bound stays
+  // `no-store`.
+  if (!out.has('cache-control')) {
+    const rule = cacheRule(method, new URL(target));
+    out.set('cache-control', rule ? cacheControl(rule) : 'no-store');
+  }
 
   return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 }

@@ -44,3 +44,23 @@ export function normalisePath(current: string): string {
   const path = current.split('?')[0]?.split('#')[0] ?? '/';
   return path.length > 1 ? path.replace(/\/+$/, '') : path || '/';
 }
+
+/** `/track/<id>-<slug>` — one place that decides what a track URL looks like. */
+export function trackPath(track: { id: string; title: string }): string {
+  return `/track/${track.id}-${slugify(track.title)}`;
+}
+
+/** `/artist/<id>-<permalink>`, falling back to a placeholder permalink. */
+export function artistPath(artist: { id: string; permalink?: string | null }): string {
+  return `/artist/${artist.id}-${artist.permalink || 'artist'}`;
+}
+
+export function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+}
