@@ -98,6 +98,14 @@ async def healthz(services: ServicesDep) -> HealthResponse:
     )
 
 
+@router.get("/status")
+async def public_status(services: ServicesDep) -> dict[str, Any]:
+    """Public health summary without infrastructure details."""
+    health = await healthz(services)
+    return {"status": health.status, "uptime_seconds": health.uptime_seconds,
+            "checked_at": time.time()}
+
+
 @router.get("/diagnostics/catalog", response_model=dict)
 async def catalog_diagnostics(services: ServicesDep, client: ClientDep) -> dict[str, Any]:
     """One call that answers "why am I seeing no tracks?".

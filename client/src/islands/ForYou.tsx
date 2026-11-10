@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLibrary } from '../stores/library';
 import { usePlayer } from '../stores/player';
+import { listeningSnapshot, readSnapshot, LISTENING_TTL } from '../lib/listening-cache';
 import { api } from '../lib/api';
 import { topGenres } from '../lib/genre';
 import { artistPath, trackPath } from '../lib/nav';
@@ -29,15 +30,9 @@ export default function ForYou() {
 
   const [tracks, setTracks] = useState<Track[]>([]);
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'empty'>('idle');
-  const lastSignature = useRef('');
-  const mounted = useRef(true);
 
   useEffect(() => {
-    mounted.current = true;
     useLibrary.getState().hydrate();
-    return () => {
-      mounted.current = false;
-    };
   }, []);
 
   const signals = useMemo(() => {
@@ -58,43 +53,40 @@ export default function ForYou() {
     return { seeds, genres, exclude };
   }, [liked, history, known]);
 
-  const signature = `${signals.seeds.join(',')}|${signals.genres.join(',')}`;
-
+  const signalsRef = useRef(signals);
+  signalsRef.current = signals;
+  const [refresh, setRefresh] = useState(0);
+  const [error, setError] = useState(false);
   useEffect(() => {
-    if (signals.seeds.length === 0 && signals.genres.length === 0) {
-      setStatus('empty');
-      return;
-    }
-    if (signature === lastSignature.current) return;
-    lastSignature.current = signature;
-
-    const controller = new AbortController();
-    setStatus('loading');
-    api
-      .recommendations(
-        { seeds: signals.seeds, genres: signals.genres, exclude: signals.exclude, limit: SHOW + 6 },
-        controller.signal,
-      )
-      .then((page) => {
-        if (!mounted.current) return;
-        setTracks(page.items.slice(0, SHOW));
-        setStatus(page.items.length > 0 ? 'ready' : 'empty');
-      })
-      .catch(() => {
-        if (mounted.current) setStatus(tracks.length > 0 ? 'ready' : 'empty');
-      });
-
-    return () => controller.abort();
-    // `tracks` is deliberately absent: it would re-run the fetch it fills in.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, signals.seeds, signals.genres, signals.exclude]);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      setStatus('loading');
+      setError(false);
+      try {
+        const picks = await listeningSnapshot('auralis.picks.v1', async () => {
+          const page = await api.recommendations({ ...signalsRef.current, limit: SHOW + 6 });
+          return page.items.slice(0, SHOW);
+        }, refresh > 0);
+        if (!active) return;
+        setTracks(picks);
+        setStatus('ready');
+        const snapshot = readSnapshot('auralis.picks.v1');
+        timer = setTimeout(load, Math.max(1000, (snapshot?.at ?? Date.now()) + LISTENING_TTL - Date.now()));
+      } catch {
+        if (active) { setError(true); setStatus('ready'); }
+      }
+    };
+    const initialLoad = setTimeout(load, 0);
+    return () => { active = false; clearTimeout(initialLoad); clearTimeout(timer); };
+  }, [refresh]);
 
   const playQueue = usePlayer((state) => state.playQueue);
   const toggle = usePlayer((state) => state.toggle);
   const currentId = usePlayer((state) => state.queue[state.index]?.id);
   const isPlaying = usePlayer((state) => state.isPlaying);
 
-  if (status === 'empty' || (status === 'ready' && tracks.length === 0)) return null;
+
 
   const reasons = signals.genres.length > 0 ? signals.genres.slice(0, 2).join(' and ') : null;
 
@@ -104,13 +96,15 @@ export default function ForYou() {
         <h2 id="for-you-heading" className="text-[19px] font-semibold tracking-[-0.01em]">
           Picked for you
         </h2>
-        <span className="text-[11.5px] text-ink-2">
+        <button type="button" disabled={status === 'loading'} onClick={() => setRefresh(value => value + 1)} className="flex min-h-11 items-center gap-2 rounded-lg px-3 text-xs text-ink-1 disabled:opacity-50"><Icon name="refresh" size={16} /> Refresh picks</button>
+        <span className="hidden text-[11.5px] text-ink-2 sm:block">
           {reasons ? `Because you keep playing ${reasons.replace(/-/g, ' ')}` : 'Based on your history'}
         </span>
       </div>
 
+      {error && <p role="status" className="mb-4 text-sm text-ink-2">Could not refresh picks. Your previous selection is unchanged. Try again.</p>}
       {status === 'loading' && tracks.length === 0 ? (
-        <ul className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6" aria-hidden="true">
+        <ul className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4" aria-hidden="true">
           {Array.from({ length: 6 }, (_, index) => (
             <li key={index} className="animate-pulse">
               <div className="mb-2.5 aspect-square rounded-[12px] bg-surface-2" />
@@ -119,11 +113,11 @@ export default function ForYou() {
           ))}
         </ul>
       ) : (
-        <ul className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+        <ul className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4">
           {tracks.map((track, index) => {
             const isCurrent = track.id === currentId;
             return (
-              <li key={track.id} className="group relative flex min-w-0 flex-col gap-2.5">
+              <li key={track.id} className="group relative flex w-40 shrink-0 snap-start flex-col gap-2.5 sm:w-48">
                 <div className="relative">
                   <a href={trackPath(track)} className="block overflow-hidden rounded-[12px]">
                     <img

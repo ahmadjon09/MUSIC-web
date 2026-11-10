@@ -8,8 +8,7 @@
  * Two shell rules this file has to respect:
  *  · on desktop the bar starts at the sidebar edge (`lg:left-[var(--sidebar-w)]`),
  *    otherwise it covers the sidebar's status and legal footer;
- *  · it only ever occupies [0, --player-h] at the bottom, because the tab bar,
- *    the queue drawer and the lyric sheet all sit above that line.
+ *  · on phones the player sits above --tab-h; drawers reserve both bars.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -210,6 +209,12 @@ export default function PlayerBar() {
   const [showLyrics, setShowLyrics] = useState(false);
   const [showSpeed, setShowSpeed] = useState(false);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  useEffect(() => {
+    const revealPage = () => setFullPlayerOpen(false);
+    document.addEventListener('astro:page-load', revealPage);
+    return () => document.removeEventListener('astro:page-load', revealPage);
+  }, []);
+
   const [announcement, setAnnouncement] = useState('');
   const [marquee, setMarquee] = useState(false);
   const titleRef = useRef<HTMLSpanElement | null>(null);
@@ -380,7 +385,7 @@ export default function PlayerBar() {
   return (
     <>
       <div
-        className="fixed inset-x-0 bottom-0 z-[var(--z-player)] border-t border-line bg-surface-1/95 backdrop-blur-md transition-[left] duration-200 ease-[var(--ease-out-quint)] motion-reduce:transition-none lg:left-[var(--sidebar-w)]"
+        className="fixed inset-x-0 bottom-[var(--tab-h)] z-[var(--z-player)] border-t border-line bg-surface-1/95 backdrop-blur-md transition-[left] duration-200 ease-[var(--ease-out-quint)] motion-reduce:transition-none lg:left-[var(--sidebar-w)]"
         role="region"
         aria-label="Player"
       >
@@ -536,7 +541,7 @@ export default function PlayerBar() {
         </div>
 
         {/* ── Mobile mini-player ──────────────────────────────────────── */}
-        <div className="flex h-16 items-center gap-2 px-2 pb-[env(safe-area-inset-bottom,0px)] lg:hidden">
+        <div className="flex h-16 items-center gap-2 px-2 lg:hidden">
           <button
             type="button"
             className="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] p-1 text-left transition-colors active:bg-surface-2"

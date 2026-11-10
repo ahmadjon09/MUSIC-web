@@ -93,8 +93,8 @@
 @media (max-width: 1023px) {
   :root {
     --topbar-h: 56px;
-    --tab-h: 56px;
-    --player-h: calc(64px + env(safe-area-inset-bottom, 0px));
+    --tab-h: calc(60px + env(safe-area-inset-bottom, 0px));
+    --player-h: 64px;
     /* The rail is an off-canvas drawer below lg; main carries no margin. */
     --sidebar-w: 0px;
   }
@@ -140,22 +140,6 @@ time,
 .tabular {
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
-}
-
-/* Sprite icons used as <svg><use href="#a-…"/></svg>.
-   The presentation attributes live on the sprite's root <svg> in Icons.astro,
-   which the shadow tree of <use> does not inherit — so inline usages rendered
-   as solid black silhouettes (invisible on the dark surfaces). Setting the
-   geometry on <use> itself inherits into the symbol, and filled glyphs
-   (play/pause/prev/next/hearts) still override it on their own paths.
-   Icon.tsx sets stroke-width on the outer <svg>, so it is excluded here and
-   keeps honouring its `strokeWidth` prop. */
-svg:not([stroke-width]) use {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* Focus: visible, brand-coloured, never removed. */
@@ -556,4 +540,17 @@ a:active .auralis-icon {
     --color-line: rgba(255, 244, 224, 0.24);
     --color-line-strong: rgba(255, 244, 224, 0.42);
   }
+}
+
+@media (pointer: coarse) {
+  button, a[role="button"] { min-height: 44px; }
+  input[type="search"], input[type="text"] { font-size: 16px; }
+}
+
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 600px) {
+  :root { --topbar-h: 48px; --tab-h: calc(60px + env(safe-area-inset-bottom, 0px)); --player-h: 64px; --sidebar-w: 0px; }
+  .lg\:hidden { display: flex !important; }
+  .rail, [aria-label="Player"] > .hidden.lg\:flex { display: none !important; }
+  main { margin-left: 0 !important; padding-top: var(--topbar-h) !important; }
+  nav[aria-label="Main"] { display: block !important; }
 }

@@ -1,4 +1,5 @@
 ---
+import { Icon } from "../islands/Icon";
 /**
  * Art-forward card: square artwork, a play button that rises on hover/focus,
  * and exactly the metadata that helps someone decide to press play.
@@ -88,9 +89,7 @@ function slugOf(title: string): string {
       class="mt-1 flex items-center gap-1.5 text-[11.5px] text-ink-2 nums"
       aria-label={`${formatCount(track.playback_count)} plays, ${formatDuration(track.duration_ms)}`}
     >
-      <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true" class="shrink-0">
-        <use href="#a-headphones"></use>
-      </svg>
+      <Icon name="headphones" size={11} className="shrink-0" />
       {formatCount(track.playback_count)}
       <span aria-hidden="true">·</span>
       {formatDuration(track.duration_ms)}

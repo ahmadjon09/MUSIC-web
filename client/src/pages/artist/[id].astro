@@ -1,4 +1,5 @@
 ---
+import { Icon } from "../../islands/Icon";
 /** Artist page: header, bio, complete track list, and the original profile link. */
 import Base from '../../layouts/Base.astro';
 import Shelf from '../../components/Shelf.astro';
@@ -50,6 +51,7 @@ const stats = [
 ---
 
 <Base
+  bodyClass="artist-page"
   title={`${artist.username} — tracks, playlists and mixes`}
   description={description}
   canonicalPath={artistHref}
@@ -89,7 +91,7 @@ const stats = [
           />
         ) : (
           <div class="grid h-[112px] w-[112px] place-items-center rounded-full border-4 border-surface-0 bg-surface-3 text-ink-2 sm:h-[152px] sm:w-[152px]">
-            <svg width="40" height="40" aria-hidden="true"><use href="#a-mic" /></svg>
+            <Icon name="mic" size={40} />
           </div>
         )
       }
@@ -101,7 +103,7 @@ const stats = [
           {
             artist.verified && (
               <span class="shrink-0 text-accent" title="Verified on SoundCloud">
-                <svg width="17" height="17" aria-hidden="true"><use href="#a-check" /></svg>
+                <Icon name="check" size={17} />
               </span>
             )
           }
@@ -130,7 +132,7 @@ const stats = [
         rel="noopener noreferrer nofollow"
         class="mb-1 inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-[12.5px] text-ink-1 transition hover:border-line-strong hover:text-ink-0"
       >
-        SoundCloud profile <svg width="12" height="12" aria-hidden="true"><use href="#a-external" /></svg>
+        SoundCloud profile <Icon name="external" size={12} />
       </a>
     </div>
 

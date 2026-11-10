@@ -1,4 +1,5 @@
 ---
+import { Icon } from "../islands/Icon";
 /** The design system, rendered from the same tokens the app uses. */
 import Base from '../layouts/Base.astro';
 
@@ -118,10 +119,10 @@ const radii: [string, string, string][] = [
       <h2 class="mb-3 text-[15px] font-semibold">Controls</h2>
       <div class="flex flex-wrap items-center gap-2.5 rounded-[12px] border border-line bg-surface-1 p-4">
         <button type="button" class="inline-flex h-10 items-center gap-2 rounded-full bg-accent px-4 text-[13px] font-semibold text-[var(--color-accent-ink)]">
-          <svg width="14" height="14" aria-hidden="true"><use href="#a-play" /></svg> Primary
+          <Icon name="play" size={14} /> Primary
         </button>
         <button type="button" class="inline-flex h-10 items-center gap-2 rounded-full border border-line px-4 text-[13px] text-ink-1">
-          <svg width="14" height="14" aria-hidden="true"><use href="#a-queue-add" /></svg> Secondary
+          <Icon name="queue-add" size={14} /> Secondary
         </button>
         <button type="button" class="inline-flex h-10 items-center gap-2 rounded-full px-3 text-[13px] text-ink-2">
           Tertiary

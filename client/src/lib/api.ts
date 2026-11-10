@@ -1,3 +1,4 @@
+import { listeningSnapshot } from './listening-cache';
 /**
  * API client: one place that knows about sessions, signed stream URLs,
  * retries, cancellation and the error envelope.
@@ -288,7 +289,7 @@ export const api = {
   suggestions: (q: string, signal?: AbortSignal) =>
     apiGet<{ tracks: Track[]; artists: Artist[] }>(`/api/v1/search/suggest?q=${encodeURIComponent(q)}`, { signal }),
 
-  track: (id: string) => apiGet<{ track: Track }>(`/api/v1/tracks/${id}`),
+  track: (id: string) => listeningSnapshot(`auralis.track.${id}`, () => apiGet<{ track: Track }>(`/api/v1/tracks/${id}`)),
   related: (id: string, limit = 12) => apiGet<TrackList>(`/api/v1/tracks/${id}/related?limit=${limit}`),
   waveform: (id: string) => apiGet<{ peaks: number[] }>(`/api/v1/tracks/${id}/waveform`),
 
