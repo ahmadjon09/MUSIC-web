@@ -76,3 +76,49 @@ Instrument Sans is fetched at build time and self-hosted as a variable WOFF2 sub
 ## D15 — Error model
 
 Single shape `{error:{code,message}}` with HTTP status as the primary signal; `Retry-After` on 429/503. Codes are stable strings (`session_expired`, `rate_limited`, `track_unavailable`, `drm_protected`, `upstream_timeout`, `not_found`, `invalid_request`, `forbidden_origin`) so the client can react without string matching on messages.
+
+## D16 — Public pages are edge-cached, session-bound responses never are
+
+The site was slow for a boring reason: every navigation ran a full SSR pass and
+four or five upstream calls against a Space that is slow cold and rate-limited
+warm. `client/src/middleware.ts` now stores public HTML and catalogue GETs in the
+Worker's colo cache, and `client/src/lib/server-api.ts` memoises reads per
+isolate.
+The boundary is drawn in one file, `client/src/lib/cache-policy.ts`: session,
+resolve, stream, prefetch, recognize, metrics and diagnostics are never stored,
+because their bodies either carry a signed value or describe one listener. Pages
+carry no per-user content at all (the library lives in `localStorage`), which is
+what makes caching HTML safe here.
+**Cost:** a chart can be up to 60 s stale. That is the right trade for a list that
+is already "a snapshot rather than a fixed list".
+
+## D17 — One Worker, and preview URLs are off
+
+A Worker per branch, per preview or per experiment is how a Cloudflare account
+fills with dead scripts. `client/wrangler.jsonc` pins a single name, sets
+`preview_urls: false`, and the local preview runs `wrangler dev --local` so testing
+never registers anything in the account. `scripts/cloudflare_workers_cleanup.sh`
+exists for accounts that already accumulated copies; it only deletes scripts
+matching `auralis-` that are not the kept one.
+`placement: smart` is set because the Worker's slowest step is an upstream call,
+not its own CPU.
+
+## D18 — Pagination is the API's job; the client only appends
+
+`/charts` and `/genres/{slug}` used to return a fixed page with no cursor, so
+"infinite scroll" could only have been faked by refetching the same rows.
+Both endpoints now take `cursor`, and `/recommendations` was added for the
+interest-based shelf. The cursor format is unchanged (`base64({"o": offset})`), so
+old clients keep working.
+Client side, `mergeTracks` dedupes by id: SoundCloud does repeat tracks across
+pages, and an offset-only loop would show them twice.
+
+## D19 — Recommendations are computed server-side from client-owned signals
+
+The library is local, so only the browser knows what a listener plays. It sends up
+to four seed track ids, three genre slugs and an exclusion list; the server turns
+that into one ranked list (seed-derived tracks weigh more than genre-derived ones,
+engagement breaks ties) in a single request, memoised for 180 s.
+Two reasons not to do it in the browser: it would be four to six upstream calls
+per home page, and ranking in the client leaks the whole candidate set into the
+page. A listener with no history gets the chart, never an empty shelf.
