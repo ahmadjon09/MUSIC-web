@@ -4,12 +4,13 @@ import Base from '../../layouts/Base.astro';
 import PageHeader from '../../components/PageHeader.astro';
 import Shelf from '../../components/Shelf.astro';
 import EmptyState from '../../components/EmptyState.astro';
+import InfiniteTrackList from '../../islands/InfiniteTrackList';
 import { serverApi } from '../../lib/server-api';
 import { breadcrumbNode, collectionPageNode } from '../../lib/seo';
 import type { Genre } from '../../lib/types';
 
 const { slug = '' } = Astro.params;
-const [genres, result] = await Promise.all([serverApi.genres(), serverApi.genre(slug, 40)]);
+const [genres, result] = await Promise.all([serverApi.genres(), serverApi.genre(slug, 24)]);
 const genre = (genres as Genre[]).find((item) => item.slug === slug);
 
 if (!genre) {
@@ -72,9 +73,20 @@ const jsonLd = [
       ) : (
         <>
           <Shelf title={`Top ${Math.min(12, items.length)} in ${genre.name}`} tracks={items.slice(0, 12)} label={`${genre.name} — top`} ranked={true} eager={true} />
-          {items.length > 12 && (
-            <Shelf title="More in this genre" tracks={items.slice(12)} label={`${genre.name} — more`} />
-          )}
+          <section aria-labelledby="more-heading" class="mt-2">
+            <h2 id="more-heading" class="mb-3 text-[19px] font-semibold tracking-[-0.01em]">
+              More in {genre.name}
+            </h2>
+            <InfiniteTrackList
+              client:visible
+              initialTracks={items.slice(12)}
+              initialCursor={result.next_cursor}
+              source={{ kind: 'genre', slug: genre.slug }}
+              contextLabel={`${genre.name} — more`}
+              contextHref={`/genre/${genre.slug}`}
+              startIndex={12}
+            />
+          </section>
         </>
       )
     }

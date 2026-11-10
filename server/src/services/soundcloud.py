@@ -448,18 +448,19 @@ class SoundCloudClient:
     async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
         return self.playlist(await self.api(f"playlists/{playlist_id}"), include_tracks=True)
 
-    async def chart_trending(self, *, limit: int = 20) -> list[dict[str, Any]]:
-        """Trending chart, with a search fallback.
+    async def chart_trending(self, *, limit: int = 20, offset: int = 0) -> tuple[list[dict[str, Any]], str | None]:
+        """Trending chart page, with a search fallback.
 
         ``charts`` is an undocumented endpoint: it has returned empty collections
         (and, historically, 404) for whole days while search stayed healthy. An
         empty homepage is indistinguishable from a broken deployment, so when the
-        chart yields nothing the same list is rebuilt from a broad search and the
+        chart yields nothing the first page is rebuilt from a broad search and the
         substitution is logged once per call.
         """
+        page = min(limit, 50)
         out: list[dict[str, Any]] = []
         try:
-            data = await self.api("charts", {"kind": "trending", "limit": min(limit, 50)})
+            data = await self.api("charts", {"kind": "trending", "limit": page, "offset": offset})
             for entry in (data.get("collection") or []) if isinstance(data, dict) else []:
                 track = entry.get("track") if isinstance(entry, dict) else None
                 if track:
@@ -471,14 +472,17 @@ class SoundCloudClient:
             )
         items = self._listable(out)
         if items:
-            return items
-        fallback, _cursor = await self.search_tracks("music", limit=min(limit, 50))
+            # A short page means upstream had nothing more to give.
+            return items, (encode_cursor(offset + page) if len(items) >= page else None)
+        if offset:
+            return [], None
+        fallback, _cursor = await self.search_tracks("music", limit=page)
         if fallback:
             log.info(
                 "charts empty — serving search-derived trending list",
                 extra={"extra_fields": {"n": len(fallback)}},
             )
-        return fallback
+        return fallback, (encode_cursor(page) if len(fallback) >= page else None)
 
     # ------------------------------------------------------------------ resolve
     async def _resolve_via_api(self, track_id: str) -> dict[str, Any] | None:
@@ -666,14 +670,19 @@ def _split_tags(tag_list: Any) -> list[str]:
     return seen[:12]
 
 
+def encode_cursor(offset: int) -> str:
+    """Opaque cursor for endpoints that paginate by a plain offset."""
+    raw = json.dumps({"o": max(0, int(offset))}, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
 def _cursor_from_next(next_href: str | None, fallback_offset: int) -> str | None:
     """Turn api-v2's next_href into an opaque, client-safe cursor."""
     if not next_href:
         return None
     match = re.search(r"[?&]offset=(\d+)", next_href)
     offset = int(match.group(1)) if match else fallback_offset
-    raw = json.dumps({"o": offset}, separators=(",", ":")).encode()
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    return encode_cursor(offset)
 
 
 def decode_cursor(cursor: str | None) -> int:

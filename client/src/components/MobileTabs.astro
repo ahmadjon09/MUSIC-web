@@ -25,6 +25,7 @@ const path = normalisePath(current);
           <li class="h-full">
             <a
               href={tab.href}
+              data-astro-prefetch="viewport"
               aria-current={active ? 'page' : undefined}
               class:list={[
                 'relative flex h-full flex-col items-center justify-center gap-0.5 transition-colors duration-150 active:bg-surface-2',

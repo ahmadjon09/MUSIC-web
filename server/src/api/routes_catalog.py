@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import time
 from typing import Annotated, Any, Awaitable, Callable
 
 from fastapi import APIRouter, Depends, Query
 
-from ..core.errors import InvalidRequest, NotFound
+from ..core.errors import InvalidRequest, NotFound, UpstreamError, UpstreamTimeout
 from ..models.schemas import (
     Artist,
     ArtistList,
@@ -21,7 +22,7 @@ from ..models.schemas import (
     TrackPage,
     TrackList,
 )
-from ..services.soundcloud import SoundCloudClient, decode_cursor, validate_id
+from ..services.soundcloud import SoundCloudClient, decode_cursor, encode_cursor, validate_id
 from .deps import ClientDep, ServicesDep, require_origin_header
 
 log = logging.getLogger("auralis.catalog")
@@ -259,15 +260,17 @@ async def playlist_detail(services: ServicesDep, client: ClientDep, playlist_id:
 async def charts(
     services: ServicesDep, client: ClientDep,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    cursor: str | None = None,
 ) -> TrackList:
     services.search_limiter.check(client.session.sid, cost=0.5)
+    offset = decode_cursor(cursor)
     cache = cache_for("charts", 300)
 
-    async def run() -> list[dict[str, Any]]:
-        return await services.soundcloud.chart_trending(limit=limit)
+    async def run() -> tuple[list[dict[str, Any]], str | None]:
+        return await services.soundcloud.chart_trending(limit=limit, offset=offset)
 
-    items = await cache.through(_key("trending", limit), run)
-    return TrackList(items=[Track(**i) for i in items])
+    items, next_cursor = await cache.through(_key("trending", limit, offset), run)
+    return TrackList(items=[Track(**i) for i in items], next_cursor=next_cursor)
 
 
 GENRES: tuple[dict[str, str], ...] = (
@@ -318,18 +321,129 @@ async def genre_list() -> list[dict[str, str]]:
 async def genre_tracks(
     services: ServicesDep, client: ClientDep, slug: str,
     limit: Annotated[int, Query(ge=1, le=50)] = 24,
+    cursor: str | None = None,
 ) -> TrackList:
     services.search_limiter.check(client.session.sid, cost=0.5)
     genre = genre_by_slug(slug)
+    offset = decode_cursor(cursor)
     cache = cache_for("genre", 600)
 
-    async def run() -> list[dict[str, Any]]:
-        raw, _cursor, _total = await services.soundcloud.search_tracks(genre["query"], limit=50)
+    async def run() -> tuple[list[dict[str, Any]], str | None]:
+        raw, _cursor, _total = await services.soundcloud.search_tracks(
+            genre["query"], limit=min(limit, 50), offset=offset
+        )
         playable = [t for t in raw if t.get("playable", True)]
         playable.sort(key=_engagement_score, reverse=True)
-        return playable[:limit]
+        # The offset advances by the requested page size, not by how many rows
+        # survived the playable filter: the upstream index is what the cursor
+        # means, and re-deriving it from a filtered count would repeat rows.
+        next_cursor = encode_cursor(offset + min(limit, 50)) if len(raw) >= min(limit, 50) else None
+        return playable, next_cursor
 
-    items = await cache.through(_key(slug, limit), run)
+    items, next_cursor = await cache.through(_key(slug, limit, offset), run)
+    return TrackList(items=[Track(**i) for i in items], next_cursor=next_cursor)
+
+
+# --------------------------------------------------------------------------- #
+# recommendations
+# --------------------------------------------------------------------------- #
+_SEED_LIMIT = 4
+_GENRE_LIMIT = 3
+_EXCLUDE_LIMIT = 120
+_TRACK_ID = re.compile(r"\d{1,20}")
+
+
+def _parse_ids(raw: str, cap: int) -> list[str]:
+    """Comma-separated SoundCloud ids, order preserved, duplicates dropped."""
+    out: list[str] = []
+    for part in (raw or "").split(","):
+        candidate = part.strip()
+        if _TRACK_ID.fullmatch(candidate) and candidate not in out:
+            out.append(candidate)
+    return out[:cap]
+
+
+def _parse_genres(raw: str, cap: int = _GENRE_LIMIT) -> list[str]:
+    known = {genre["slug"] for genre in GENRES}
+    out: list[str] = []
+    for part in (raw or "").split(","):
+        candidate = part.strip().lower()
+        if candidate in known and candidate not in out:
+            out.append(candidate)
+    return out[:cap]
+
+
+@router.get("/recommendations", response_model=TrackList)
+async def recommendations(
+    services: ServicesDep,
+    client: ClientDep,
+    seeds: Annotated[str, Query(max_length=200)] = "",
+    genres: Annotated[str, Query(max_length=120)] = "",
+    exclude: Annotated[str, Query(max_length=2400)] = "",
+    limit: Annotated[int, Query(ge=1, le=50)] = 24,
+) -> TrackList:
+    """Tracks picked from what this listener actually plays.
+
+    The client owns the library (local likes and history), so it sends a few
+    seed ids and genre slugs; the server turns them into one ranked list. Two
+    signals: tracks related to a seed the listener finished, and tracks from the
+    genres they keep returning to. Seeds weigh more than genres, engagement
+    breaks ties, and anything already known is filtered out here rather than in
+    the browser — that keeps the payload small and the ranking honest.
+    """
+    services.search_limiter.check(client.session.sid, cost=1.0)
+    seed_ids = _parse_ids(seeds, _SEED_LIMIT)
+    genre_slugs = _parse_genres(genres)
+    excluded = set(_parse_ids(exclude, _EXCLUDE_LIMIT))
+    cache = cache_for("recommendations", 180)
+
+    async def run() -> list[dict[str, Any]]:
+        seed_set = set(seed_ids)
+
+        async def from_seed(seed: str) -> list[tuple[dict[str, Any], float]]:
+            try:
+                items, _cursor = await services.soundcloud.related(seed, limit=limit)
+            except (NotFound, UpstreamError, UpstreamTimeout):
+                return []
+            return [(item, 1.0) for item in items]
+
+        async def from_genre(slug: str) -> list[tuple[dict[str, Any], float]]:
+            try:
+                items, _cursor, _total = await services.soundcloud.search_tracks(
+                    genre_by_slug(slug)["query"], limit=limit
+                )
+            except (NotFound, UpstreamError, UpstreamTimeout):
+                return []
+            return [(item, 0.55) for item in items]
+
+        groups = await asyncio.gather(
+            *(from_seed(seed) for seed in seed_ids),
+            *(from_genre(slug) for slug in genre_slugs),
+            return_exceptions=True,
+        )
+
+        best: dict[str, tuple[float, dict[str, Any]]] = {}
+        for group in groups:
+            if isinstance(group, BaseException):
+                continue
+            for track, weight in group:
+                track_id = str(track.get("id") or "")
+                if not track_id or track_id in excluded or track_id in seed_set:
+                    continue
+                score = weight * 10_000 + _engagement_score(track)
+                seen = best.get(track_id)
+                if seen is None or score > seen[0]:
+                    best[track_id] = (score, track)
+
+        ranked = [track for _score, track in sorted(best.values(), key=lambda pair: pair[0], reverse=True)]
+        if ranked:
+            return ranked[:limit]
+        # A brand-new listener has no seeds yet. Falling back to the chart beats
+        # returning an empty shelf that looks like a broken page.
+        fallback, _cursor = await services.soundcloud.chart_trending(limit=limit)
+        return fallback
+
+    items = await cache.through(_key("recs", tuple(seed_ids), tuple(genre_slugs), len(excluded), limit), run)
     return TrackList(items=[Track(**i) for i in items])
 
 

@@ -14,7 +14,8 @@
     "test:e2e": "playwright test",
     "postinstall": "node -e 'const fs=require(\"fs\"); const p=\"node_modules/astro/bin/astro.mjs\"; if(fs.existsSync(p)){let c=fs.readFileSync(p,\"utf8\"); c=c.replace(/IS_STACKBLITZ \\? \\x27>=22\\.22\\.0\\x27 : \\x27>=22\\.23\\.4\\x27/, \"\\x27>=22\\.22\\.0\\x27\"); fs.writeFileSync(p, c);}'",
     "deploy:cf": "npm run build:cf && wrangler deploy -c dist/server/wrangler.json",
-    "preview:cf": "npm run build:cf && wrangler dev -c dist/server/wrangler.json"
+    "preview:cf": "npm run build:cf && wrangler dev -c dist/server/wrangler.json --local",
+    "check:cf": "npx wrangler deploy -c dist/server/wrangler.json --dry-run --outdir /tmp/cf-dryrun"
   },
   "dependencies": {
     "@astrojs/node": "11.1.11",

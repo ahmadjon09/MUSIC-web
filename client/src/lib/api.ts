@@ -243,6 +243,28 @@ export function absoluteStreamUrl(path: string): string {
 }
 
 /* ------------------------------------------------------------------ endpoints */
+ 
+/** `&cursor=…` or nothing, encoded once so a base64 cursor survives the URL. */
+function cursorOf(cursor?: string | null): string {
+  return cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
+}
+
+// The genre list is a constant in the API; a tab that stays open all evening
+// should not keep re-fetching it.
+const GENRE_TTL_MS = 10 * 60_000;
+let genreCache: { at: number; value: Promise<Genre[]> } | null = null;
+
+function cachedGenres(): Promise<Genre[]> {
+  const now = Date.now();
+  if (genreCache && now - genreCache.at < GENRE_TTL_MS) return genreCache.value;
+  const value = apiGet<Genre[]>('/api/v1/genres');
+  genreCache = { at: now, value };
+  value.catch(() => {
+    genreCache = null;
+  });
+  return value;
+}
+
 
 export const api = {
   health: () => apiGet<Health>('/api/v1/healthz'),
@@ -276,9 +298,31 @@ export const api = {
 
   playlist: (id: string) => apiGet<Playlist>(`/api/v1/playlists/${id}`),
 
-  charts: (limit = 20) => apiGet<TrackList>(`/api/v1/charts?limit=${limit}`),
-  genres: () => apiGet<Genre[]>('/api/v1/genres'),
-  genre: (slug: string, limit = 24) => apiGet<TrackList>(`/api/v1/genres/${slug}?limit=${limit}`),
+  charts: (limit = 20, cursor?: string | null) =>
+    apiGet<TrackList>(`/api/v1/charts?limit=${limit}${cursorOf(cursor)}`),
+
+  genres: () => cachedGenres(),
+  genre: (slug: string, limit = 24, cursor?: string | null) =>
+    apiGet<TrackList>(`/api/v1/genres/${slug}?limit=${limit}${cursorOf(cursor)}`),
+
+  /**
+   * Interest-based picks. Seeds are track ids the listener finished, `genres`
+   * are the slugs they keep coming back to, `exclude` is everything the library
+   * already knows — the server filters it out so the payload stays small.
+   */
+  recommendations: (
+    input: { seeds?: string[]; genres?: string[]; exclude?: string[]; limit?: number },
+    signal?: AbortSignal,
+  ) => {
+    const seeds = (input.seeds ?? []).slice(0, 4).join(',');
+    const genres = (input.genres ?? []).slice(0, 3).join(',');
+    const exclude = (input.exclude ?? []).slice(0, 120).join(',');
+    const limit = input.limit ?? 24;
+    return apiGet<TrackList>(
+      `/api/v1/recommendations?seeds=${encodeURIComponent(seeds)}&genres=${encodeURIComponent(genres)}&exclude=${encodeURIComponent(exclude)}&limit=${limit}`,
+      { signal },
+    );
+  },
 
   resolve: (id: string) => apiGet<StreamTicket>(`/api/v1/resolve/${id}`),
   prefetch: (id: string) => apiPost<{ status: string }>(`/api/v1/prefetch/${id}`).catch(() => ({ status: 'skipped' })),
