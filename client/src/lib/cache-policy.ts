@@ -25,6 +25,7 @@ const IGNORED_PARAMS = new Set(['fbclid', 'gclid', 'ref', 'source']);
 /** Endpoints whose body is per-session, signed, or a one-shot write. */
 const UNCACHEABLE_API = [
   '/api/v1/session',
+  '/api/v1/status',
   '/api/v1/resolve/',
   '/api/v1/prefetch/',
   '/api/v1/stream/',
@@ -77,6 +78,7 @@ export function cacheRule(method: string, url: URL): CacheRule | null {
     const match = API_RULES.find((entry) => path.startsWith(entry.prefix));
     return match ? match.rule : null;
   }
+  if (path === '/status') return null;
   if (STATIC_PAGES.has(path)) return STATIC_PAGE_RULE;
   return DEFAULT_PAGE_RULE;
 }

@@ -1,4 +1,5 @@
 ---
+import { Icon } from "../islands/Icon";
 /**
  * Search results. The query lives in the URL, so every result set is a real,
  * shareable, indexable page — no client-side-only rendering.
@@ -91,7 +92,7 @@ const queryHref = (nextType: string) =>
             class="group rounded-[14px] border border-line bg-surface-1 p-4 transition-colors hover:border-line-strong hover:bg-surface-2"
           >
             <span class="flex items-center gap-2 text-[13.5px] font-medium text-ink-0 group-hover:text-accent">
-              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-charts" /></svg>
+              <Icon name="charts" size={15} />
               Charts
             </span>
             <span class="mt-1.5 block text-[12.5px] leading-relaxed text-ink-2">
@@ -103,7 +104,7 @@ const queryHref = (nextType: string) =>
             class="group rounded-[14px] border border-line bg-surface-1 p-4 transition-colors hover:border-line-strong hover:bg-surface-2"
           >
             <span class="flex items-center gap-2 text-[13.5px] font-medium text-ink-0 group-hover:text-accent">
-              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-spark" /></svg>
+              <Icon name="spark" size={15} />
               Genres
             </span>
             <span class="mt-1.5 block text-[12.5px] leading-relaxed text-ink-2">
@@ -115,7 +116,7 @@ const queryHref = (nextType: string) =>
             class="group rounded-[14px] border border-line bg-surface-1 p-4 transition-colors hover:border-line-strong hover:bg-surface-2"
           >
             <span class="flex items-center gap-2 text-[13.5px] font-medium text-ink-0 group-hover:text-accent">
-              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#a-mic" /></svg>
+              <Icon name="mic" size={15} />
               Identify a song
             </span>
             <span class="mt-1.5 block text-[12.5px] leading-relaxed text-ink-2">

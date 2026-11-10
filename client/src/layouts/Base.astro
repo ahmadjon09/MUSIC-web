@@ -12,7 +12,6 @@
  */
 import '../styles/global.css';
 import { ClientRouter } from 'astro:transitions';
-import Icons from '../components/Icons.astro';
 import Sidebar from '../components/Sidebar';
 import PlayerBar from '../islands/PlayerBar';
 import MobileTabs from '../components/MobileTabs.astro';
@@ -121,7 +120,6 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
       class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2 focus:text-[13px] focus:font-semibold focus:text-[var(--color-accent-ink)]"
     >Skip to content</a>
 
-    <Icons size={22} />
 
     <div class="flex min-h-dvh">
       <Sidebar current={canonicalPathOnly} client:load />
@@ -142,7 +140,7 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
       <p>
         Auralis streams audio from SoundCloud for personal listening. All tracks belong to their creators —
         every track page links back to the original upload.
-        <a href="/privacy">Privacy</a>, <a href="/terms">Terms</a>, <a href="/dmca">DMCA</a>.
+        <a href="/status">Server status</a>, <a href="/privacy">Privacy</a>, <a href="/terms">Terms</a>, <a href="/dmca">DMCA</a>.
       </p>
     </footer>
   </body>

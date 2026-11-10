@@ -128,7 +128,8 @@ export function previousIndex(state: Pick<PlayerState, 'queue' | 'index' | 'repe
 
 export function persistable(state: PlayerState): string {
   return JSON.stringify({
-    queue: state.queue.map((track) => track.id),
+    queue: state.queue,
+    savedAt: Date.now(),
     index: state.index,
     volume: state.volume,
     muted: state.muted,
@@ -366,7 +367,12 @@ const rawStore = create<PlayerStore>()((set, get) => ({
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<PlayerState> & { queue?: unknown };
+      const snapshot = parsed as unknown as { savedAt?: number; queue?: Track[]; index?: number };
+      const queue = snapshot.savedAt && Date.now() - snapshot.savedAt < 8 * 60 * 60 * 1000 && Array.isArray(snapshot.queue)
+        ? snapshot.queue.filter(t => t && typeof t.id === 'string' && t.artist && t.artwork) : [];
       set({
+        queue,
+        index: Math.min(Math.max(0, snapshot.index ?? 0), Math.max(0, queue.length - 1)),
         volume: typeof parsed.volume === 'number' ? parsed.volume : initial.volume,
         muted: Boolean(parsed.muted),
         repeat: (parsed.repeat as RepeatMode) ?? 'off',

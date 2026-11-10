@@ -61,18 +61,7 @@ function Wordmark({ compact = false }: { compact?: boolean }) {
       aria-label="Auralis home"
     >
       <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-accent text-[var(--color-accent-ink)]">
-        <svg
-          width="17"
-          height="17"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          aria-hidden="true"
-        >
-          <path d="M4 14v-4M8.5 17V7M13 20V4M17.5 16V8M22 13v-2" />
-        </svg>
+        <Icon name="waveform" size={17} />
       </span>
       {!compact && (
         <span className="truncate text-[16px] font-semibold tracking-[-0.01em]">Auralis</span>
@@ -197,6 +186,7 @@ function StatusRow({ status }: { status: ApiStatus }) {
 function LegalLinks({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav aria-label="Legal" className="sidebar-legal flex flex-wrap gap-x-3 gap-y-1">
+      <a href="/status">Server status</a>
       {legalNav.map((item) => (
         <a
           key={item.href}

@@ -23,17 +23,19 @@ import LegalPage from '../components/LegalPage.astro';
 
   <h2>What stays in your browser</h2>
   <ul>
-    <li><strong>Likes, playlists and listening history</strong> — localStorage, key <code class="text-[12px]">auralis.library.v1</code>. Never transmitted. Delete it any time from the library page or by clearing site data.</li>
+    <li><strong>Likes, playlists and listening history</strong> — localStorage, key <code class="text-[12px]">auralis.library.v1</code>. Selected track IDs and genres are sent to request recommendations, not your full library. Delete it any time from the library page or by clearing site data.</li>
     <li><strong>Recent searches</strong> — localStorage, key <code class="text-[12px]">auralis.recentSearches.v1</code>. Also local only.</li>
     <li><strong>Playback preferences</strong> — volume, repeat and shuffle mode, persisted so the player does not reset.</li>
   </ul>
 
+  <h2>Local caches and transport</h2>
+  <p>Recommendation lists and public track metadata are cached in this browser for eight hours. Refresh picks requests a new selection. Clear site storage to remove caches. The production service uses HTTPS in transit. Local browser storage is not an encrypted vault and is accessible to anyone using your browser profile. No independent security certification is claimed.</p>
   <h2>Third parties</h2>
   <ul>
     <li><strong>SoundCloud</strong> — track metadata and audio are fetched from SoundCloud's public endpoints. Their terms and privacy policy apply to that traffic.</li>
     <li><strong>Shazam</strong> — only if you use the recognition feature, and only the audio sample you actively record.</li>
     <li><strong>LRCLIB</strong> — lyric lookups send the track title and artist name.</li>
-    <li><strong>Cloudflare</strong> — the site is served from Cloudflare Pages, which sees normal HTTP request metadata.</li>
+    <li><strong>Cloudflare</strong> — the site is served from Cloudflare, which sees normal HTTP request metadata.</li>
     <li><strong>Hugging Face</strong> — the API runs on a Hugging Face Space, which sees normal HTTP request metadata.</li>
   </ul>
 

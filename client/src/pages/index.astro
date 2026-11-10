@@ -1,4 +1,5 @@
 ---
+import { Icon } from "../islands/Icon";
 /**
  * Home: server-rendered shelves, so the page is useful with JavaScript off.
  * The two library shelves hydrate client-side from local storage.
@@ -54,11 +55,11 @@ const jsonLd = [
       </div>
       <div class="flex items-center gap-2 text-[12px] text-ink-2">
         <span class="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1">
-          <svg width="13" height="13" aria-hidden="true"><use href="#a-headphones"></use></svg>
+          <Icon name="headphones" size={13} />
           Stream only
         </span>
         <span class="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1">
-          <svg width="13" height="13" aria-hidden="true"><use href="#a-lyrics"></use></svg>
+          <Icon name="lyrics" size={13} />
           Synced lyrics
         </span>
       </div>
@@ -98,7 +99,7 @@ const jsonLd = [
                 href={`/track/${hero.id}`}
                 class="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-[13px] font-semibold text-[var(--color-accent-ink)] transition hover:brightness-105"
               >
-                <svg width="14" height="14" aria-hidden="true"><use href="#a-play"></use></svg>
+                <Icon name="play" size={14} />
                 Open track
               </a>
             </div>
@@ -156,6 +157,7 @@ const jsonLd = [
         </p>
       </div>
       <div class="mt-4 flex flex-wrap gap-2 text-[12px]">
+        <a href="/status" class="rounded-full border border-line px-4 py-3 text-ink-1 hover:text-ink-0">Server status</a>
         <a href="/genres" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Explore genres</a>
         <a href="/recognize" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">Identify a song</a>
         <a href="/about" class="rounded-full border border-line px-3 py-1.5 text-ink-1 transition hover:border-line-strong hover:text-ink-0">How it works</a>
