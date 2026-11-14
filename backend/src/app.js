@@ -8,6 +8,7 @@ import { database } from "./db.js";
 import { providers, betaStream } from "./providers.js";
 import { Catalog, avatar } from "./catalog.js";
 import { remote, limitedBody } from "./security.js";
+import { registerStudio } from "./studio.js";
 const digest = (t) => createHash("sha256").update(t).digest("hex");
 const generic = {
   error: {
@@ -567,5 +568,7 @@ export async function buildApp(options = {}) {
   const cleanup = setInterval(maintenance, 3600000);
   cleanup.unref();
   app.addHook("onClose", async () => clearInterval(cleanup));
+  const studioOrigin = options.studioOrigin || process.env.GRADIO_INTERNAL_ORIGIN;
+  if (studioOrigin) await registerStudio(app, studioOrigin);
   return app;
 }

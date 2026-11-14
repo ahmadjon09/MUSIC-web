@@ -16,8 +16,9 @@ STAGE="$TMP/space"
 mkdir -p "$STAGE/src"
 cp "$ROOT/backend/package.json" "$ROOT/backend/package-lock.json" "$STAGE/"
 cp -R "$ROOT/backend/src/." "$STAGE/src/"
-cp "$ROOT/deploy/huggingface/Dockerfile" "$STAGE/Dockerfile"
-cp "$ROOT/deploy/huggingface/README.md" "$STAGE/README.md"
+for file in app.py audio_analysis.py requirements.txt packages.txt README.md; do
+  cp "$ROOT/deploy/huggingface/$file" "$STAGE/$file"
+done
 cp "$ROOT/backend/.dockerignore" "$STAGE/.dockerignore"
 
 # Keep the token out of the remote URL, process arguments and git configuration.

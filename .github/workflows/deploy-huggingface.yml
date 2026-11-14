@@ -9,6 +9,7 @@ on:
       - 'deploy/huggingface/**'
       - 'scripts/deploy_hf.sh'
       - 'scripts/test_deploy_hf.py'
+      - 'scripts/test_space_runtime.py'
       - '.github/workflows/deploy-huggingface.yml'
   workflow_dispatch:
     inputs:
@@ -43,5 +44,14 @@ jobs:
         run: npm ci --prefix backend && npm test --prefix backend
       - name: Check deployment staging
         run: python3 scripts/test_deploy_hf.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: deploy/huggingface/requirements-test.txt
+      - name: Test Gradio launcher and audio analysis on CPU
+        run: |
+          python -m pip install -r deploy/huggingface/requirements-test.txt
+          python scripts/test_space_runtime.py
       - name: Force-push deployment snapshot
         run: bash scripts/deploy_hf.sh
