@@ -1,59 +1,104 @@
-# Automatic Space deployment
+# DEPLOY — Hugging Face Space (server only)
 
-`.github/workflows/deploy-huggingface.yml` force-pushes a clean snapshot when `main` changes under `backend/`, `client/`, `server/`, the Space template directory, or deployment scripts/workflow. A manual run is also available from Actions. API tests, staging checks and CPU launcher integration tests must pass before the push.
+Faqat `server/` deploy qilinadi. `client/` alohida (Cloudflare) qoladi va
+Space'ga `PUBLIC_API_BASE=https://<space-host>` bilan ulanadi.
 
-The Space uses **Gradio SDK**, not Docker, so the existing ZeroGPU hardware selection can be retained. The active API remains in `backend/`. The retired Python server is not deployed.
+## 1. Space yaratish (bir marta)
 
-## Configuration
+1. huggingface.co → **New Space** → SDK: **Gradio** → **Blank** template.
+   (ZeroGPU faqat Gradio SDK'da ishlaydi — `sdk: docker` bo'lsa
+   "ZeroGPU is only available on Gradio SDK" xatosi chiqadi.)
+2. Nom: masalan `auralis-api` → Space id: `<username>/auralis-api`.
+3. `server/README.md` dagi frontmatter (`sdk: gradio`, `sdk_version`,
+   `app_file: app.py`) aynan shu Space uchun yozilgan — o'zgartirmang.
+4. Space build bo'lgach: **Space → Settings → Hardware → ZeroGPU** ni tanlang.
 
-- GitHub Actions Secret: `HF_TOKEN`, with write access to the target Space.
-- Optional GitHub Actions Variable: `HF_SPACE_ID`. Default: `ahmadjon09/fd33d`.
-- Manual `space_id` input overrides the variable for that run.
-- Frontend build values are listed in `client/.env.example`. The Space launcher builds the included frontend with a loopback API address and the public Space origin.
+## 2. GitHub sozlamalari (bir marta)
 
-The Git snapshot is a full force replacement, including its history. Files maintained manually in the Space repository will be removed. Space Variables and Secrets are separate and remain configured in the Space settings. Credentials never enter the remote URL or Git snapshot.
+Repo → **Settings → Secrets and variables → Actions**:
 
-## Runtime
+| Tur | Nom | Qiymat |
+| --- | --- | --- |
+| Secret | `HF_TOKEN` | huggingface.co/settings/tokens → **Write** rolli token |
+| Variable | `HF_SPACE_ID` | `<username>/auralis-api` |
+| Variable (ixtiyoriy) | `HF_SPACE_HOST` | Custom domain bo'lsa; aks holda `<username>-auralis-api.hf.space` |
 
-`app.py` is the SDK entrypoint. It uses the pinned, third-party `nodejs-wheel` runtime, installs API and client lockfile dependencies with `npm ci` and builds the embedded Astro frontend on first startup, and supervises the Node child process. The npm install cache is keyed by lockfile content and Node version.
+Space'ning o'zida (**Space → Settings → Variables and secrets**) server
+secretlarini kiriting: kamida `SESSION_SECRET`, kerak bo'lsa
+`ALLOWED_ORIGINS` (client domeni), `TURNSTILE_SECRET`.
 
-The `spaces` Python package is intentionally unpinned: the hosted builder injects its own runtime version (the reported build uses `spaces==0.51.3`). Do not add a competing exact pin to `requirements.txt`; pip resolves both inputs together. Gradio and Pydantic remain pinned to the SDK-compatible versions.
+## 3. Deploy
 
-Node owns public port 7860 and handles all `/api/*` and `/media/*` requests directly. `/` serves the music website; `/account` serves the account UI. The Astro frontend uses the Node middleware adapter inside this same process, with assets served locally. Only the studio routes are forwarded to the local Gradio service on loopback port 7862. Both processes stop together. Do not configure a second service on either port.
+- **Avtomatik:** `main` ga **har bir commit** push qilinsa
+  `.github/workflows/deploy-huggingface.yml` ishlaydi — bitta oddiy job:
+  clone → `server/` ni to'liq almashtirish (rsync --delete) → **force-push**.
+  Health-check ham, kutish ham yo'q: build holati Space sahifasining
+  o'zida ko'rinadi. Yangi commit kelsa eski deploy bekor qilinadi
+  (`cancel-in-progress`) — navbat to'planmaydi.
+- **Qo'lda (Actions UI):** Actions → *Deploy server to Hugging Face Space* →
+  Run workflow (`space_id` ni o'sha yerda ham berish mumkin).
+- **Qo'lda (lokal):**
+  ```bash
+  HF_TOKEN=hf_xxx HF_SPACE_ID=<username>/auralis-api bash scripts/deploy_hf.sh
+  ```
 
-Gradio starts through its standard `Blocks.launch()` path with SSR disabled. There is no custom startup-report patch and no dummy GPU function. The real `spaces.GPU` function performs a windowed spectral analysis of uploaded audio with PyTorch CUDA. The UI reports peak frequency, spectral centroid and level. Inputs are limited to 24 MB uploads, 8–48 kHz sample rates and the first 30 seconds. GPU work is queued one job at a time. Temporary Gradio files are periodically deleted; they are not added to the music catalog.
+## 4. Tekshirish
 
-Normal listening does not allocate a GPU. GPU quota or allocation errors are surfaced as a generic analysis error, not disguised as a successful GPU run. Outside ZeroGPU, the studio has a CPU implementation for development and CI. `SPACES_ZERO_GPU` must be left to the platform: do not force it off to mask deployment errors.
-
-Keep catalog credentials in Space Secrets. If persistent storage is attached at `/data`, set `DATABASE_PATH=/data/auralis.sqlite`. Otherwise the temporary database is lost when the container is replaced. `SITE_ORIGIN` defaults to the configured frontend origin and may be overridden in Space Variables.
-
-## Readiness checks
-
-A successful Actions run proves that a snapshot was pushed, not that the remote runtime or GPU is ready. After the Space finishes building:
-
-1. `/api/v1/healthz` must return HTTP 200 with `environment: node`.
-2. `/`, `/account`, `/studio/` and `/studio/config` must return HTTP 200 without referring the browser to an internal port.
-3. Upload an authorized short WAV file and select **Analyze audio**. On ZeroGPU, a successful result must say `accelerator: GPU`.
-4. Check `/api/v1/status` for catalog health separately; process startup does not validate catalog credentials.
-
-Local and CI tests exercise the full upload/queue/CPU analysis path and supervisor shutdown. Real CUDA allocation and platform startup reporting require a deployed ZeroGPU Space and are not asserted by those tests.
-
-## Manual push
-
-Export `HF_TOKEN` from a secret store, optionally set `HF_SPACE_ID`, then run:
-
-```sh
-bash scripts/deploy_hf.sh
+```bash
+curl https://<username>-auralis-api.hf.space/api/v1/healthz
+# {"status":"ok","version":"1.0.0", ...}
 ```
 
-The script force-replaces the remote branch without copying local environment files, databases, dependencies or the retired server. It includes the Gradio launcher, analysis module and SDK dependencies; no Dockerfile is sent.
+Muammo bo'lsa: Space sahifasi → **Logs** (build/runtime). Eng ko'p uchraydigani:
+token *read-only* bo'lishi, `HF_SPACE_ID` xato yozilishi, yoki Space'da
+`SESSION_SECRET` yo'qligi.
 
-## Existing frontend address
+## 5. `403 forbidden_origin` / bo'sh katalog — diagnostika
 
-The former frontend address can remain an entry point with `client` build command `npm run build:cf` and deploy command `npx wrangler deploy -c dist/server/wrangler.json`. This publishes only static redirect assets, not an API or audio proxy. `APP_ORIGIN` defaults to the configured Space app. The browser moves to that origin, so login cookies and playback stay same-origin. Node SSR output must never be uploaded as a Worker bundle. Builds with `WORKERS_CI=1` also select this static build automatically.
+Ikkita alohida holat bor va ular tashqaridan bir xil ko'rinadi ("hech qanday
+trek yo'q"), shuning uchun birinchi qadam — qaysi biri ekanini aniqlash.
 
-## ZeroGPU callback discovery
+**A) `session` 200, qolgan hammasi 403 `forbidden_origin`.**
+Server ishlayapti, lekin so'rov yuborgan sayt `ALLOWED_ORIGINS` ro'yxatida yo'q.
+Endi kodda himoya qilingan:
 
-The entrypoint imports `spaces` before Gradio/CUDA libraries and applies the literal `@spaces.GPU(duration=20)` decorator to the real audio-analysis callback. That same callback is registered directly on the queued Gradio event. A module-level `demo` exposes the Blocks object to the managed Gradio launcher. Do not replace this with a conditional identity decorator, a dummy GPU function, or a callback hidden behind a local wrapper.
+- `ALLOWED_ORIGINS` bo'sh qolsa ham sukut qiymati repo'dagi ikki domenni
+  (`auralis-client.maxmudov8883.workers.dev` va `ahmadjon09-fd33d.hf.space`)
+  qamrab oladi (`src/core/config.py`: `DEFAULT_ALLOWED_ORIGINS`).
+- CORS va origin tekshiruvi **bitta** `OriginPolicy` dan o'qiydi — ilgari ikki
+  joyda ikki xil hisoblanardi va aynan shu "200 / 403" bo'linishini berardi.
+- Har bir rad javobi `data.error.origin` va `hint` maydonlarini qaytaradi, logda
+  esa `auralis.origin` "origin rejected" yozuvi bo'ladi.
+- Startup logida `allowed_origins` ro'yxati ko'rinadi; faqat localhost bo'lsa
+  alohida WARNING chiqadi.
 
-If the platform reports “No @spaces.GPU function detected during startup”, inspect registration and the managed launcher logs, not Astro build warnings. The CPU suite checks decorator syntax, module-level demo discovery and callback identity, but cannot certify platform GPU detection or CUDA allocation. Confirm both with the readiness checks above after redeployment.
+Domenni o'zgartirsangiz (yoki `*.workers.dev` preview'lar uchun) yulduzcha
+ishlatish mumkin:
+
+```text
+ALLOWED_ORIGINS=https://*.workers.dev,https://ahmadjon09-fd33d.hf.space
+```
+
+`*` faqat subdomen uchun; `https://evil-workers.dev` kabi o'xshash domenlar
+o'tmaydi va `*` sxemani almashtirmaydi.
+
+**B) Hamma endpoint 502 `upstream_error`, katalog bo'sh.**
+Demak SoundCloud'ga `client_id` olinmayapti (odatda yt-dlp eskirgan). Tekshirish:
+
+```bash
+curl https://<space>/api/v1/healthz
+# "upstream":{"soundcloud":{"last_error":"yt-dlp could not obtain a SoundCloud client_id", ...}}
+```
+
+`/healthz` endi oxirgi upstream natijasini ko'rsatadi (`degraded` bo'ladi), va
+to'liq tekshiruv uchun sessiya bilan:
+
+```bash
+curl https://<space>/api/v1/diagnostics/catalog -H "X-Session-Token: <token>"
+```
+
+u `client_id` / `charts` / `search` yo'llarining har biri uchun `ok`, `items`,
+`error` qaytaradi. `YtDlpKeeper` fon rejimida yt-dlp'ni yangilab qayta urinadi;
+qo'lda hal qilish uchun Space'ni **Restart** qiling (yoki `YTDLP_AUTOUPDATE_HOURS`
+ni kichraytiring). Chart endpointi vaqtincha bo'sh qaytsa, `/charts` endi
+qidiruvdan yig'ilgan ro'yxatga tushadi — bosh sahifa bo'sh qolmaydi.

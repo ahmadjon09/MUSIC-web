@@ -32,7 +32,7 @@ const bio = artist.bio.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
 const description =
   bio.slice(0, 240) ||
-  `${artist.username} on the catalog — ${artist.track_count > 0 ? `${formatCount(artist.track_count)} tracks, ` : ''}${formatCount(artist.followers_count)} followers. Stream their catalogue on Auralis.`;
+  `${artist.username} on SoundCloud — ${artist.track_count > 0 ? `${formatCount(artist.track_count)} tracks, ` : ''}${formatCount(artist.followers_count)} followers. Stream their catalogue on Auralis.`;
 
 const jsonLd = [
   musicGroupNode(site, artist, artistHref),
@@ -102,7 +102,7 @@ const stats = [
           <span class="truncate">{artist.username}</span>
           {
             artist.verified && (
-              <span class="shrink-0 text-accent" title="Verified on the catalog">
+              <span class="shrink-0 text-accent" title="Verified on SoundCloud">
                 <Icon name="check" size={17} />
               </span>
             )
@@ -127,12 +127,12 @@ const stats = [
       </div>
 
       <a
-        href={artist.permalink_url || `https://thecatalog.com/${artist.permalink}`}
+        href={artist.permalink_url || `https://soundcloud.com/${artist.permalink}`}
         target="_blank"
         rel="noopener noreferrer nofollow"
         class="mb-1 inline-flex items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-[12.5px] text-ink-1 transition hover:border-line-strong hover:text-ink-0"
       >
-        the catalog profile <Icon name="external" size={12} />
+        SoundCloud profile <Icon name="external" size={12} />
       </a>
     </div>
 

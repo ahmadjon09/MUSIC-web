@@ -1,5 +1,3 @@
-> Historical reference only. For the active Node runtime, see [deployment](./DEPLOY.md).
-
 # Listening UI changes
 
 The mobile tabs sit at bottom zero. Their height includes the bottom safe-area

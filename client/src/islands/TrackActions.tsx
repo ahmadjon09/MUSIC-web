@@ -206,7 +206,7 @@ export default function TrackActions({ track, contextIds, contextLabel, contextH
                 rel="noopener noreferrer nofollow"
                 className="flex w-full items-center gap-2.5 px-3 py-2 text-[13px] text-ink-0 hover:bg-surface-3"
               >
-                <Icon name="external" size={15} /> View track
+                <Icon name="external" size={15} /> View on SoundCloud
               </a>
             )}
           </div>

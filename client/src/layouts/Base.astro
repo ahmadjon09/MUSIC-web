@@ -87,6 +87,9 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     <link rel="manifest" href="/manifest.webmanifest" />
 
     {origin && <link rel="preconnect" href={origin} crossorigin />}
+    <link rel="dns-prefetch" href="https://i1.sndcdn.com" />
+    <link rel="dns-prefetch" href="https://a1.sndcdn.com" />
+    <link rel="preconnect" href="https://i1.sndcdn.com" crossorigin />
     {preconnect.map((href) => <link rel="preconnect" href={href} />)}
 
     <link rel="alternate" type="application/rss+xml" title="Auralis — New & noteworthy" href="/feed.xml" />
@@ -121,8 +124,7 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     <div class="flex min-h-dvh">
       <Sidebar current={canonicalPathOnly} client:load />
 
-      <a href="/account" style="position:fixed;right:20px;top:16px;z-index:60;background:#24211e;padding:8px 16px;border-radius:24px;font-size:12px">Your account</a>
-    <main
+      <main
         id="main"
         tabindex="-1"
         class="min-w-0 flex-1 pt-[var(--topbar-h)] pb-[calc(var(--player-h)+var(--tab-h)+24px)] outline-none transition-[margin-left] duration-200 ease-[var(--ease-out-quint)] motion-reduce:transition-none lg:ml-[var(--sidebar-w)] lg:pt-0"
@@ -136,7 +138,7 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
 
     <footer class="sr-only">
       <p>
-        Auralis is for personal listening. All tracks belong to their creators —
+        Auralis streams audio from SoundCloud for personal listening. All tracks belong to their creators —
         every track page links back to the original upload.
         <a href="/status">Server status</a>, <a href="/privacy">Privacy</a>, <a href="/terms">Terms</a>, <a href="/dmca">DMCA</a>.
       </p>

@@ -186,6 +186,7 @@ function StatusRow({ status }: { status: ApiStatus }) {
 function LegalLinks({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav aria-label="Legal" className="sidebar-legal flex flex-wrap gap-x-3 gap-y-1">
+      <a href="/status">Server status</a>
       {legalNav.map((item) => (
         <a
           key={item.href}
@@ -329,7 +330,7 @@ function MobileDrawer({
           </div>
           <LegalLinks onNavigate={onClose} />
           <p className="mt-2 text-[10.5px] leading-relaxed text-ink-2">
-            Music by its creators. For listening.
+            Audio by its creators on SoundCloud. Stream only.
           </p>
         </div>
       </div>
@@ -517,7 +518,7 @@ export default function Sidebar({ current }: Props) {
           </div>
           <LegalLinks />
           <p className="sidebar-label mt-2 text-[10.5px] leading-relaxed text-ink-2">
-            Music by its creators. For listening.
+            Audio by its creators on SoundCloud. Stream only.
           </p>
         </div>
       </aside>

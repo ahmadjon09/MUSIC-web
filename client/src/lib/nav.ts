@@ -20,7 +20,7 @@ export const primaryNav: NavItem[] = [
   { href: '/charts', label: 'Charts', icon: 'charts', match: (p) => p.startsWith('/charts') },
   { href: '/genres', label: 'Genres', icon: 'spark', match: (p) => p.startsWith('/genre') },
   { href: '/library', label: 'Library', icon: 'library', match: (p) => p.startsWith('/library') },
-  { href: '/account', label: 'Your account', icon: 'library', match: (p) => p.startsWith('/account') },
+  { href: '/recognize', label: 'Recognize', icon: 'mic', match: (p) => p.startsWith('/recognize') },
 ];
 
 export const mobileTabs: NavItem[] = [
@@ -28,11 +28,10 @@ export const mobileTabs: NavItem[] = [
   { href: '/search', label: 'Search', icon: 'search', match: (p) => p.startsWith('/search') },
   { href: '/charts', label: 'Charts', icon: 'charts', match: (p) => p.startsWith('/charts') },
   { href: '/library', label: 'Library', icon: 'library', match: (p) => p.startsWith('/library') },
-  { href: '/account', label: 'Account', icon: 'library', match: (p) => p.startsWith('/account') },
+  { href: '/recognize', label: 'Recognize', short: 'Listen', icon: 'mic', match: (p) => p.startsWith('/recognize') },
 ];
 
 export const legalNav = [
-  { href: '/status', label: 'Server status' },
   { href: '/about', label: 'About' },
   { href: '/privacy', label: 'Privacy' },
   { href: '/terms', label: 'Terms' },
