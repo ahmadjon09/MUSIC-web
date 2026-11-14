@@ -13,13 +13,18 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 STAGE="$TMP/space"
-mkdir -p "$STAGE/src"
+mkdir -p "$STAGE/src" "$STAGE/client"
 cp "$ROOT/backend/package.json" "$ROOT/backend/package-lock.json" "$STAGE/"
 cp -R "$ROOT/backend/src/." "$STAGE/src/"
 for file in app.py audio_analysis.py requirements.txt packages.txt README.md; do
   cp "$ROOT/deploy/huggingface/$file" "$STAGE/$file"
 done
 cp "$ROOT/backend/.dockerignore" "$STAGE/.dockerignore"
+# Explicit source allowlist: never ship local env files, dependencies or build caches.
+for file in package.json package-lock.json astro.config.mjs deployment.mjs tsconfig.json build.mjs build-redirect.mjs; do
+  cp "$ROOT/client/$file" "$STAGE/client/$file"
+done
+cp -R "$ROOT/client/src" "$ROOT/client/public" "$STAGE/client/"
 
 # Keep the token out of the remote URL, process arguments and git configuration.
 cat > "$TMP/askpass" <<'ASKPASS'

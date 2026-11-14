@@ -54,6 +54,7 @@ sys.exit(subprocess.call([os.environ["REAL_GIT"], *args]))
                 {
                     ".git",
                     "src",
+                    "client",
                     "package.json",
                     "package-lock.json",
                     "README.md",
@@ -64,6 +65,10 @@ sys.exit(subprocess.call([os.environ["REAL_GIT"], *args]))
                     "packages.txt",
                 },
             )
+            self.assertTrue((stage / "client/src/pages/account.astro").is_file())
+            self.assertTrue((stage / "client/src/pages/index.astro").is_file())
+            self.assertFalse((stage / "client/.env").exists())
+            self.assertFalse((stage / "client/node_modules").exists())
             self.assertIn("sdk: gradio", (stage / "README.md").read_text())
             self.assertIn("app_file: app.py", (stage / "README.md").read_text())
             self.assertIn('sdk_version: "6.31.0"', (stage / "README.md").read_text())

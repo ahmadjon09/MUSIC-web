@@ -1,6 +1,6 @@
 # Auralis
 
-A music player with resilient catalog search, optional email accounts, personal mixes, and a public service-health page.
+A music player with catalog search, optional email accounts, personal mixes, and a public service-health page.
 
 ## Run locally
 
@@ -43,6 +43,8 @@ node scripts/leak-audit.mjs
 
 ## Deploy
 
-Backend changes merged to `main` trigger a force-sync to the configured Space using the existing `HF_TOKEN` Actions secret. See [automatic deployment](docs/DEPLOY-HF.md), [self-hosting](docs/DEPLOY.md) and [implementation limits](docs/IMPLEMENTATION.md). Mount persistent storage for SQLite and back it up. This is a single-instance baseline, not a completed multi-region HA deployment.
+Backend and client changes merged to `main` trigger a force-sync to the configured Space using the existing `HF_TOKEN` Actions secret. See [automatic deployment](docs/DEPLOY-HF.md), [self-hosting](docs/DEPLOY.md) and [implementation limits](docs/IMPLEMENTATION.md). Mount persistent storage for SQLite and back it up. This is a single-instance baseline, not a completed multi-region HA deployment.
+
+The Space hosts the music website and API on one origin. The old frontend address can publish a static redirect to that app; see [frontend entry point](docs/DEPLOY-CF.md). It does not proxy audio.
 
 The `server/` Python application is retired reference code. Do not deploy it alongside the active API. Older design notes describe that retired runtime; the deployment guide above takes precedence.

@@ -1,7 +1,11 @@
 import proxy from "@fastify/http-proxy";
 
 // Only the optional local Gradio service is proxied here. Catalog and media routes stay in Node.
-export async function registerStudio(app, upstream) {
+export async function registerStudio(
+  app,
+  upstream,
+  { redirectRoot = true } = {},
+) {
   const target = new URL(upstream);
   if (
     target.protocol !== "http:" ||
@@ -14,7 +18,8 @@ export async function registerStudio(app, upstream) {
   ) {
     throw new Error("Studio must use a loopback HTTP origin");
   }
-  app.get("/", async (_, reply) => reply.redirect("/studio/"));
+  if (redirectRoot)
+    app.get("/", async (_, reply) => reply.redirect("/studio/"));
   await app.register(proxy, {
     upstream: target.origin,
     prefix: "/studio",

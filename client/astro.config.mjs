@@ -16,7 +16,9 @@ const deploy = deployment(env);
 const internal = deploy.internalApi;
 export default defineConfig({
   output: "server",
-  adapter: node({ mode: "standalone" }),
+  adapter: node({
+    mode: process.env.AURALIS_EMBEDDED === "true" ? "middleware" : "standalone",
+  }),
   session: false,
   site: deploy.site,
   server: { host: "0.0.0.0" },
@@ -31,8 +33,8 @@ export default defineConfig({
       host: true,
       allowedHosts: [".e2b.app"],
       proxy: {
-        "/api": { target: internal, changeOrigin: true },
-        "/media": { target: internal, changeOrigin: true },
+        "/api": { target: internal, changeOrigin: !["localhost", "127.0.0.1"].includes(new URL(internal).hostname) },
+        "/media": { target: internal, changeOrigin: !["localhost", "127.0.0.1"].includes(new URL(internal).hostname) },
       },
     },
   },

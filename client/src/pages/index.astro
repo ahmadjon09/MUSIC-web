@@ -29,7 +29,7 @@ const houseItems = house.items.filter((track) => !trendingIds.has(track.id)).sli
 const hero = trendingItems[0] ?? null;
 const genreList = (genres as Genre[]).slice(0, 8);
 
-const title = 'Auralis — stream independent music, no account needed';
+const title = 'Auralis — your listening space';
 const description =
   'Play anything public on the catalog: search it, queue it, read the lyrics. No account, no downloads, and the music keeps playing while you browse.';
 
@@ -49,8 +49,7 @@ const jsonLd = [
           <span id="greeting">Good listening</span>
         </h1>
         <p class="mt-1.5 max-w-[58ch] text-[13.5px] leading-relaxed text-ink-1">
-          Every public upload on the catalog, playable here. Search it, queue it, skip it. No account and
-          nothing to install.
+          Find a track, build your queue, and keep listening. Create an account for your own listening space.
         </p>
       </div>
       <div class="flex items-center gap-2 text-[12px] text-ink-2">

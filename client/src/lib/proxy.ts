@@ -13,8 +13,7 @@ export const proxy: APIRoute = async ({ request, url }) => {
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
   }
-  // Preserve the public host for the backend origin check; never trust visitor forwarding headers.
-  headers.set("host", url.host);
+  // Let fetch set the target Host for hosted ingress routing. SITE_ORIGIN controls allowed frontend mutations.
   try {
     const response = await fetch(`${base}${url.pathname}${url.search}`, {
       method: request.method,

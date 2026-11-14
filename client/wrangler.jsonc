@@ -1,0 +1,6 @@
+{
+  "name": "auralis-client",
+  "compatibility_date": "2026-11-14",
+  "preview_urls": false,
+  "assets": { "directory": "./dist/client" }
+}

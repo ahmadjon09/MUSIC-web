@@ -87,9 +87,6 @@ const graph = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     <link rel="manifest" href="/manifest.webmanifest" />
 
     {origin && <link rel="preconnect" href={origin} crossorigin />}
-    <link rel="dns-prefetch" href="https://i1.sndcdn.com" />
-    <link rel="dns-prefetch" href="https://a1.sndcdn.com" />
-    <link rel="preconnect" href="https://i1.sndcdn.com" crossorigin />
     {preconnect.map((href) => <link rel="preconnect" href={href} />)}
 
     <link rel="alternate" type="application/rss+xml" title="Auralis — New & noteworthy" href="/feed.xml" />

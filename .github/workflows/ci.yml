@@ -31,4 +31,17 @@ jobs:
           python scripts/test_space_runtime.py
       - run: npm ci --prefix client
       - run: cd client && npx astro sync && npx tsc --noEmit && npm test && npm run build
+      - name: Test full music app and account integration
+        env:
+          AURALIS_EMBEDDED: 'true'
+          API_BASE_INTERNAL: http://127.0.0.1:7860
+          PUBLIC_SITE_URL: http://localhost:7860
+          WORKERS_CI: '0'
+        run: |
+          cd client
+          npm ci
+          npm run build
+          cd ..
+          node scripts/test_web_app.mjs
+      - run: cd client && npm run check:cf
       - run: node scripts/leak-audit.mjs
