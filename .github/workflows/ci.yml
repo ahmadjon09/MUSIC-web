@@ -29,7 +29,7 @@ jobs:
       - run: python -m pytest tests/ -q
 
   client:
-    name: Client (astro build)
+    name: Client (typecheck, test, build, Worker dry-run)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -38,15 +38,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # Pinned via client/.nvmrc (same file Cloudflare reads) — Astro 7
-          # requires Node >=22.23.4; older Nodes abort the build immediately.
+          # client/.nvmrc is the same file Cloudflare's build reads, so CI and the
+          # deploy always run the same Node.
           node-version-file: client/.nvmrc
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: npx tsc --noEmit
+      # The Cloudflare path: static build + Worker bundle + dashboard-compatible config.
       - run: npm run build:cf
-      - name: Validate Worker bundle (wrangler dry-run)
-        run: npx wrangler deploy -c dist/server/wrangler.json --dry-run --outdir /tmp/cf-dryrun
+      - name: Validate the Worker bundle (wrangler dry-run)
+        run: npm run check:cf

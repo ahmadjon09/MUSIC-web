@@ -128,36 +128,40 @@ export interface Session {
 export interface RecognitionResult {
   title: string;
   artist: string | null;
+  /** A path on the API (signed), never an address of the recognition service. */
   cover_url: string | null;
   background_url: string | null;
-  shazam_url: string | null;
   key: string | null;
   album: string | null;
   released: string | null;
   genre: string | null;
 }
 
+/**
+ * What the recognizer found: the song itself, the best playable copy of it
+ * (`primary`), and at least five more relevant tracks to show beneath it.
+ */
 export interface RecognitionResponse {
   matched: boolean;
   elapsed_ms: number;
   result: RecognitionResult | null;
-  soundcloud_matches: Track[];
+  primary: Track | null;
+  matches: Track[];
 }
 
-/** Last observed upstream outcome, reported by the API on /healthz. */
-export interface SoundCloudDiagnostics {
-  client_id_cached?: boolean;
-  last_status?: number | null;
+/** What /healthz may say about the catalogue: a state and a short code, nothing more. */
+export interface CatalogueHealth {
+  available?: boolean;
   last_error?: string | null;
   last_ok_age_s?: number | null;
-  available?: boolean;
+  primary?: { enabled: boolean; layout: string | null; breaker: string | null };
 }
 
 export interface Health {
   status: 'ok' | 'degraded';
   version: string;
   environment: string;
-  ytdlp_version: string;
+  engine_version: string;
   uptime_seconds: number;
   audio_cache: {
     tracks_cached: number;
@@ -166,17 +170,116 @@ export interface Health {
     max_bytes: number;
     disk_free: number;
   };
-  upstream?: { soundcloud?: SoundCloudDiagnostics };
+  upstream?: { catalogue?: CatalogueHealth };
 }
 
-/** Result of GET /api/v1/diagnostics/catalog. */
+/** Result of GET /api/v1/diagnostics/catalog (operators; counts and codes only). */
 export interface CatalogDiagnostics {
   ok: boolean;
   checked_at: number;
-  ytdlp_version: string;
-  upstream: SoundCloudDiagnostics;
-  checks: Record<string, { ok: boolean; items?: number; ms: number; error?: string }>;
+  engine_version: string;
+  upstream: { catalogue?: CatalogueHealth };
+  checks: Record<string, { ok: boolean; items?: number; ms: number; code?: string }>;
   verdict: string;
+}
+
+/* ------------------------------------------------------------------ accounts */
+
+export interface AccountUser {
+  id: string;
+  email: string;
+  /** The part of the email before the `@` (and before any `+tag`). */
+  display_name: string;
+  /** A generated vector avatar on the API, unique to this account. */
+  avatar_url: string;
+  created_at: number;
+}
+
+export interface AuthResponse {
+  token: string;
+  expires_at: number;
+  user: AccountUser;
+}
+
+export interface LibraryEntry {
+  id: string;
+  at: number;
+  listened_ms?: number;
+}
+
+export interface AccountLibrary {
+  likes: LibraryEntry[];
+  history: LibraryEntry[];
+  searches: { q: string; count: number }[];
+  stats: { plays: number; listened_minutes: number; likes: number };
+}
+
+export interface MeResponse {
+  user: AccountUser;
+  library: AccountLibrary;
+}
+
+/** One thing that happened, as the account endpoint wants it. */
+export type AccountEvent =
+  | {
+      type: 'play';
+      /** Stable per play, so a progress update replaces the earlier report. */
+      client_id: string;
+      track_id: string;
+      duration_ms: number;
+      listened_ms: number;
+      completed?: boolean;
+      context?: string;
+      /** Epoch milliseconds when the play began. */
+      at: number;
+    }
+  | { type: 'like' | 'unlike'; track_id: string; at: number }
+  | { type: 'search'; q: string; at: number };
+
+/* ------------------------------------------------------------------ status page */
+
+export type ComponentState = 'ok' | 'degraded' | 'down' | 'unknown';
+export type DayState = 'ok' | 'degraded' | 'down' | 'none';
+
+/** One day on a component's 90-day bar. `u` is the uptime percent, null when nothing was measured. */
+export interface UptimeDay {
+  d: string;
+  u: number | null;
+  s: DayState;
+  ms: number | null;
+  p95: number | null;
+}
+
+export interface UptimeComponent {
+  id: string;
+  name: string;
+  description: string;
+  endpoint: string;
+  state: ComponentState;
+  uptime_90d: number | null;
+  latency_p50_ms: number | null;
+  latency_p95_ms: number | null;
+  /** 48 half-hour buckets, `[epoch seconds, mean ms | null]`. */
+  latency_24h: [number, number | null][];
+  days: UptimeDay[];
+}
+
+export interface UptimeIncident {
+  id: number | string;
+  component: string;
+  name: string;
+  title: string;
+  severity: 'degraded' | 'down' | string;
+  started_at: number;
+  resolved_at: number | null;
+}
+
+export interface UptimeSnapshot {
+  generated_at: number;
+  retention_days: number;
+  overall: { state: ComponentState; message: string; uptime_90d: number | null };
+  components: UptimeComponent[];
+  incidents: UptimeIncident[];
 }
 
 export interface Genre {

@@ -1,38 +1,45 @@
 {
-  // Auralis web — Cloudflare Workers settings merged into the build.
+  // Auralis web — one Worker, deployed with `npx wrangler deploy` from this folder
+  // (or `npm run deploy:cf`, which builds first).
   //
-  // IMPORTANT: do not add "main"/"assets.directory" here. At build time the
-  // @astrojs/cloudflare adapter validates this file before any output exists
-  // and generates the real deploy config at dist/server/wrangler.json
-  // (main = entry.mjs next to it, assets = ../client). Deploy with:
-  //   npm run build:cf && npx wrangler deploy -c dist/server/wrangler.json
-  // (or just: npm run deploy:cf). This file only carries what the generated
-  // config should inherit: worker name, compat date/flags, vars.
+  // The app is a static single-page build. Cloudflare serves it from its asset layer
+  // without running any code; the Worker in worker/index.ts is invoked only for
+  // /api/*, where it proxies to the API and applies the edge cache. That keeps
+  // CPU time and subrequests (the Workers limits) proportional to API traffic, not
+  // page views.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "auralis-client",
+  "main": "worker/index.ts",
   "compatibility_date": "2025-04-01",
-  "compatibility_flags": ["nodejs_compat"],
 
-  // One Worker, one hostname. Preview URLs mint a separate deployment URL for
-  // every upload, which is the fastest way to end up with a long list of
-  // workers you never open. Turn them off; test with `wrangler dev --local`.
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    // Deep links and refreshes on any route (/playlist/…, /library, …) get index.html.
+    "not_found_handling": "single-page-application",
+    // Everything else bypasses the Worker entirely.
+    "run_worker_first": ["/api/*"]
+  },
+
+  // One Worker, one hostname. Preview URLs mint a separate deployment URL for every
+  // upload, which is the fastest way to end up with a long list of workers you never
+  // open. Test with `wrangler dev --local`.
   "workers_dev": true,
   "preview_urls": false,
 
-  // Smart Placement moves the isolate next to the Hugging Face Space it waits
-  // on, instead of next to the visitor. For a server-rendered page whose slowest
-  // step is an upstream call, that is most of the latency.
+  // Smart Placement moves the isolate next to the API host it waits on, instead of
+  // next to the visitor. For a proxy whose slowest step is the upstream call, that
+  // is most of the latency.
   "placement": { "mode": "smart" },
 
   "observability": {
     "enabled": true,
-    // Full-rate logs on every request is noise you pay for. 10% is enough to
-    // see errors and trends.
+    // Full-rate logs on every request is noise you pay for. 10% shows errors and trends.
     "head_sampling_rate": 0.1
   },
+
   "vars": {
-    // Public site origin for canonical/OG/sitemap URLs. Override in the
-    // Cloudflare dashboard if you use a custom domain.
-    "PUBLIC_SITE_URL": "https://auralis-client.maxmudov8883.workers.dev"
+    // Origin of the API. A runtime variable: change it in the dashboard without a rebuild.
+    "API_ORIGIN": "https://ahmadjon09-fd33d.hf.space"
   }
 }
