@@ -1,12 +1,14 @@
 # Implementation state
 
-The active runtime is `backend/` plus the Node-adapted `client/`. The Space deployment uses the separate Gradio launcher in `deploy/huggingface/` to supervise Node and provide audio spectrum analysis. The retired `server/` application and legacy edge deployment files are not deployed.
+The active runtime is `backend/` plus the Node-adapted `client/`, served together on one public origin in the Space deployment. The Space deployment uses the separate Gradio launcher in `deploy/huggingface/` to supervise Node and provide audio spectrum analysis. The retired `server/` application and legacy edge deployment files are not deployed.
 
 ## Verified locally
 
 Offline tests exercise HTML fixtures, silent fallback, minimum-density behavior, deduplication, source-neutral response DTOs, generated profiles, Argon2id hashes, cookie revocation, playlist ownership, event collection, unobserved health history, Range responses and private-network blocking. Client checks cover the existing player behavior and proxy contract.
 
 The Gradio launcher is also tested locally through the full audio upload, queue and CPU spectral-analysis path, including shutdown of the Node child. Tests do not prove remote ZeroGPU allocation.
+
+An HTTP integration test exercises the rendered music home, built assets, signup/session/logout, search, Range playback and history using synthetic catalog fixtures. It does not demonstrate live upstream availability.
 
 ## Deployment checks still required
 

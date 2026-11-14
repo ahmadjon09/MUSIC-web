@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'backend/**'
+      - 'client/**'
       - 'server/**'
       - 'deploy/huggingface/**'
       - 'scripts/deploy_hf.sh'
       - 'scripts/test_deploy_hf.py'
       - 'scripts/test_space_runtime.py'
+      - 'scripts/test_web_app.mjs'
       - '.github/workflows/deploy-huggingface.yml'
   workflow_dispatch:
     inputs:
@@ -53,5 +55,17 @@ jobs:
         run: |
           python -m pip install -r deploy/huggingface/requirements-test.txt
           python scripts/test_space_runtime.py
+      - name: Test full music app and account integration
+        env:
+          AURALIS_EMBEDDED: 'true'
+          API_BASE_INTERNAL: http://127.0.0.1:7860
+          PUBLIC_SITE_URL: http://localhost:7860
+          WORKERS_CI: '0'
+        run: |
+          cd client
+          npm ci
+          npm run build
+          cd ..
+          node scripts/test_web_app.mjs
       - name: Force-push deployment snapshot
         run: bash scripts/deploy_hf.sh

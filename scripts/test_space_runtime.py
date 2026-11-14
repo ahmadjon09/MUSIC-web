@@ -125,6 +125,7 @@ class LauncherTests(unittest.TestCase):
             "PORT": str(port),
             "AURALIS_STUDIO_PORT": str(studio_port),
             "AURALIS_API_ROOT": str(ROOT / "backend"),
+            "AURALIS_CLIENT_ROOT": str(ROOT / "client"),
             "SPACE_HOST": "",
             "SPACES_ZERO_GPU": "false",
             "GRADIO_ANALYTICS_ENABLED": "false",
@@ -161,6 +162,10 @@ class LauncherTests(unittest.TestCase):
                             time.sleep(0.2)
                     self.assertIn(f":{port}/studio", config["root"])
                     self.assertNotIn(f":{studio_port}", config["root"])
+                    with urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/account", timeout=5
+                    ) as page:
+                        self.assertIn("Your listening space", page.read().decode())
                     tone = Path(folder) / "tone.wav"
                     samples = (
                         np.sin(2 * np.pi * 440 * np.arange(16000) / 16000) * 12000

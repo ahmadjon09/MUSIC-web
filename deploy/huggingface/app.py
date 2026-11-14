@@ -42,10 +42,10 @@ def node_tools():
     return str(node), str(npm)
 
 
-def install_api(root, node, npm):
+def install_api(root, node, npm, *, development=False):
     digest = hashlib.sha256((root / "package-lock.json").read_bytes()).hexdigest()
     version = subprocess.check_output([node, "--version"], text=True).strip()
-    expected = f"{version}:{digest}"
+    expected = f"{version}:{digest}:{development}"
     stamp = root / "node_modules" / ".auralis-lock"
     if stamp.is_file() and stamp.read_text() == expected:
         return
@@ -56,13 +56,74 @@ def install_api(root, node, npm):
     }
     env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
     subprocess.run(
-        [node, npm, "ci", "--omit=dev", "--no-audit", "--no-fund"],
+        [
+            node,
+            npm,
+            "ci",
+            *(["--include=dev"] if development else ["--omit=dev"]),
+            "--no-audit",
+            "--no-fund",
+        ],
         cwd=root,
         env=env,
         check=True,
         timeout=300,
     )
     stamp.write_text(expected)
+
+
+def install_website(client, node, npm, port):
+    if not (client / "package.json").is_file():
+        if os.environ.get("SPACE_ID"):
+            raise RuntimeError("Website source is missing from the deployment")
+        return None
+    install_api(client, node, npm, development=True)
+    host = os.environ.get("SPACE_HOST", "")
+    site = (
+        f"https://{host}"
+        if host
+        else os.environ.get("PUBLIC_SITE_URL", f"http://localhost:{port}")
+    )
+    internal = f"http://127.0.0.1:{port}"
+    digest = hashlib.sha256(f"{site}:{internal}".encode())
+    sources = list(client.glob("*.mjs")) + list(client.glob("*.json"))
+    for folder in ("src", "public"):
+        sources.extend((client / folder).rglob("*"))
+    for path in sorted(sources):
+        relative = path.relative_to(client)
+        if (
+            relative.parts[0] in {"src", "public"}
+            or len(relative.parts) == 1
+            and path.suffix in {".mjs", ".json"}
+        ):
+            if path.is_file():
+                digest.update(str(relative).encode())
+                digest.update(path.read_bytes())
+    dist = client / "dist"
+    stamp = dist / ".auralis-build"
+    if (
+        stamp.is_file()
+        and stamp.read_text() == digest.hexdigest()
+        and (dist / "server/entry.mjs").is_file()
+    ):
+        return dist
+    env = child_env(port, 7862)
+    env.update(
+        AURALIS_EMBEDDED="true",
+        API_BASE_INTERNAL=internal,
+        PUBLIC_SITE_URL=site,
+        WORKERS_CI="0",
+    )
+    env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
+    subprocess.run(
+        [node, "node_modules/astro/bin/astro.mjs", "build"],
+        cwd=client,
+        env=env,
+        check=True,
+        timeout=300,
+    )
+    stamp.write_text(digest.hexdigest())
+    return dist
 
 
 def child_env(public_port, studio_port):
@@ -74,7 +135,10 @@ def child_env(public_port, studio_port):
         PORT=str(public_port), GRADIO_INTERNAL_ORIGIN=f"http://127.0.0.1:{studio_port}"
     )
     env.setdefault("NODE_ENV", "production")
-    env.setdefault("SITE_ORIGIN", "https://auralis-client.maxmudov8883.workers.dev")
+    host = os.environ.get("SPACE_HOST", "")
+    env.setdefault(
+        "SITE_ORIGIN", f"https://{host}" if host else f"http://localhost:{public_port}"
+    )
     env.setdefault("DATABASE_PATH", "/tmp/auralis-data/auralis.sqlite")
     return env
 
@@ -147,9 +211,12 @@ def main():
         raise RuntimeError("API and studio need different ports")
     node, npm = node_tools()
     install_api(root, node, npm)
-    process = subprocess.Popen(
-        [node, "src/index.js"], cwd=root, env=child_env(public_port, studio_port)
-    )
+    client = Path(os.environ.get("AURALIS_CLIENT_ROOT", str(root / "client"))).resolve()
+    website = install_website(client, node, npm, public_port)
+    env = child_env(public_port, studio_port)
+    if website:
+        env["WEBSITE_DIST"] = str(website)
+    process = subprocess.Popen([node, "src/index.js"], cwd=root, env=env)
     stopped = threading.Event()
 
     def stop(*_):

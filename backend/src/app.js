@@ -9,6 +9,7 @@ import { providers, betaStream } from "./providers.js";
 import { Catalog, avatar } from "./catalog.js";
 import { remote, limitedBody } from "./security.js";
 import { registerStudio } from "./studio.js";
+import { registerWebsite } from "./website.js";
 const digest = (t) => createHash("sha256").update(t).digest("hex");
 const generic = {
   error: {
@@ -26,7 +27,11 @@ export async function buildApp(options = {}) {
     trustProxy: process.env.TRUST_PROXY === "true",
   });
   await app.register(cookie);
-  await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
+  await app.register(rateLimit, {
+    max: 120,
+    timeWindow: "1 minute",
+    allowList: (request) => !/^\/(api|media|studio)(\/|$)/.test(request.url),
+  });
   app.decorate("db", db);
   app.decorate("catalog", catalog);
   app.setErrorHandler((err, req, reply) =>
@@ -568,7 +573,11 @@ export async function buildApp(options = {}) {
   const cleanup = setInterval(maintenance, 3600000);
   cleanup.unref();
   app.addHook("onClose", async () => clearInterval(cleanup));
-  const studioOrigin = options.studioOrigin || process.env.GRADIO_INTERNAL_ORIGIN;
-  if (studioOrigin) await registerStudio(app, studioOrigin);
+  const studioOrigin =
+    options.studioOrigin || process.env.GRADIO_INTERNAL_ORIGIN;
+  const websiteDist = options.websiteDist || process.env.WEBSITE_DIST;
+  if (studioOrigin)
+    await registerStudio(app, studioOrigin, { redirectRoot: !websiteDist });
+  if (websiteDist) await registerWebsite(app, websiteDist);
   return app;
 }
