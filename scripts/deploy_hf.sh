@@ -1,33 +1,42 @@
 #!/usr/bin/env bash
-# Manual deploy of server/ to a Hugging Face Space: full replace + force-push.
-# No health polling — build status lives on the Space page.
-#
-#   HF_TOKEN=hf_xxx HF_SPACE_ID=your-name/auralis-api bash scripts/deploy_hf.sh
-#
-# HF_TOKEN needs the *write* role: https://huggingface.co/settings/tokens
+# Deploy a clean API snapshot. Never copy credentials or local databases.
 set -euo pipefail
 
-: "${HF_TOKEN:?Set HF_TOKEN (HF token with write role)}"
-: "${HF_SPACE_ID:?Set HF_SPACE_ID, e.g. your-name/auralis-api}"
-
+: "${HF_TOKEN:?Set the HF_TOKEN secret with Space write access}"
+HF_SPACE_ID="${HF_SPACE_ID:-ahmadjon09/fd33d}"
+if [[ ! "$HF_SPACE_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
+  echo 'Invalid Space ID; expected owner/name.' >&2
+  exit 1
+fi
+export HF_TOKEN
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+STAGE="$TMP/space"
+mkdir -p "$STAGE/src"
+cp "$ROOT/backend/package.json" "$ROOT/backend/package-lock.json" "$STAGE/"
+cp -R "$ROOT/backend/src/." "$STAGE/src/"
+cp "$ROOT/deploy/huggingface/Dockerfile" "$STAGE/Dockerfile"
+cp "$ROOT/deploy/huggingface/README.md" "$STAGE/README.md"
+cp "$ROOT/backend/.dockerignore" "$STAGE/.dockerignore"
 
-echo "→ Cloning space $HF_SPACE_ID"
-git clone --quiet --depth 1 "https://oauth2:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE_ID}" "$TMP/space"
-git -C "$TMP/space" config user.name "deploy_hf.sh"
-git -C "$TMP/space" config user.email "deploy@localhost"
+# Keep the token out of the remote URL, process arguments and git configuration.
+cat > "$TMP/askpass" <<'ASKPASS'
+#!/usr/bin/env bash
+case "$1" in
+  *Username*) printf '%s\n' oauth2 ;;
+  *Password*) printf '%s\n' "$HF_TOKEN" ;;
+esac
+ASKPASS
+chmod 700 "$TMP/askpass"
+export GIT_ASKPASS="$TMP/askpass" GIT_TERMINAL_PROMPT=0
 
-echo "→ Syncing server/ → space/ (full replace)"
-rsync -a --delete \
-  --exclude '.git/' --exclude '__pycache__/' --exclude '.pytest_cache/' \
-  --exclude '.venv/' --exclude '*.pyc' --exclude 'tests/' \
-  --exclude 'Dockerfile' --exclude '.dockerignore' \
-  "$ROOT/server/" "$TMP/space/"
-
-cd "$TMP/space"
-git add -A
-git commit --quiet --allow-empty -m "deploy: manual $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-git push --quiet --force origin HEAD:main
-echo "✓ Force-pushed: https://huggingface.co/spaces/${HF_SPACE_ID} (build status is on the Space page)"
+git -C "$STAGE" init --quiet --initial-branch=main
+git -C "$STAGE" config user.name 'github-actions[bot]'
+git -C "$STAGE" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+git -C "$STAGE" add .
+git -C "$STAGE" commit --quiet -m "deploy: ${GITHUB_SHA:-$(git -C "$ROOT" rev-parse HEAD)}"
+git -C "$STAGE" remote add origin "https://huggingface.co/spaces/${HF_SPACE_ID}"
+git -C "$STAGE" -c credential.helper= push --force origin HEAD:main
+printf 'Deployment snapshot pushed to https://huggingface.co/spaces/%s\n' "$HF_SPACE_ID"
+printf 'Space image build and runtime readiness must be checked separately.\n'

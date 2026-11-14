@@ -1,10 +1,47 @@
-name: Retired deployment notice
+name: Deploy API to Hugging Face Space
+
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'server/**'
+      - 'deploy/huggingface/**'
+      - 'scripts/deploy_hf.sh'
+      - 'scripts/test_deploy_hf.py'
+      - '.github/workflows/deploy-huggingface.yml'
   workflow_dispatch:
+    inputs:
+      space_id:
+        description: 'Space ID (owner/name). Empty uses HF_SPACE_ID or ahmadjon09/fd33d.'
+        required: false
+        type: string
+
 permissions:
   contents: read
+
+concurrency:
+  group: deploy-huggingface
+  cancel-in-progress: false
+
 jobs:
-  notice:
+  deploy:
+    name: Force-sync API to Space
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_SPACE_ID: ${{ inputs.space_id || vars.HF_SPACE_ID || 'ahmadjon09/fd33d' }}
     steps:
-      - run: echo "Use the Node deployment guide in docs/DEPLOY.md. The previous runtime is retired."
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: client/.nvmrc
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install and test API
+        run: npm ci --prefix backend && npm test --prefix backend
+      - name: Check deployment staging
+        run: python3 scripts/test_deploy_hf.py
+      - name: Force-push deployment snapshot
+        run: bash scripts/deploy_hf.sh

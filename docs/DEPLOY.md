@@ -1,5 +1,7 @@
 # Node deployment
 
+For automatic API deployment to a Space on backend changes, see [DEPLOY-HF.md](DEPLOY-HF.md). The instructions below cover a self-hosted setup.
+
 Run the frontend and API as separate Node services behind one HTTPS ingress. Route `/api/*` and `/media/*` directly to the API on port 7861; send other routes to the frontend on 4321. The frontend also supports these routes through its Node-only proxy.
 
 1. Use Node 22.23.4 or newer. Run `npm ci` in both `backend` and `client`.
