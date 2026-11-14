@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -68,7 +69,14 @@ sys.exit(subprocess.call([os.environ["REAL_GIT"], *args]))
             self.assertIn('sdk_version: "6.31.0"', (stage / "README.md").read_text())
             self.assertFalse((stage / "Dockerfile").exists())
             self.assertIn("gradio==6.31.0", (stage / "requirements.txt").read_text())
-            self.assertIn("spaces==0.52.0", (stage / "requirements.txt").read_text())
+            requirements = [
+                line.split("#", 1)[0].strip()
+                for line in (stage / "requirements.txt").read_text().splitlines()
+            ]
+            runtime_requirements = [
+                line for line in requirements if re.match(r"(?i)^spaces\b", line)
+            ]
+            self.assertEqual(runtime_requirements, ["spaces"])
             args = json.loads((temp / "push.json").read_text())
             self.assertEqual(args[-4:], ["push", "--force", "origin", "HEAD:main"])
             config = (stage / ".git/config").read_text()

@@ -1,6 +1,7 @@
 gradio==6.31.0
 pydantic==2.12.5
-spaces==0.52.0
+# The Space builder selects the compatible runtime version.
+spaces
 torch==2.9.1
 numpy==2.2.6
 nodejs-wheel==24.19.0
