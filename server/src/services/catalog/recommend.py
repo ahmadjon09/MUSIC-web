@@ -39,7 +39,7 @@ from ...core.cache import SwrCache
 from ...core.errors import AppError
 from ..accounts import AccountService, Affinity
 from ..discovery import decode_cursor, encode_cursor
-from .catalog import Catalog, diversify
+from .catalog import Catalog, blend, diversify
 from .genres import SLUGS, engagement_score, genre_slug_for
 from .text import norm_key
 
@@ -143,7 +143,7 @@ class Recommender:
 
         ranked = [track for _score, track in sorted(best.values(), key=lambda pair: pair[0], reverse=True)]
         if ranked:
-            return diversify(ranked[:POOL_LIMIT], max_run=2)
+            return diversify(blend(ranked)[:POOL_LIMIT], max_run=2)
         # A brand-new listener has no signal. The chart beats an empty shelf that
         # looks like a broken page.
         chart, _cursor = await self.catalog.chart(limit=30)

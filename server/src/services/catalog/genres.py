@@ -13,6 +13,7 @@ import math
 from typing import Any
 
 from ...core.errors import NotFound
+from .ids import is_primary_track
 
 GENRES: tuple[dict[str, str], ...] = (
     {"slug": "lofi", "name": "Lo-Fi", "query": "lofi hip hop mix", "blurb": "Dusty drums, tape hiss and long study sessions. The genre that made background music a craft again."},
@@ -73,8 +74,22 @@ def genre_slug_for(label: str | None) -> str | None:
     return loose[0] if len(loose) == 1 else None
 
 
+#: Primary-source tracks carry no play or like counts. Scored as zero they would sink
+#: below every counted track in every ranking, so the "merge" would never show them.
+#: This puts them mid-pack (about a track with a few thousand plays and some likes).
+PRIMARY_BASELINE = 16.0
+
+
 def engagement_score(track: dict[str, Any]) -> float:
     """Log-scaled engagement, biased toward tracks that get saved, not just played."""
+    counts = (
+        track.get("playback_count") or 0,
+        track.get("likes_count") or 0,
+        track.get("reposts_count") or 0,
+        track.get("comment_count") or 0,
+    )
+    if not any(counts) and is_primary_track(str(track.get("id") or "")):
+        return PRIMARY_BASELINE
     return (
         math.log1p(track.get("playback_count") or 0)
         + 2.2 * math.log1p(track.get("likes_count") or 0)

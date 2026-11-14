@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 from urllib.parse import urlsplit
 
 _DEFAULTS: dict[str, str] = {
@@ -45,3 +46,30 @@ def origin_of(url: str) -> str:
     if not parts.scheme or not parts.netloc:
         return ""
     return f"{parts.scheme}://{parts.netloc}"
+
+
+# Words that name no one: labels of a hostname that are not worth masking.
+_GENERIC_LABELS = frozenset(
+    {"http", "https", "www", "api", "cdn", "media", "static", "data", "image", "images", "files",
+     "search", "stream", "audio", "track", "tracks", "client", "app", "web", "site", "text", "json"}
+)
+_WORD = re.compile(r"[a-z][a-z0-9]{3,}")
+
+
+def redaction_terms() -> frozenset[str]:
+    """Lower-case words that identify a configured source, derived from the table.
+
+    Logs and tracebacks that come from third-party code can name a source in free
+    text (an extractor's tag, a module path, a host). Rather than hard-coding those
+    names somewhere else, take them from the addresses this module already holds:
+    every host label and every bare word, built-in values and overrides alike.
+    """
+    words: set[str] = set()
+    for name, encoded in _DEFAULTS.items():
+        for value in (base64.b64decode(encoded).decode("utf-8"), os.environ.get(name, "")):
+            host = urlsplit(value.replace("{query}", "").replace("{id}", "")).hostname or ""
+            text = host if host else value
+            for word in _WORD.findall(text.lower().replace("-", " ").replace(".", " ")):
+                if word not in _GENERIC_LABELS:
+                    words.add(word)
+    return frozenset(words)

@@ -19,6 +19,7 @@ import urllib.request
 from typing import Any
 
 from ..core.config import Settings, get_settings
+from ..core.logging import safe_reason
 
 log = logging.getLogger("auralis.maintenance")
 
@@ -84,7 +85,7 @@ class ExtractorKeeper:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                log.warning("extractor check failed", extra={"extra_fields": {"err": str(exc)[:160]}})
+                log.warning("extractor check failed", extra={"extra_fields": {"err": safe_reason(exc)}})
             await asyncio.sleep(max(1, self.settings.extractor_autoupdate_hours) * 3600)
 
     async def _check_once(self) -> None:

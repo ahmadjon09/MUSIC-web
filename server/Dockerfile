@@ -36,17 +36,20 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Non-root: the Space only needs to write its audio cache and yt-dlp's state.
+# Non-root: the Space only needs to write its audio cache, the extractor's state and
+# the database. /data is where Hugging Face persistent storage (or a local volume,
+# `docker run -v auralis-data:/data`) is mounted; the app picks it up on its own.
+# Without a mount the database lives in the container and resets on restart.
 RUN useradd --create-home --uid 1000 auralis \
-    && mkdir -p "$AUDIO_CACHE_DIR" /home/auralis/.cache \
-    && chown -R auralis:auralis /app "$AUDIO_CACHE_DIR" /home/auralis
+    && mkdir -p "$AUDIO_CACHE_DIR" /home/auralis/.cache /data \
+    && chown -R auralis:auralis /app "$AUDIO_CACHE_DIR" /home/auralis /data
 
 USER auralis
 ENV HOME=/home/auralis
 
 EXPOSE 7860
 
-# The healthcheck is the API's own cheap endpoint: no yt-dlp, no upstream call.
+# The healthcheck is the API's own cheap endpoint: no extractor, no upstream call.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${PORT}/api/v1/healthz" || exit 1
 

@@ -17,7 +17,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Response
 
-from ..core.errors import AuthRequired, InvalidRequest, NotFound
+from ..core.errors import AuthRequired, NotFound
 from ..models.schemas import (
     AccountLibrary,
     AccountUser,
@@ -116,5 +116,3 @@ async def avatar(seed: str) -> Response:
         raise NotFound("Avatar not found.")
     return Response(content=avatar_svg(seed), media_type="image/svg+xml", headers=AVATAR_HEADERS)
 
-
-__all__ = ["router", "InvalidRequest"]

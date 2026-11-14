@@ -29,6 +29,7 @@ import contextlib
 import importlib.util
 import logging
 import random
+import re
 import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Awaitable, Callable
@@ -132,6 +133,30 @@ _CHALLENGE_MARKERS = (
 def looks_like_challenge(html: str) -> bool:
     head = html[:30_000].lower()
     return any(marker in head for marker in _CHALLENGE_MARKERS)
+
+
+_META_CHARSET = re.compile(rb"<meta[^>]+charset=[\"']?\s*([A-Za-z0-9_\-]{3,30})", re.IGNORECASE)
+
+
+def decode_page(raw: bytes, header_charset: str | None) -> str:
+    """Decode a page: the header's charset, else the ``<meta>`` one, else UTF-8.
+
+    Regional pages are often windows-1251 with the charset only declared in the
+    markup; decoding those as UTF-8 turns every title into noise.
+    """
+    candidates = [header_charset]
+    meta = _META_CHARSET.search(raw[:4096])
+    if meta:
+        candidates.append(meta.group(1).decode("ascii", "ignore"))
+    candidates.append("utf-8")
+    for name in candidates:
+        if not name:
+            continue
+        try:
+            return raw.decode(name, errors="strict" if name != "utf-8" else "replace")
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return raw.decode("utf-8", errors="replace")
 
 
 @dataclass
@@ -482,7 +507,7 @@ class SourceFetcher:
                     break  # a truncated page still parses; an unbounded one is a risk
                 chunks.append(chunk)
             raw = b"".join(chunks)
-            text = raw.decode(response.encoding or "utf-8", errors="replace")
+            text = decode_page(raw, response.charset_encoding)
         if looks_like_challenge(text):
             raise SourceBlocked("Source served a challenge page.")
         return FetchedPage(url, status, text, (time.perf_counter() - started) * 1000, ident.ident)

@@ -26,13 +26,13 @@ import logging
 import re
 import time
 from typing import Any, Iterable
-from urllib.parse import quote
 
 import httpx
 
 from ..core.config import Settings, get_settings
 from ..core.endpoints import endpoint
 from ..core.errors import DrmProtected, NotFound, UpstreamError, UpstreamTimeout
+from ..core.logging import safe_reason
 
 log = logging.getLogger("auralis.discovery")
 
@@ -100,6 +100,30 @@ class DiscoveryError(UpstreamError):
     """
 
 
+class _SilentLogger:
+    """Hand this to the extractor so it never writes to the console itself.
+
+    Without a logger it prints its own errors to stderr, in its own words (site
+    names, addresses), straight into the container log. Our log lines carry the
+    event instead, in neutral terms.
+    """
+
+    def debug(self, msg: str) -> None:
+        pass
+
+    info = warning = error = debug
+
+
+_SILENT = _SilentLogger()
+
+# After a failed key bootstrap, answer "unavailable" straight away for this long
+# instead of letting every request queue behind another blocking attempt. The
+# background keeper retries; listeners get their fallback in microseconds, not seconds.
+BOOTSTRAP_COOLDOWN = 20.0
+# A forced refresh right after a successful one cannot produce a different key.
+REFRESH_MIN_GAP = 5.0
+
+
 class DiscoveryClient:
     """Async façade over the discovery catalogue API with a shared pooled HTTP client."""
 
@@ -108,6 +132,8 @@ class DiscoveryClient:
         self._client: httpx.AsyncClient | None = None
         self._client_id: str | None = None
         self._client_id_lock = asyncio.Lock()
+        self._bootstrap_failed_at: float | None = None
+        self._bootstrap_ok_at: float | None = None
         self._request_timeout = self.settings.upstream_timeout_seconds
         # Last observed upstream outcome. Surfaced on /healthz so "the empty
         # lists are the upstream's fault, not ours" needs one curl instead of a
@@ -146,7 +172,7 @@ class DiscoveryClient:
         def _blocking() -> str | None:
             import yt_dlp
 
-            ydl = yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True})
+            ydl = yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "logger": _SILENT})
             try:
                 ydl.extract_info(f"{endpoint('DISCOVERY_SEARCH_PREFIX')}auralis", download=False)
             except Exception:  # noqa: BLE001 - the search result itself is irrelevant
@@ -158,10 +184,7 @@ class DiscoveryClient:
             cached = await loop.run_in_executor(None, _blocking)
         except Exception as exc:  # noqa: BLE001 - import/runtime failure of the extractor
             self.last_error = "extractor_unavailable"
-            log.error(
-                "client_id bootstrap failed",
-                extra={"extra_fields": {"err": f"{type(exc).__name__}: {str(exc)[:160]}"}},
-            )
+            log.error("client_id bootstrap failed", extra={"extra_fields": {"err": safe_reason(exc)}})
             raise UpstreamError("The catalogue is temporarily unavailable.") from exc
         if not cached:
             # Surface *why* on /healthz: an empty catalogue with no explanation is
@@ -182,7 +205,18 @@ class DiscoveryClient:
         async with self._client_id_lock:
             if self._client_id and not force:
                 return self._client_id
-            self._client_id = await self._bootstrap_client_id()
+            now = time.monotonic()
+            if force and self._client_id and self._bootstrap_ok_at and now - self._bootstrap_ok_at < REFRESH_MIN_GAP:
+                return self._client_id  # another request just refreshed it
+            if self._bootstrap_failed_at is not None and now - self._bootstrap_failed_at < BOOTSTRAP_COOLDOWN:
+                raise UpstreamError("The catalogue is temporarily unavailable.")
+            try:
+                self._client_id = await self._bootstrap_client_id()
+            except UpstreamError:
+                self._bootstrap_failed_at = time.monotonic()
+                raise
+            self._bootstrap_failed_at = None
+            self._bootstrap_ok_at = time.monotonic()
             log.info("discovery client_id acquired")
             return self._client_id
 
@@ -502,7 +536,7 @@ class DiscoveryClient:
         except (NotFound, UpstreamError, UpstreamTimeout) as exc:
             log.warning(
                 "trending chart unavailable; falling back to search",
-                extra={"extra_fields": {"err": str(exc)[:120]}},
+                extra={"extra_fields": {"err": safe_reason(exc)}},
             )
         items = self._listable(out)
         if items:
@@ -616,6 +650,7 @@ class DiscoveryClient:
                 "skip_download": True,
                 "socket_timeout": 20,
                 "noprogress": True,
+                "logger": _SILENT,
             }
             url = endpoint("DISCOVERY_TRACK_URL").replace("{id}", str(track_id))
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -654,7 +689,7 @@ class DiscoveryClient:
                 raise NotFound("This track is no longer available.") from exc
             if "geo" in lowered or "not available in your country" in lowered:
                 raise UpstreamError("This track is not available in the server's region.") from exc
-            log.warning("resolve failed", extra={"extra_fields": {"track_id": track_id, "error": message[:300]}})
+            log.warning("resolve failed", extra={"extra_fields": {"track_id": track_id, "error": safe_reason(exc)}})
             raise UpstreamError("This track could not be prepared for playback.") from exc
 
     # ------------------------------------------------------------------ misc

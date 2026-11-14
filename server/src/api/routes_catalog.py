@@ -141,8 +141,10 @@ async def track_lookup(
     raw = body.get("ids") if isinstance(body, dict) else None
     if not isinstance(raw, list):
         raise InvalidRequest("Send {\"ids\": [...]}.")
+    if len(raw) > 60:
+        raise InvalidRequest("Send at most 60 ids per request.")
     ids: list[str] = []
-    for value in raw[:60]:
+    for value in raw:
         try:
             candidate = validate_track_id(str(value))
         except NotFound:

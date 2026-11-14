@@ -17,9 +17,8 @@ os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("LOG_JSON", "false")
 os.environ.setdefault("AUDIO_CACHE_DIR", "/tmp/auralis-test-cache")
 
-from src.core.config import Settings, get_settings  # noqa: E402
+from src.core.config import Settings  # noqa: E402
 from src.core.errors import (  # noqa: E402
-    AppError,
     RateLimited,
     SessionInvalid,
     StreamLinkInvalid,

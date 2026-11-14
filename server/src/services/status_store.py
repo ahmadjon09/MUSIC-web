@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
+from ..core.cache import SwrCache
 from ..core.config import Settings, get_settings
 from ..core.db import Database
 
@@ -127,6 +128,9 @@ class StatusStore:
         self._streaks: dict[str, dict[str, Any]] = {}
         self._loaded = False
         self.retention_days = max(1, self.settings.status_retention_days)
+        # The public page is polled by every visitor; one database read per half
+        # minute is plenty. Per store, not per process, so two stores never share it.
+        self._memo = SwrCache(30, stale=120, keep_on_error=600, max_items=2)
 
     # ------------------------------------------------------------------ writes
     async def load(self) -> None:
@@ -244,6 +248,10 @@ class StatusStore:
         await self.db.write(tx)
 
     # ------------------------------------------------------------------ reads
+    async def public_snapshot(self) -> dict[str, Any]:
+        """``snapshot`` memoised for 30 s (stale for up to 2 more while it refreshes)."""
+        return await self._memo.through("snapshot", self.snapshot)
+
     async def snapshot(self) -> dict[str, Any]:
         """The public payload behind the status page."""
         now = self._clock()

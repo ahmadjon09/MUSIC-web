@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ArtistRef(BaseModel):
@@ -173,7 +173,12 @@ class HealthResponse(BaseModel):
 
 
 class Credentials(BaseModel):
-    """Email and password: the only way in. No phone number, no social sign-in."""
+    """Email and password: the only way in. No phone number, no social sign-in.
+
+    Unknown fields are rejected rather than ignored, so nothing else can be
+    smuggled into an account (a ``phone`` or ``provider`` key is a 400)."""
+
+    model_config = ConfigDict(extra="forbid")
 
     email: str = Field(max_length=254)
     password: str = Field(max_length=128)

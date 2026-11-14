@@ -47,8 +47,8 @@ MAX_IMAGE_BYTES = 3 * 1024 * 1024
 MISS_TTL = 30 * 60
 SIZES = {"sm": 120, "md": 300, "lg": 600}
 SIZE_NAMES = {"sm": "small", "md": "medium", "lg": "large"}
-_DEEZER_KEYS = {"sm": "cover_small", "md": "cover_medium", "lg": "cover_big"}
-_DEEZER_PICTURE = {"sm": "picture_small", "md": "picture_medium", "lg": "picture_big"}
+_COVER_KEYS = {"sm": "cover_small", "md": "cover_medium", "lg": "cover_big"}
+_PICTURE_KEYS = {"sm": "picture_small", "md": "picture_medium", "lg": "picture_big"}
 
 # Catalogue artwork ends in a size token we can swap for a CDN-resized variant.
 _SIZED_ART = re.compile(r"-(?:large|t\d+x\d+|crop|tiny|small|badge|mini|original)\.jpg$")
@@ -132,11 +132,12 @@ def placeholder_svg(seed_text: str, label: str = "") -> bytes:
         r = 60 + digest[10 + i * 3] / 255 * 90
         shapes.append(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="{r:.0f}" fill="#fff" fill-opacity="{0.05 + i * 0.03:.2f}"/>')
     text = html.escape(initials(label or seed_text))
+    gid = f"cv{digest[:4].hex()}"
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="300" height="300">'
-        f'<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{c1}"/>'
+        f'<defs><linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{c1}"/>'
         f'<stop offset="1" stop-color="{c2}"/></linearGradient></defs>'
-        f'<rect width="300" height="300" fill="url(#g)"/>{"".join(shapes)}'
+        f'<rect width="300" height="300" fill="url(#{gid})"/>{"".join(shapes)}'
         f'<text x="150" y="176" text-anchor="middle" font-family="Inter,system-ui,sans-serif" font-size="96" '
         f'font-weight="700" fill="#fff" fill-opacity="0.88">{text}</text></svg>'
     )
@@ -312,7 +313,7 @@ class ArtworkService:
         best: tuple[float, str] | None = None
         for item in (data or {}).get("data", []) if isinstance(data, dict) else []:
             album = item.get("album") or {}
-            cover = album.get(_DEEZER_KEYS[size]) or album.get("cover_big") or album.get("cover_medium")
+            cover = album.get(_COVER_KEYS[size]) or album.get("cover_big") or album.get("cover_medium")
             if not cover:
                 continue
             score = match_score(artist, title, str((item.get("artist") or {}).get("name") or ""), str(item.get("title") or ""))
@@ -336,7 +337,7 @@ class ArtworkService:
             return None
         data = await self._json(f"{self.lookup_url.rstrip('/')}/artist", {"q": name, "limit": 5})
         for item in (data or {}).get("data", []) if isinstance(data, dict) else []:
-            picture = item.get(_DEEZER_PICTURE[size]) or item.get("picture_big")
+            picture = item.get(_PICTURE_KEYS[size]) or item.get("picture_big")
             if picture and similarity(name, str(item.get("name") or "")) >= 0.6:
                 return picture
         return None

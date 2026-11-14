@@ -19,6 +19,7 @@ from typing import Any
 
 from ..core.config import Settings, get_settings
 from ..core.errors import InvalidRequest, UpstreamError
+from ..core.logging import safe_reason
 
 log = logging.getLogger("auralis.recognize")
 
@@ -101,15 +102,15 @@ class Recognizer:
     # ------------------------------------------------------------------ fingerprint
     async def _fingerprint(self, path: str) -> dict[str, Any] | None:
         def _blocking() -> dict[str, Any] | None:
-            from shazamio import Shazam
+            from shazamio import Shazam as FingerprintClient
 
             async def _inner() -> dict[str, Any] | None:
-                shazam = Shazam()
+                client = FingerprintClient()
                 try:
-                    return await shazam.recognize(path)
+                    return await client.recognize(path)
                 finally:
                     with _suppress_all():
-                        await shazam.close() if hasattr(shazam, "close") else None
+                        await client.close() if hasattr(client, "close") else None
 
             return asyncio.run(_inner())
 
@@ -118,7 +119,7 @@ class Recognizer:
         except TimeoutError as exc:
             raise UpstreamError("Recognition timed out. Try again.") from exc
         except Exception as exc:  # noqa: BLE001 - the client raises heterogeneous errors
-            log.warning("fingerprint error", extra={"extra_fields": {"err": str(exc)[:200]}})
+            log.warning("fingerprint error", extra={"extra_fields": {"err": safe_reason(exc)}})
             raise UpstreamError("Recognition is temporarily unavailable.") from exc
         return _shape(raw)
 

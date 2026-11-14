@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 
 from ..core.config import Settings, get_settings
+from ..core.logging import safe_reason
 
 log = logging.getLogger("auralis.lyrics")
 
@@ -108,7 +109,7 @@ class LyricsService:
             try:
                 remote = await self._from_library(title=title, artist=artist, duration_ms=duration_ms)
             except (httpx.HTTPError, ValueError) as exc:
-                log.warning("lyrics lookup failed", extra={"extra_fields": {"track": track_id, "err": str(exc)[:120]}})
+                log.warning("lyrics lookup failed", extra={"extra_fields": {"track": track_id, "err": safe_reason(exc)}})
                 remote = None
             if remote is not None:
                 result = remote

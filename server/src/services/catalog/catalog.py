@@ -26,6 +26,7 @@ recording from discovery.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import base64
 import dataclasses
 import json
@@ -111,6 +112,35 @@ def diversify(items: list[dict[str, Any]], max_run: int = 3) -> list[dict[str, A
                         pick = index
                         break
         out.append(pending.pop(pick))
+    return out
+
+
+def blend(ranked: list[dict[str, Any]], share: float = 0.3) -> list[dict[str, Any]]:
+    """Keep both sources visible in a ranked list.
+
+    Within one source the order is untouched; across sources the natural (ranked)
+    order wins, except that the primary source is pulled forward whenever it has
+    fallen below ``share`` of the list so far. Without this a source that publishes
+    no play or like counts sinks under one that does, and the merged list would
+    quietly be single-source for its first dozens of rows. With only one source
+    present the list is returned as it was.
+    """
+    flags = [is_primary_track(str(t.get("id") or "")) for t in ranked]
+    count = sum(flags)
+    if count == 0 or count == len(ranked):
+        return ranked
+    primary = deque(t for t, f in zip(ranked, flags) if f)
+    other = deque(t for t, f in zip(ranked, flags) if not f)
+    position = {id(t): i for i, t in enumerate(ranked)}
+    out: list[dict[str, Any]] = []
+    took = 0
+    while primary or other:
+        quota = int(share * (len(out) + 1))
+        if primary and (not other or took < quota or position[id(primary[0])] < position[id(other[0])]):
+            out.append(primary.popleft())
+            took += 1
+        else:
+            out.append(other.popleft())
     return out
 
 
@@ -398,8 +428,15 @@ class Catalog:
         return await self._bridge.through(f"b:{entry.id}", run)
 
     async def _build_pool(self, track_id: str) -> list[dict[str, Any]]:
-        base = await self.get_track(track_id)
         entry = await self.directory.track(track_id)
+        try:
+            base = await self.get_track(track_id)
+        except _SOFT_ERRORS:
+            # The seed was listed moments ago (that is how a caller has its id), so the
+            # directory still knows its artist and title even if a refresh fails now.
+            if entry is None:
+                raise
+            base = from_directory(entry, self.settings.max_track_duration_ms)
         artist = base.get("artist") or {}
         artist_name = str(artist.get("username") or "")
         title = str(base.get("title") or "")
@@ -447,7 +484,7 @@ class Catalog:
                 if previous is None or relevance > previous[0]:
                     scored[key] = (relevance, item)
         ranked = [item for _score, item in sorted(scored.values(), key=lambda pair: pair[0], reverse=True)]
-        return diversify(ranked[:POOL_MAX])
+        return diversify(blend(ranked)[:POOL_MAX])
 
     async def _discovery_related_pages(self, discovery_id: str, pages: int = 3) -> list[dict[str, Any]]:
         async def one(offset: int) -> list[dict[str, Any]]:
@@ -583,7 +620,7 @@ class Catalog:
                     if key not in best or score > best[key][0]:
                         best[key] = (score, track)
             ranked = [t for _s, t in sorted(best.values(), key=lambda pair: pair[0], reverse=True)]
-            return diversify(ranked[:POOL_MAX])
+            return diversify(blend(ranked)[:POOL_MAX])
 
         pool = await self.cached("playlist_related", playlist_id, self.settings.related_cache_ttl_seconds, run, keep=12 * 3600)
         page = pool[offset : offset + limit]
@@ -685,7 +722,10 @@ class Catalog:
         ranked = ordered()
         if len(ranked) < want + 1 and ranked:
             seed = ranked[0][1]
-            more, _next = await self.related(str(seed["id"]), limit=30)
+            try:
+                more, _next = await self.related(str(seed["id"]), limit=30)
+            except _SOFT_ERRORS:
+                more = []  # one failed step must not stop the next from filling the list
             for track in more:
                 candidates.setdefault(_track_key(track), (0.1, track))
             ranked = ordered()
@@ -693,9 +733,15 @@ class Catalog:
             fillers: list[dict[str, Any]] = []
             slug = genre_slug_for(genre)
             if slug:
-                fillers.extend((await self.genre(slug, limit=20))[0])
+                try:
+                    fillers.extend((await self.genre(slug, limit=20))[0])
+                except _SOFT_ERRORS:
+                    pass
             if len(ranked) + len(fillers) < want + 1:
-                fillers.extend((await self.chart(limit=20))[0])
+                try:
+                    fillers.extend((await self.chart(limit=20))[0])
+                except _SOFT_ERRORS:
+                    pass
             for track in fillers:
                 candidates.setdefault(_track_key(track), (0.05, track))
             ranked = ordered()

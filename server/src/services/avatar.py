@@ -113,10 +113,12 @@ def avatar_svg(seed: str) -> str:
     c2 = _hsl(hue + shift, 70 + b[5] % 16, 40 + b[7] % 10)
     angle = b[28] * 360 / 255
     body = _STYLES[b[29] % len(_STYLES)](b)
+    # A per-avatar id: several avatars inlined into one page must not share a gradient.
+    gid = f"av{seed[:8].lower()}"
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" width="{SIZE}" height="{SIZE}" '
         f'role="img" aria-label="Avatar">'
-        f'<defs><linearGradient id="g" gradientTransform="rotate({angle:.0f} .5 .5)">'
+        f'<defs><linearGradient id="{gid}" gradientTransform="rotate({angle:.0f} .5 .5)">'
         f'<stop offset="0" stop-color="{c1}"/><stop offset="1" stop-color="{c2}"/></linearGradient></defs>'
-        f'<rect width="{SIZE}" height="{SIZE}" fill="url(#g)"/>{body}</svg>'
+        f'<rect width="{SIZE}" height="{SIZE}" fill="url(#{gid})"/>{body}</svg>'
     )

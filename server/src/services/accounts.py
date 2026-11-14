@@ -440,8 +440,16 @@ class AccountService:
                     "ON CONFLICT(user_id, term) DO UPDATE SET count = count + 1, last_at = excluded.last_at",
                     args,
                 )
+            elif name == "search_seen":
+                # Sync only says "this term exists in the browser's library". Repeating
+                # the same sync must not inflate the count the recommender reads.
+                conn.execute(
+                    "INSERT INTO search_terms(user_id, term, count, last_at) VALUES (?,?,1,?) "
+                    "ON CONFLICT(user_id, term) DO NOTHING",
+                    args,
+                )
         # Keep per-user search history bounded.
-        users = {args[0] for _name, args in ops if _name == "search"}
+        users = {args[0] for _name, args in ops if _name in ("search", "search_seen")}
         for user_id in users:
             conn.execute(
                 "DELETE FROM search_terms WHERE user_id = ? AND term NOT IN "
@@ -465,10 +473,15 @@ class AccountService:
                     "at": at, "completed": True, "context": "import",
                     "duration_ms": item.get("duration_ms") or 0, "listened_ms": item.get("listened_ms") or 0,
                 })
-        for term in (snapshot.get("searches") or [])[:100]:
-            events.append({"type": "search", "q": term})
         for start in range(0, len(events), MAX_BATCH):
             await self.record_events(user_id, events[start : start + MAX_BATCH])
+        seen: list[tuple[str, tuple[Any, ...]]] = []
+        for term in (snapshot.get("searches") or [])[:100]:
+            normal = normalise_term(term)
+            if normal is not None:
+                seen.append(("search_seen", (user_id, normal, int(now))))
+        if seen:
+            await self.db.write(lambda c: self._apply(c, seen))
         return await self.library(user_id)
 
     async def library(self, user_id: str, history_limit: int = 200) -> dict[str, Any]:

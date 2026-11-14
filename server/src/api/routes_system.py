@@ -8,7 +8,6 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, Request, Response
 
-from ..core.cache import SwrCache
 from ..core.errors import InvalidRequest, SessionRequired
 from ..core.logging import metrics
 from ..core.security import client_ip, verify_turnstile
@@ -78,9 +77,12 @@ def _catalogue_health(services: Any) -> dict[str, object]:
     probe = getattr(services.discovery, "diagnostics", None)
     detail: dict[str, object] = probe() if callable(probe) else {"available": False}
     primary = services.primary.diagnostics() if services.primary is not None else {"enabled": False}
+    # The specific cause (an auth refusal, a bad payload, a missing extractor) is for
+    # operators and lives in the logs; the public payload only says whether it works.
+    failing = bool(detail.get("last_error"))
     return {
-        "available": not detail.get("last_error"),
-        "last_error": detail.get("last_error"),
+        "available": not failing,
+        "last_error": "unavailable" if failing else None,
         "last_ok_age_s": detail.get("last_ok_age_s"),
         "primary": {
             "enabled": bool(primary.get("enabled")),
@@ -231,7 +233,4 @@ async def uptime(services: ServicesDep, response: Response) -> dict[str, Any]:
     if store is None:
         return {"generated_at": int(time.time()), "retention_days": 90, "components": [], "incidents": [],
                 "overall": {"state": "unknown", "message": "Collecting data", "uptime_90d": None}}
-    return await _uptime_cache.through("snapshot", store.snapshot)
-
-
-_uptime_cache = SwrCache(30, stale=120, keep_on_error=600, max_items=2)
+    return await store.public_snapshot()
