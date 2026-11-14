@@ -41,7 +41,7 @@ import type {
  * single-origin-demo case. In production this is the Space origin set in
  * PUBLIC_API_BASE and the API answers CORS directly.
  */
-const API_BASE = (import.meta.env.PUBLIC_API_BASE ?? '').replace(/\/$/, '');
+const API_BASE = __API_BASE__.replace(/\/$/, '');
 const TURNSTILE_KEY = (import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '').trim();
 const SESSION_STORAGE = 'auralis.session.v1';
 
@@ -95,6 +95,17 @@ export function setAuthToken(token: string | null): void {
 
 export function getAuthToken(): string | null {
   return authToken;
+}
+
+let accountId: string | null = null;
+
+/** Who is signed in, for the parts that must not mix two people's data (the outbox). */
+export function setAccountId(id: string | null): void {
+  accountId = id;
+}
+
+export function getAccountId(): string | null {
+  return accountId;
 }
 
 /** Called once when the server says the stored account token is no longer valid. */
@@ -379,7 +390,7 @@ export const api = {
   suggestions: (q: string, signal?: AbortSignal) =>
     apiGet<{ tracks: Track[]; artists: Artist[] }>(`/api/v1/search/suggest?q=${encodeURIComponent(q)}`, { signal }),
 
-  track: (id: string) => listeningSnapshot(`auralis.track.${id}`, () => apiGet<{ track: Track }>(`/api/v1/tracks/${id}`)),
+  track: (id: string) => listeningSnapshot(`auralis.track.v2.${id}`, () => apiGet<{ track: Track }>(`/api/v1/tracks/${id}`)),
 
   /** Tracks like this one. Pages through a pool of a couple of hundred; stop at `next_cursor === null`. */
   related: (id: string, limit = 12, cursor?: string | null, signal?: AbortSignal) =>

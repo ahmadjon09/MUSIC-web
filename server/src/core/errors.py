@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import ORJSONResponse
+from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
@@ -165,35 +165,35 @@ def error_payload(code: str, message: str, detail: dict[str, Any] | None = None)
 
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
-    async def _app_error(_: Request, exc: AppError) -> ORJSONResponse:
-        return ORJSONResponse(
+    async def _app_error(_: Request, exc: AppError) -> JSONResponse:
+        return JSONResponse(
             error_payload(exc.code, exc.message, exc.detail),
             status_code=exc.status,
             headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)
-    async def _validation(_: Request, exc: RequestValidationError) -> ORJSONResponse:
+    async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
         first = exc.errors()[0] if exc.errors() else {}
         loc = ".".join(str(p) for p in first.get("loc", ()) if p != "body")
         message = f"Invalid parameter: {loc}" if loc else "Invalid request."
-        return ORJSONResponse(
+        return JSONResponse(
             error_payload("invalid_request", message), status_code=400
         )
 
     @app.exception_handler(StarletteHTTPException)
-    async def _http(_: Request, exc: StarletteHTTPException) -> ORJSONResponse:
+    async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         code = {401: "session_required", 403: "forbidden", 404: "not_found", 405: "method_not_allowed"}.get(
             exc.status_code, "http_error"
         )
         detail = exc.detail if isinstance(exc.detail, str) else None
-        return ORJSONResponse(
+        return JSONResponse(
             error_payload(code, detail or "Request failed."), status_code=exc.status_code
         )
 
     @app.exception_handler(Exception)
-    async def _unhandled(_: Request, __: Exception) -> ORJSONResponse:
+    async def _unhandled(_: Request, __: Exception) -> JSONResponse:
         # Never leak internals; the logger records the traceback server-side.
-        return ORJSONResponse(
+        return JSONResponse(
             error_payload("internal_error", "An unexpected error occurred."), status_code=500
         )

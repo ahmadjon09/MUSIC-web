@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 import { usePlayer } from '../src/stores/player';
 import type { Track } from '../src/lib/types';
@@ -94,5 +95,135 @@ describe('position belongs to one track', () => {
     expect(store().currentTime).toBe(0);
     expect(store().duration).toBe(0);
     expect(store().isPlaying).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Growing the queue (continuous playback)
+// ---------------------------------------------------------------------------
+import { KEEP_BEHIND, buildShuffleOrder, extendedQueue, nextIndex, persistable, tracksAhead } from '../src/stores/player';
+
+const many = (from: number, count: number) => Array.from({ length: count }, (_, i) => track(`t${from + i}`));
+const seeded = (seed = 1) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+describe('extending the queue', () => {
+  it('appends new tracks and skips ones already queued', () => {
+    const state = { queue: many(0, 3), index: 1, shuffle: false, shuffleOrder: [] as number[] };
+    const out = extendedQueue(state, [...many(2, 3), ...many(10, 2)]);
+    expect(out.queue.map((t) => t.id)).toEqual(['t0', 't1', 't2', 't3', 't4', 't10', 't11']);
+    expect(out.added).toBe(4);
+    expect(out.index).toBe(1);
+  });
+
+  it('adds nothing, and changes nothing, when every track is already there', () => {
+    const state = { queue: many(0, 3), index: 2, shuffle: false, shuffleOrder: [] as number[] };
+    const out = extendedQueue(state, many(0, 3));
+    expect(out.added).toBe(0);
+    expect(out.queue).toBe(state.queue);
+  });
+
+  it('skips tracks that cannot be played', () => {
+    const state = { queue: many(0, 1), index: 0, shuffle: false, shuffleOrder: [] as number[] };
+    const blocked = { ...track('x'), playable: false };
+    expect(extendedQueue(state, [blocked, track('y')]).queue.map((t) => t.id)).toEqual(['t0', 'y']);
+  });
+
+  it('never lists the same track twice even if the incoming list repeats it', () => {
+    const state = { queue: many(0, 1), index: 0, shuffle: false, shuffleOrder: [] as number[] };
+    const out = extendedQueue(state, [track('a'), track('a'), track('a')]);
+    expect(out.queue.filter((t) => t.id === 'a')).toHaveLength(1);
+  });
+
+  it('drops tracks far behind the playhead so a long session cannot grow without bound', () => {
+    const state = { queue: many(0, 100), index: 90, shuffle: false, shuffleOrder: [] as number[] };
+    const out = extendedQueue(state, many(100, 20));
+    expect(out.index).toBe(KEEP_BEHIND);
+    expect(out.queue).toHaveLength(KEEP_BEHIND + 1 + 9 + 20); // behind + current + still ahead + new
+    expect(out.queue[out.index]!.id).toBe('t90'); // the playhead still points at the same track
+    expect(out.queue[0]!.id).toBe(`t${90 - KEEP_BEHIND}`);
+  });
+
+  it('keeps a shuffled queue in the order it had and shuffles only the new tracks onto the end', () => {
+    const queue = many(0, 5);
+    const order = buildShuffleOrder(5, 2, seeded(3));
+    const out = extendedQueue({ queue, index: 2, shuffle: true, shuffleOrder: order }, many(5, 4), seeded(9));
+    expect(out.shuffleOrder.slice(0, 5)).toEqual(order); // what was already planned is untouched
+    expect([...out.shuffleOrder].sort((a, b) => a - b)).toEqual(Array.from({ length: 9 }, (_, i) => i)); // a permutation
+    expect(new Set(out.shuffleOrder.slice(5))).toEqual(new Set([5, 6, 7, 8]));
+  });
+
+  it('remaps a shuffled order consistently when old tracks are trimmed away', () => {
+    const queue = many(0, 80);
+    const order = buildShuffleOrder(80, 60, seeded(5));
+    const out = extendedQueue({ queue, index: 60, shuffle: true, shuffleOrder: order }, many(80, 10), seeded(2));
+    expect(out.shuffleOrder).toHaveLength(out.queue.length);
+    expect([...out.shuffleOrder].sort((a, b) => a - b)).toEqual(Array.from({ length: out.queue.length }, (_, i) => i));
+    expect(out.shuffleOrder[0]).toBeDefined();
+  });
+
+  it('gives the player something to continue with once the end is reached', () => {
+    useDirect();
+    store().playQueue(many(0, 2), 1);
+    expect(nextIndex(store(), true)).toBe(-1); // the end of the queue: this is where it would stop
+    expect(store().extendQueue(many(5, 3))).toBe(3);
+    expect(nextIndex(store(), true)).toBe(2);
+  });
+
+  it('counts how many tracks are still to come', () => {
+    useDirect();
+    store().playQueue(many(0, 5), 1);
+    expect(tracksAhead(store())).toBe(3);
+    store().playQueue(many(0, 5), 4);
+    expect(tracksAhead(store())).toBe(0);
+    expect(tracksAhead({ queue: [], index: 0, shuffle: false, shuffleOrder: [] })).toBe(0);
+  });
+});
+
+function useDirect() {
+  store().clearQueue();
+  if (store().shuffle) store().toggleShuffle();
+}
+
+describe('what is saved for the next visit', () => {
+  it('writes a window around the playhead, not a whole marathon session', () => {
+    useDirect();
+    store().playQueue(many(0, 600), 300);
+    const saved = JSON.parse(persistable(store()));
+    expect(saved.queue.length).toBeLessThanOrEqual(141);
+    expect(saved.queue[saved.index].id).toBe('t300');
+  });
+
+  it('remembers autoplay', () => {
+    store().setAutoplay(false);
+    expect(JSON.parse(persistable(store())).autoplay).toBe(false);
+    store().setAutoplay(true);
+  });
+});
+
+describe('restoring a saved session', () => {
+  it('cleans tracks saved by an older version: foreign image addresses are dropped', () => {
+    const old = { ...track('p0123456789abcdef'), artwork: { small: 'https://cdn.example.test/a.jpg', medium: '/api/v1/art/x?s=md', large: null, crop: null } };
+    localStorage.setItem('auralis.player.v1', JSON.stringify({ queue: [old, { junk: true }, null], savedAt: Date.now(), index: 0, volume: 2, rate: 9, repeat: 'sideways' }));
+    store().clearQueue();
+    store()._hydrate();
+    expect(store().queue).toHaveLength(1);
+    expect(store().queue[0]!.artwork.small).toBeNull();
+    expect(store().queue[0]!.artwork.medium).toBe('/api/v1/art/x?s=md');
+    expect(store().volume).toBe(1); // clamped
+    expect(store().rate).toBe(1); // out of range: default
+    expect(store().repeat).toBe('off');
+  });
+
+  it('does not bring back a queue from yesterday', () => {
+    localStorage.setItem('auralis.player.v1', JSON.stringify({ queue: [track('a')], savedAt: Date.now() - 9 * 3600_000, index: 0 }));
+    store().clearQueue();
+    store()._hydrate();
+    expect(store().queue).toEqual([]);
+  });
+
+  it('survives corrupt storage', () => {
+    localStorage.setItem('auralis.player.v1', '{not json');
+    store().clearQueue();
+    expect(() => store()._hydrate()).not.toThrow();
   });
 });

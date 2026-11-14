@@ -1,21 +1,39 @@
 /**
- * Local library: likes, playlists and play history live in localStorage.
- * No accounts, so this file *is* the user's account — hence the export/import.
+ * The listener's library: likes, playlists, history, recent searches.
+ *
+ * It lives in this browser (localStorage), so it works offline, instantly and for
+ * someone who never signs in. For a signed-in listener it is also mirrored to the
+ * account: likes and searches are queued to the outbox as they happen, and
+ * `adopt` merges what the account holds back in. The browser copy stays the source
+ * of truth for what is on screen; the account is what follows the listener to another
+ * device.
  */
 
 import { create } from 'zustand';
+import { outbox } from '../lib/outbox';
+import { sanitizeTrack } from '../lib/sanitize';
 import type { PlaylistLocal, Track } from '../lib/types';
 
 const STORAGE_KEY = 'auralis.library.v1';
 const HISTORY_LIMIT = 200;
 const TRACK_CACHE_LIMIT = 400;
+const SEARCH_LIMIT = 20;
+
+export interface HistoryEntry {
+  id: string;
+  at: number;
+}
 
 export interface LibraryState {
   liked: Record<string, Track>;
+  /** When each like happened (ms). Older saves have none: those sort last. */
+  likedAt: Record<string, number>;
   playlists: PlaylistLocal[];
-  history: { id: string; at: number }[];
+  history: HistoryEntry[];
   /** Small cache of track objects so the library renders without the network. */
   tracks: Record<string, Track>;
+  /** Recent searches, newest first. */
+  searches: string[];
   hydrated: boolean;
 }
 
@@ -24,7 +42,7 @@ export interface LibraryActions {
   toggleLike: (track: Track) => boolean;
   isLiked: (id: string) => boolean;
   likesList: () => Track[];
-  createPlaylist: (name: string) => PlaylistLocal;
+  createPlaylist: (name: string, firstTrack?: Track) => PlaylistLocal;
   renamePlaylist: (id: string, name: string) => void;
   deletePlaylist: (id: string) => void;
   addToPlaylist: (playlistId: string, track: Track) => void;
@@ -33,34 +51,40 @@ export interface LibraryActions {
   recordPlay: (track: Track) => void;
   historyList: () => Track[];
   clearHistory: () => void;
+  recordSearch: (query: string) => void;
+  clearSearches: () => void;
   exportJson: () => string;
   importJson: (json: string) => { likes: number; playlists: number; history: number };
   remember: (tracks: Track[]) => void;
+  /** Merge what the account holds (already resolved to tracks) into this browser. */
+  adopt: (input: { likes: { track: Track; at: number }[]; history: { track: Track; at: number }[]; searches: string[] }) => void;
+  /** What a first sync sends: ids and times only. */
+  snapshot: () => { likes: { id: string; at: number }[]; history: { id: string; at: number }[]; searches: string[] };
+  /** Forget everything on this device. */
+  wipe: () => void;
 }
 
 export type LibraryStore = LibraryState & LibraryActions;
 
-const empty: LibraryState = { liked: {}, playlists: [], history: [], tracks: {}, hydrated: false };
+const empty: LibraryState = { liked: {}, likedAt: {}, playlists: [], history: [], tracks: {}, searches: [], hydrated: false };
 
 function persist(state: LibraryState): void {
   if (typeof window === 'undefined') return;
+  const body = (full: boolean) =>
+    JSON.stringify({
+      liked: Object.values(state.liked),
+      likedAt: state.likedAt,
+      playlists: state.playlists,
+      history: full ? state.history : state.history.slice(0, 50),
+      tracks: full ? state.tracks : {},
+      searches: state.searches,
+    });
   try {
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        liked: Object.values(state.liked),
-        playlists: state.playlists,
-        history: state.history,
-        tracks: state.tracks,
-      }),
-    );
+    window.localStorage.setItem(STORAGE_KEY, body(true));
   } catch {
-    /* quota exceeded: drop the track cache and retry once */
+    // Quota exceeded: drop the track cache (it can be refetched) and retry once.
     try {
-      window.localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ liked: Object.values(state.liked), playlists: state.playlists, history: state.history.slice(0, 50), tracks: {} }),
-      );
+      window.localStorage.setItem(STORAGE_KEY, body(false));
     } catch {
       /* give up quietly; the in-memory library still works for this session */
     }
@@ -71,14 +95,26 @@ function newId(): string {
   return `pl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-declare global {
-  interface Window {
-    /** One store per tab, shared by every island that mounts. */
-    __auralis_library_store__?: typeof rawLibraryStore;
+const cleanTracks = (list: unknown): Track[] =>
+  Array.isArray(list) ? list.map(sanitizeTrack).filter((track): track is Track => track !== null) : [];
+
+const cleanHistory = (list: unknown): HistoryEntry[] =>
+  Array.isArray(list)
+    ? list.filter((e): e is HistoryEntry => !!e && typeof (e as HistoryEntry).id === 'string' && Number.isFinite((e as HistoryEntry).at))
+    : [];
+
+function trimTracks(tracks: Record<string, Track>, keep: Set<string>): Record<string, Track> {
+  const ids = Object.keys(tracks);
+  if (ids.length <= TRACK_CACHE_LIMIT) return tracks;
+  const out = { ...tracks };
+  for (const id of ids) {
+    if (Object.keys(out).length <= TRACK_CACHE_LIMIT) break;
+    if (!keep.has(id)) delete out[id];
   }
+  return out;
 }
 
-const rawLibraryStore = create<LibraryStore>()((set, get) => ({
+export const useLibrary = create<LibraryStore>()((set, get) => ({
   ...empty,
 
   hydrate: () => {
@@ -86,19 +122,22 @@ const rawLibraryStore = create<LibraryStore>()((set, get) => ({
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as {
-          liked?: Track[];
-          playlists?: PlaylistLocal[];
-          history?: { id: string; at: number }[];
-          tracks?: Record<string, Track>;
-        };
+        const saved = JSON.parse(raw) as Record<string, unknown>;
         const liked: Record<string, Track> = {};
-        for (const track of parsed.liked ?? []) liked[track.id] = track;
+        for (const track of cleanTracks(saved.liked)) liked[track.id] = track;
+        const tracks: Record<string, Track> = {};
+        for (const track of cleanTracks(Object.values((saved.tracks as object) ?? {}))) tracks[track.id] = track;
+        const likedAt: Record<string, number> = {};
+        for (const [id, at] of Object.entries((saved.likedAt as Record<string, unknown>) ?? {})) {
+          if (liked[id] && typeof at === 'number' && Number.isFinite(at)) likedAt[id] = at;
+        }
         set({
           liked,
-          playlists: parsed.playlists ?? [],
-          history: parsed.history ?? [],
-          tracks: parsed.tracks ?? {},
+          likedAt,
+          playlists: Array.isArray(saved.playlists) ? (saved.playlists as PlaylistLocal[]).filter((p) => p && typeof p.id === 'string' && Array.isArray(p.trackIds)) : [],
+          history: cleanHistory(saved.history),
+          tracks,
+          searches: Array.isArray(saved.searches) ? (saved.searches as unknown[]).filter((q): q is string => typeof q === 'string').slice(0, SEARCH_LIMIT) : [],
           hydrated: true,
         });
         return;
@@ -112,99 +151,103 @@ const rawLibraryStore = create<LibraryStore>()((set, get) => ({
   toggleLike: (track) => {
     const state = get();
     const liked = { ...state.liked };
+    const likedAt = { ...state.likedAt };
     const tracks = { ...state.tracks, [track.id]: track };
     const nowLiked = !liked[track.id];
-    if (nowLiked) liked[track.id] = track;
-    else delete liked[track.id];
-    const next = { ...state, liked, tracks };
-    set({ liked, tracks });
-    persist(next);
+    const at = Date.now();
+    if (nowLiked) {
+      liked[track.id] = track;
+      likedAt[track.id] = at;
+    } else {
+      delete liked[track.id];
+      delete likedAt[track.id];
+    }
+    set({ liked, likedAt, tracks });
+    persist({ ...state, liked, likedAt, tracks });
+    outbox.push({ type: nowLiked ? 'like' : 'unlike', track_id: track.id, at });
     return nowLiked;
   },
 
   isLiked: (id) => Boolean(get().liked[id]),
 
-  likesList: () => Object.values(get().liked).sort((a, b) => Number(b.id) - Number(a.id)),
+  likesList: () => {
+    const { liked, likedAt } = get();
+    // Newest like first. Likes saved before times were recorded keep their saved order, after the dated ones.
+    return Object.values(liked)
+      .map((track, order) => ({ track, order, at: likedAt[track.id] ?? 0 }))
+      .sort((a, b) => b.at - a.at || b.order - a.order)
+      .map((entry) => entry.track);
+  },
 
-  createPlaylist: (name) => {
+  createPlaylist: (name, firstTrack) => {
+    const now = Date.now();
     const playlist: PlaylistLocal = {
       id: newId(),
-      name: name.trim() || 'New playlist',
-      trackIds: [],
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      name: name.trim().slice(0, 60) || 'New playlist',
+      trackIds: firstTrack ? [firstTrack.id] : [],
+      createdAt: now,
+      updatedAt: now,
     };
-    const playlists = [...get().playlists, playlist];
-    set({ playlists });
-    persist({ ...get(), playlists });
+    const state = get();
+    const playlists = [...state.playlists, playlist];
+    const tracks = firstTrack ? { ...state.tracks, [firstTrack.id]: firstTrack } : state.tracks;
+    set({ playlists, tracks });
+    persist({ ...state, playlists, tracks });
     return playlist;
   },
 
   renamePlaylist: (id, name) => {
-    const playlists = get().playlists.map((playlist) =>
-      playlist.id === id ? { ...playlist, name: name.trim() || playlist.name, updatedAt: Date.now() } : playlist,
-    );
+    const state = get();
+    const playlists = state.playlists.map((p) => (p.id === id ? { ...p, name: name.trim().slice(0, 60) || p.name, updatedAt: Date.now() } : p));
     set({ playlists });
-    persist({ ...get(), playlists });
+    persist({ ...state, playlists });
   },
 
   deletePlaylist: (id) => {
-    const playlists = get().playlists.filter((playlist) => playlist.id !== id);
+    const state = get();
+    const playlists = state.playlists.filter((p) => p.id !== id);
     set({ playlists });
-    persist({ ...get(), playlists });
+    persist({ ...state, playlists });
   },
 
   addToPlaylist: (playlistId, track) => {
     const state = get();
-    const playlists = state.playlists.map((playlist) => {
-      if (playlist.id !== playlistId) return playlist;
-      if (playlist.trackIds.includes(track.id)) return playlist;
-      return { ...playlist, trackIds: [...playlist.trackIds, track.id], updatedAt: Date.now() };
-    });
+    const playlists = state.playlists.map((p) =>
+      p.id !== playlistId || p.trackIds.includes(track.id) ? p : { ...p, trackIds: [...p.trackIds, track.id], updatedAt: Date.now() },
+    );
     const tracks = { ...state.tracks, [track.id]: track };
     set({ playlists, tracks });
     persist({ ...state, playlists, tracks });
   },
 
   removeFromPlaylist: (playlistId, trackId) => {
-    const playlists = get().playlists.map((playlist) =>
-      playlist.id === playlistId
-        ? { ...playlist, trackIds: playlist.trackIds.filter((id) => id !== trackId), updatedAt: Date.now() }
-        : playlist,
+    const state = get();
+    const playlists = state.playlists.map((p) =>
+      p.id === playlistId ? { ...p, trackIds: p.trackIds.filter((id) => id !== trackId), updatedAt: Date.now() } : p,
     );
     set({ playlists });
-    persist({ ...get(), playlists });
+    persist({ ...state, playlists });
   },
 
   reorderPlaylist: (playlistId, from, to) => {
-    const playlists = get().playlists.map((playlist) => {
-      if (playlist.id !== playlistId) return playlist;
-      const trackIds = [...playlist.trackIds];
-      if (from < 0 || to < 0 || from >= trackIds.length || to >= trackIds.length) return playlist;
+    const state = get();
+    const playlists = state.playlists.map((p) => {
+      if (p.id !== playlistId) return p;
+      const trackIds = [...p.trackIds];
+      if (from < 0 || to < 0 || from >= trackIds.length || to >= trackIds.length) return p;
       const [moved] = trackIds.splice(from, 1);
-      if (moved === undefined) return playlist;
+      if (moved === undefined) return p;
       trackIds.splice(to, 0, moved);
-      return { ...playlist, trackIds, updatedAt: Date.now() };
+      return { ...p, trackIds, updatedAt: Date.now() };
     });
     set({ playlists });
-    persist({ ...get(), playlists });
+    persist({ ...state, playlists });
   },
 
   recordPlay: (track) => {
     const state = get();
-    const history = [{ id: track.id, at: Date.now() }, ...state.history.filter((entry) => entry.id !== track.id)].slice(
-      0,
-      HISTORY_LIMIT,
-    );
-    const tracks: Record<string, Track> = { ...state.tracks, [track.id]: track };
-    const ids = Object.keys(tracks);
-    if (ids.length > TRACK_CACHE_LIMIT) {
-      const keep = new Set([...history.map((entry) => entry.id), ...Object.keys(state.liked)]);
-      for (const id of ids) {
-        if (!keep.has(id)) delete tracks[id];
-        if (Object.keys(tracks).length <= TRACK_CACHE_LIMIT) break;
-      }
-    }
+    const history = [{ id: track.id, at: Date.now() }, ...state.history.filter((entry) => entry.id !== track.id)].slice(0, HISTORY_LIMIT);
+    const tracks = trimTracks({ ...state.tracks, [track.id]: track }, new Set([...history.map((e) => e.id), ...Object.keys(state.liked)]));
     set({ history, tracks });
     persist({ ...state, history, tracks });
   },
@@ -225,13 +268,30 @@ const rawLibraryStore = create<LibraryStore>()((set, get) => ({
   },
 
   historyList: () => {
-    const { history, tracks } = get();
-    return history.map((entry) => tracks[entry.id]).filter((track): track is Track => Boolean(track));
+    const { history, tracks, liked } = get();
+    return history.map((entry) => tracks[entry.id] ?? liked[entry.id]).filter((track): track is Track => Boolean(track));
   },
 
   clearHistory: () => {
+    const state = get();
     set({ history: [] });
-    persist({ ...get(), history: [] });
+    persist({ ...state, history: [] });
+  },
+
+  recordSearch: (query) => {
+    const q = query.trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (q.length < 2) return;
+    const state = get();
+    const searches = [q, ...state.searches.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, SEARCH_LIMIT);
+    set({ searches });
+    persist({ ...state, searches });
+    outbox.push({ type: 'search', q, at: Date.now() });
+  },
+
+  clearSearches: () => {
+    const state = get();
+    set({ searches: [] });
+    persist({ ...state, searches: [] });
   },
 
   exportJson: () => {
@@ -239,11 +299,13 @@ const rawLibraryStore = create<LibraryStore>()((set, get) => ({
     return JSON.stringify(
       {
         format: 'auralis-library',
-        version: 1,
+        version: 2,
         exportedAt: new Date().toISOString(),
         liked: Object.values(state.liked),
+        likedAt: state.likedAt,
         playlists: state.playlists,
         history: state.history,
+        searches: state.searches,
         tracks: state.tracks,
       },
       null,
@@ -252,46 +314,81 @@ const rawLibraryStore = create<LibraryStore>()((set, get) => ({
   },
 
   importJson: (json) => {
-    const parsed = JSON.parse(json) as {
-      format?: string;
-      liked?: Track[];
-      playlists?: PlaylistLocal[];
-      history?: { id: string; at: number }[];
-      tracks?: Record<string, Track>;
-    };
-    if (parsed.format && parsed.format !== 'auralis-library') {
-      throw new Error('That file is not an Auralis library export.');
+    const parsed = JSON.parse(json) as Record<string, unknown>;
+    if (parsed.format && parsed.format !== 'auralis-library') throw new Error('That file is not an Auralis library export.');
+    const state = get();
+    const incomingLiked = cleanTracks(parsed.liked);
+    const liked = { ...state.liked };
+    const likedAt = { ...state.likedAt };
+    const importedAt = (parsed.likedAt as Record<string, unknown>) ?? {};
+    for (const track of incomingLiked) {
+      liked[track.id] = track;
+      const at = importedAt[track.id];
+      if (likedAt[track.id] === undefined && typeof at === 'number') likedAt[track.id] = at;
     }
+    const playlists = [...state.playlists];
+    const incomingPlaylists = Array.isArray(parsed.playlists) ? (parsed.playlists as PlaylistLocal[]).filter((p) => p && typeof p.id === 'string' && Array.isArray(p.trackIds)) : [];
+    for (const playlist of incomingPlaylists) if (!playlists.some((existing) => existing.id === playlist.id)) playlists.push(playlist);
+    const seen = new Set(state.history.map((entry) => entry.id));
+    const incomingHistory = cleanHistory(parsed.history);
+    const history = [...state.history, ...incomingHistory.filter((entry) => !seen.has(entry.id))].sort((a, b) => b.at - a.at).slice(0, HISTORY_LIMIT);
+    const incomingTracks: Record<string, Track> = {};
+    for (const track of cleanTracks(Object.values((parsed.tracks as object) ?? {}))) incomingTracks[track.id] = track;
+    const tracks = { ...state.tracks, ...incomingTracks };
+    const searches = [...new Set([...state.searches, ...(Array.isArray(parsed.searches) ? (parsed.searches as unknown[]).filter((q): q is string => typeof q === 'string') : [])])].slice(0, SEARCH_LIMIT);
+    set({ liked, likedAt, playlists, history, tracks, searches });
+    persist({ ...state, liked, likedAt, playlists, history, tracks, searches });
+    return { likes: incomingLiked.length, playlists: incomingPlaylists.length, history: incomingHistory.length };
+  },
+
+  adopt: ({ likes, history, searches }) => {
     const state = get();
     const liked = { ...state.liked };
-    for (const track of parsed.liked ?? []) liked[track.id] = track;
-    const playlists = [...state.playlists];
-    for (const playlist of parsed.playlists ?? []) {
-      if (!playlists.some((existing) => existing.id === playlist.id)) playlists.push(playlist);
+    const likedAt = { ...state.likedAt };
+    const tracks = { ...state.tracks };
+    for (const { track, at } of likes) {
+      const clean = sanitizeTrack(track);
+      if (!clean) continue;
+      tracks[clean.id] = clean;
+      if (!liked[clean.id]) {
+        liked[clean.id] = clean;
+        likedAt[clean.id] = at;
+      } else if (likedAt[clean.id] === undefined) {
+        likedAt[clean.id] = at;
+      }
     }
-    const seen = new Set(state.history.map((entry) => entry.id));
-    const history = [...state.history];
-    for (const entry of parsed.history ?? []) {
-      if (!seen.has(entry.id)) history.push(entry);
+    const latest = new Map(state.history.map((entry) => [entry.id, entry.at]));
+    for (const { track, at } of history) {
+      const clean = sanitizeTrack(track);
+      if (!clean) continue;
+      tracks[clean.id] = clean;
+      if ((latest.get(clean.id) ?? 0) < at) latest.set(clean.id, at);
     }
-    history.sort((a, b) => b.at - a.at);
-    const tracks = { ...state.tracks, ...(parsed.tracks ?? {}) };
-    set({ liked, playlists, history: history.slice(0, HISTORY_LIMIT), tracks });
-    persist({ ...get(), liked, playlists, history: history.slice(0, HISTORY_LIMIT), tracks });
+    const merged = [...latest.entries()].map(([id, at]) => ({ id, at })).sort((a, b) => b.at - a.at).slice(0, HISTORY_LIMIT);
+    const nextSearches = [...new Set([...state.searches, ...searches])].slice(0, SEARCH_LIMIT);
+    const kept = trimTracks(tracks, new Set([...merged.map((e) => e.id), ...Object.keys(liked)]));
+    set({ liked, likedAt, history: merged, tracks: kept, searches: nextSearches });
+    persist({ ...state, liked, likedAt, history: merged, tracks: kept, searches: nextSearches });
+  },
+
+  snapshot: () => {
+    const { liked, likedAt, history, searches } = get();
     return {
-      likes: Object.keys(parsed.tracks ?? {}).length,
-      playlists: parsed.playlists?.length ?? 0,
-      history: parsed.history?.length ?? 0,
+      likes: Object.keys(liked).slice(0, 2000).map((id) => ({ id, at: likedAt[id] ?? Date.now() })),
+      history: history.slice(0, 500).map((entry) => ({ id: entry.id, at: entry.at })),
+      searches: searches.slice(0, 100),
     };
   },
+
+  wipe: () => {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      /* nothing to remove */
+    }
+    set({ ...empty, hydrated: true });
+  },
 }));
-
-export const useLibrary =
-  (typeof window !== 'undefined' && window.__auralis_library_store__) || rawLibraryStore;
-
-if (typeof window !== 'undefined') {
-  window.__auralis_library_store__ = useLibrary;
-}
 
 export function playlistTracks(playlist: PlaylistLocal | undefined, tracks: Record<string, Track>): Track[] {
   if (!playlist) return [];

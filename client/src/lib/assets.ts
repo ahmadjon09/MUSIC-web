@@ -12,7 +12,7 @@
  * component remembering to. With no API origin configured it does nothing at all.
  */
 
-const CONFIGURED_BASE = String(import.meta.env?.PUBLIC_API_BASE ?? '').replace(/\/$/, '');
+const CONFIGURED_BASE = __API_BASE__.replace(/\/$/, '');
 
 /** Only paths the API itself serves images from are rewritten. */
 const IMAGE_PREFIXES = ['/api/v1/art/', '/api/v1/avatar/'];

@@ -1,0 +1,95 @@
+/* ---------------------------------------------------------------------------
+   Auralis design tokens.
+
+   Two palettes (warm dusk, warm paper) share one saffron accent. Every text colour
+   below is checked against every surface it can sit on by tests/tokens.test.ts, so
+   WCAG AA is a property of this file, not of anyone's eyesight.
+
+   The runtime variables are --c-*; Tailwind's @theme maps them to utilities
+   (bg-surface-1, text-ink-0, border-line …) in index.css, so switching the theme
+   is one attribute on <html> and nothing re-renders.
+   --------------------------------------------------------------------------- */
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --c-bg: #12110f;
+  --c-s1: #191815;
+  --c-s2: #211f1b;
+  --c-s3: #2a2722;
+  --c-s4: #3a362f;
+  --c-ink0: #f5f0e6;
+  --c-ink1: #c4bdae;
+  --c-ink2: #a39c8d;
+  --c-line: rgb(255 244 224 / 0.09);
+  --c-line-strong: rgb(255 244 224 / 0.18);
+  --c-accent: #e8a33d;
+  --c-accent-ink: #1a1408;
+  --c-accent-text: #eab04f;
+  --c-accent-soft: rgb(232 163 61 / 0.14);
+  --c-danger: #f0776b;
+  --c-ok: #6fbf8f;
+  --c-warn: #e8b04a;
+  --c-focus: #f2b85c;
+  --c-scrim: rgb(0 0 0 / 0.62);
+  --c-glass: rgb(25 24 21 / 0.86);
+  --sh1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --sh2: 0 10px 28px -10px rgb(0 0 0 / 0.65);
+  --sh3: 0 28px 70px -24px rgb(0 0 0 / 0.8);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --c-bg: #faf7f2;
+  --c-s1: #ffffff;
+  --c-s2: #f3efe7;
+  --c-s3: #e9e3d6;
+  --c-s4: #d9d1c0;
+  --c-ink0: #1c1a16;
+  --c-ink1: #4a453b;
+  --c-ink2: #655f52;
+  --c-line: rgb(60 45 20 / 0.11);
+  --c-line-strong: rgb(60 45 20 / 0.22);
+  /* A deeper saffron than the dark theme: the light page needs 3:1 around an
+     icon-only control such as the play button. */
+  --c-accent: #c47a10;
+  --c-accent-ink: #1a1408;
+  --c-accent-text: #87500a;
+  --c-accent-soft: rgb(196 122 16 / 0.16);
+  --c-danger: #b3261e;
+  --c-ok: #176a3b;
+  --c-warn: #7d5200;
+  --c-focus: #87500a;
+  --c-scrim: rgb(28 22 10 / 0.5);
+  --c-glass: rgb(255 255 255 / 0.86);
+  --sh1: 0 1px 2px rgb(60 45 20 / 0.12);
+  --sh2: 0 10px 28px -10px rgb(60 45 20 / 0.28);
+  --sh3: 0 28px 70px -24px rgb(60 45 20 / 0.4);
+}
+
+:root {
+  /* Safe areas: the notch, the home indicator, rounded corners. */
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+
+  /* Shell geometry. Every fixed bar publishes its height so nothing hard-codes it. */
+  --tab-h: 56px;
+  --mini-h: 64px;
+  --bar-h: 88px;
+  --rail-w: 72px;
+  --sidebar-w: 264px;
+
+  /* Layers, lowest to highest. One place to reason about what covers what. */
+  --z-header: 20;
+  --z-nav: 30;
+  --z-player: 40;
+  --z-scrim: 60;
+  --z-sheet: 70;
+  --z-fullscreen: 80;
+  --z-toast: 100;
+
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-spring: cubic-bezier(0.2, 1.1, 0.3, 1);
+}

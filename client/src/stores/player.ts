@@ -1,16 +1,23 @@
 /**
- * Player store — the single source of truth for playback.
+ * Player store: the single source of truth for playback.
  *
- * The audio element lives outside the store (see player.ts) so that React
- * re-renders never touch the media element. The store holds state and intents;
- * the engine executes them. Queue logic is pure so it can be unit-tested
- * without a browser.
+ * The audio element lives outside the store (see audio/engine.ts) so React re-renders
+ * never touch the media element. The store holds state and intents; the engine carries
+ * them out. The queue logic here is pure so it can be tested without a browser.
  */
 
 import { create } from 'zustand';
+import { sanitizeTrack } from '../lib/sanitize';
 import type { RepeatMode, Track } from '../lib/types';
 
 const STORAGE_KEY = 'auralis.player.v1';
+/** A queue saved longer ago than this is not what the listener expects to come back to. */
+const RESUME_WINDOW_MS = 8 * 60 * 60 * 1000;
+/** Tracks kept behind the playhead when the queue grows, so "previous" still works. */
+export const KEEP_BEHIND = 30;
+/** What is written to storage: a window around the playhead, not an unbounded session. */
+const PERSIST_BEHIND = 20;
+const PERSIST_AHEAD = 120;
 
 export interface PlayerState {
   queue: Track[];
@@ -24,6 +31,10 @@ export interface PlayerState {
   repeat: RepeatMode;
   shuffle: boolean;
   rate: number;
+  /** Keep going with similar music when the queue runs out. */
+  autoplay: boolean;
+  /** The engine is fetching more tracks to append. */
+  extending: boolean;
   /** Order in which shuffled indices are played. Empty when shuffle is off. */
   shuffleOrder: number[];
   error: string | null;
@@ -35,14 +46,10 @@ export interface PlayerActions {
   playTrack: (track: Track, context?: { queue?: Track[]; label?: string; href?: string }) => void;
   playQueue: (tracks: Track[], startIndex: number, context?: { label?: string; href?: string }) => void;
   /**
-   * Play a context that the page only knows as ids (server-rendered shelves).
-   * Track objects for the neighbours are resolved lazily so a promise is returned.
+   * Play a context the page only knows as ids. The requested track starts at once; the
+   * rest of the context follows from one batched request.
    */
-  playQueueByIds: (
-    ids: string[],
-    startIndex: number,
-    context?: { label?: string; href?: string },
-  ) => Promise<void>;
+  playQueueByIds: (ids: string[], startIndex: number, context?: { label?: string; href?: string }) => Promise<void>;
   toggle: () => void;
   play: () => void;
   pause: () => void;
@@ -54,7 +61,12 @@ export interface PlayerActions {
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   setRate: (rate: number) => void;
+  setAutoplay: (on: boolean) => void;
+  /** Jump to a track already in the queue and play it. */
+  playIndex: (index: number) => void;
   addToQueue: (track: Track, position?: 'next' | 'end') => void;
+  /** Append more tracks to the end of the queue. Returns how many were new. */
+  extendQueue: (tracks: Track[]) => number;
   removeFromQueue: (index: number) => void;
   moveInQueue: (from: number, to: number) => void;
   clearQueue: () => void;
@@ -63,6 +75,7 @@ export interface PlayerActions {
   _setBuffering: (buffering: boolean) => void;
   _setTime: (time: number, duration: number) => void;
   _setError: (message: string | null) => void;
+  _setExtending: (extending: boolean) => void;
   _hydrate: () => void;
 }
 
@@ -80,6 +93,8 @@ const initial: PlayerState = {
   repeat: 'off',
   shuffle: false,
   rate: 1,
+  autoplay: true,
+  extending: false,
   shuffleOrder: [],
   error: null,
   originLabel: '',
@@ -100,7 +115,10 @@ export function buildShuffleOrder(length: number, current: number, random: () =>
 }
 
 /** Index of the next track given repeat/shuffle state. -1 means "stop". */
-export function nextIndex(state: Pick<PlayerState, 'queue' | 'index' | 'repeat' | 'shuffle' | 'shuffleOrder'>, auto: boolean): number {
+export function nextIndex(
+  state: Pick<PlayerState, 'queue' | 'index' | 'repeat' | 'shuffle' | 'shuffleOrder'>,
+  auto: boolean,
+): number {
   const { queue, index, repeat, shuffle, shuffleOrder } = state;
   if (queue.length === 0) return -1;
   if (repeat === 'one' && auto) return index;
@@ -126,16 +144,62 @@ export function previousIndex(state: Pick<PlayerState, 'queue' | 'index' | 'repe
   return repeat === 'all' ? queue.length - 1 : 0;
 }
 
+/** How many tracks are still to come after the current one (0 when the queue is about to run dry). */
+export function tracksAhead(state: Pick<PlayerState, 'queue' | 'index' | 'shuffle' | 'shuffleOrder'>): number {
+  const { queue, index, shuffle, shuffleOrder } = state;
+  if (queue.length === 0) return 0;
+  if (shuffle && shuffleOrder.length === queue.length) return Math.max(0, shuffleOrder.length - 1 - shuffleOrder.indexOf(index));
+  return Math.max(0, queue.length - 1 - index);
+}
+
+/**
+ * The state after appending `incoming`: tracks already queued are skipped, tracks far
+ * behind the playhead are dropped (a long listening session must not grow the queue
+ * and its saved copy without bound), and a shuffled queue keeps the order it had and
+ * gains the new tracks in random order at its end.
+ */
+export function extendedQueue(
+  state: Pick<PlayerState, 'queue' | 'index' | 'shuffle' | 'shuffleOrder'>,
+  incoming: readonly Track[],
+  random: () => number = Math.random,
+): { queue: Track[]; index: number; shuffleOrder: number[]; added: number } {
+  const seen = new Set(state.queue.map((track) => track.id));
+  const fresh: Track[] = [];
+  for (const track of incoming) {
+    if (!track.playable || seen.has(track.id)) continue;
+    seen.add(track.id);
+    fresh.push(track);
+  }
+  if (fresh.length === 0) return { queue: state.queue, index: state.index, shuffleOrder: state.shuffleOrder, added: 0 };
+
+  const drop = Math.max(0, state.index - KEEP_BEHIND);
+  const queue = [...state.queue.slice(drop), ...fresh];
+  const index = state.index - drop;
+  if (!state.shuffle) return { queue, index, shuffleOrder: [], added: fresh.length };
+
+  const kept = state.shuffleOrder.map((i) => i - drop).filter((i) => i >= 0);
+  const firstNew = queue.length - fresh.length;
+  const tail = Array.from({ length: fresh.length }, (_, i) => firstNew + i);
+  for (let i = tail.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    [tail[i], tail[j]] = [tail[j]!, tail[i]!];
+  }
+  const shuffleOrder = [...kept, ...tail];
+  return { queue, index, shuffleOrder: shuffleOrder.length === queue.length ? shuffleOrder : buildShuffleOrder(queue.length, index, random), added: fresh.length };
+}
+
 export function persistable(state: PlayerState): string {
+  const from = Math.max(0, state.index - PERSIST_BEHIND);
   return JSON.stringify({
-    queue: state.queue,
+    queue: state.queue.slice(from, state.index + PERSIST_AHEAD),
     savedAt: Date.now(),
-    index: state.index,
+    index: state.index - from,
     volume: state.volume,
     muted: state.muted,
     repeat: state.repeat,
     shuffle: state.shuffle,
     rate: state.rate,
+    autoplay: state.autoplay,
     originLabel: state.originLabel,
     originHref: state.originHref,
   });
@@ -143,10 +207,12 @@ export function persistable(state: PlayerState): string {
 
 declare global {
   interface Window {
-    /** One store per tab, shared by every island that mounts. */
+    /** One store per tab, shared by every module that imports it. */
     __auralis_player_store__?: typeof rawStore;
   }
 }
+
+const IDS_PER_LOOKUP = 60;
 
 const rawStore = create<PlayerStore>()((set, get) => ({
   ...initial,
@@ -174,14 +240,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     const queue = [...state.queue];
     const existing = queue.findIndex((item) => item.id === track.id);
     if (existing >= 0) {
-      set({
-        index: existing,
-        isPlaying: true,
-        isBuffering: true,
-        currentTime: 0,
-        duration: 0,
-        error: null,
-      });
+      set({ index: existing, isPlaying: true, isBuffering: true, currentTime: 0, duration: 0, error: null });
       return;
     }
     const insertAt = queue.length === 0 ? 0 : state.index + 1;
@@ -218,42 +277,42 @@ const rawStore = create<PlayerStore>()((set, get) => ({
 
   playQueueByIds: async (ids, startIndex, context) => {
     if (ids.length === 0) return;
-    const start = ids[Math.min(Math.max(0, startIndex), ids.length - 1)];
+    const at = Math.min(Math.max(0, startIndex), ids.length - 1);
+    const start = ids[at];
     if (!start) return;
     const { api } = await import('../lib/api');
-    // Resolve only what is needed to start: the requested track first, then the
-    // rest of the context in the background. Pressing play must not wait for 30
-    // network round trips.
-    const resolved = new Map<string, Track>();
+
+    // Pressing play must not wait for the whole context: start with the one track that
+    // was asked for (one small, cacheable request)…
+    let first: Track;
     try {
-      const first = await api.track(start);
-      resolved.set(first.track.id, first.track);
+      first = (await api.track(start)).track;
     } catch {
       return;
     }
-    const ordered = ids.map((id) => resolved.get(id)).filter((t): t is Track => Boolean(t));
-    get().playQueue(ordered, 0, context);
+    get().playQueue([first], 0, context);
 
-    void Promise.all(
-      ids.map(async (id) => {
-        if (resolved.has(id)) return;
-        try {
-          const page = await api.track(id);
-          resolved.set(id, page.track);
-        } catch {
-          /* a missing neighbour just shortens the queue */
-        }
-      }),
-    ).then(() => {
-      const full = ids.map((id) => resolved.get(id)).filter((t): t is Track => Boolean(t));
-      const current = get().queue[get().index];
-      if (!current || get().originLabel !== (context?.label ?? get().originLabel)) return;
-      const state = get();
-      const at = full.findIndex((t) => t.id === current.id);
-      if (at >= 0 && full.length > state.queue.length) {
-        set({ queue: full, index: at });
+    // …then fill in the rest from batched lookups, 60 ids a request, instead of one
+    // request per neighbour.
+    const wanted = ids.filter((id) => id !== first.id);
+    const found = new Map<string, Track>([[first.id, first]]);
+    try {
+      for (let i = 0; i < wanted.length; i += IDS_PER_LOOKUP) {
+        const page = await api.lookup(wanted.slice(i, i + IDS_PER_LOOKUP));
+        for (const track of page.items) found.set(track.id, track);
       }
-    });
+    } catch {
+      /* a missing neighbour just shortens the queue */
+    }
+    const full = ids.map((id) => found.get(id)).filter((track): track is Track => Boolean(track));
+    const state = get();
+    const current = state.queue[state.index];
+    // Only if the listener is still in this context: they may have moved on meanwhile.
+    if (!current || current.id !== first.id || state.originLabel !== (context?.label ?? state.originLabel)) return;
+    const position = full.findIndex((track) => track.id === current.id);
+    if (position >= 0 && full.length > state.queue.length) {
+      set({ queue: full, index: position, shuffleOrder: state.shuffle ? buildShuffleOrder(full.length, position) : [] });
+    }
   },
 
   toggle: () => {
@@ -276,8 +335,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
 
   previous: () => {
     const state = get();
-    // Behaviour that matches every music app users already know: a tap after
-    // 3 seconds restarts the track instead of going back.
+    // What every music app does: a tap after 3 seconds restarts the track instead of going back.
     if (state.currentTime > 3) {
       set({ currentTime: 0 });
       return;
@@ -296,10 +354,19 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     set({ shuffle, shuffleOrder: shuffle ? buildShuffleOrder(state.queue.length, state.index) : [] });
   },
   cycleRepeat: () =>
-    set((state) => ({
-      repeat: state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off',
-    })),
+    set((state) => ({ repeat: state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off' })),
   setRate: (rate) => set({ rate }),
+  setAutoplay: (autoplay) => set({ autoplay }),
+
+  playIndex: (index) => {
+    const state = get();
+    if (index < 0 || index >= state.queue.length) return;
+    if (index === state.index) {
+      set({ isPlaying: true });
+      return;
+    }
+    set({ index, isPlaying: true, isBuffering: true, currentTime: 0, duration: 0, error: null });
+  },
 
   addToQueue: (track, position = 'end') => {
     const state = get();
@@ -321,6 +388,13 @@ const rawStore = create<PlayerStore>()((set, get) => ({
       index: insertAt <= state.index ? state.index + 1 : state.index,
       shuffleOrder: state.shuffle ? buildShuffleOrder(queue.length, state.index) : [],
     });
+  },
+
+  extendQueue: (tracks) => {
+    const result = extendedQueue(get(), tracks);
+    if (result.added === 0) return 0;
+    set({ queue: result.queue, index: result.index, shuffleOrder: result.shuffleOrder });
+    return result.added;
   },
 
   removeFromQueue: (index) => {
@@ -352,7 +426,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     set({ queue, index });
   },
 
-  clearQueue: () => set({ queue: [], index: 0, isPlaying: false, currentTime: 0, duration: 0, error: null }),
+  clearQueue: () => set({ queue: [], index: 0, isPlaying: false, currentTime: 0, duration: 0, error: null, shuffleOrder: [] }),
 
   setQueue: (tracks) => set({ queue: tracks, index: Math.min(get().index, Math.max(0, tracks.length - 1)) }),
 
@@ -360,29 +434,32 @@ const rawStore = create<PlayerStore>()((set, get) => ({
   _setBuffering: (isBuffering) => set({ isBuffering }),
   _setTime: (currentTime, duration) => set({ currentTime, duration }),
   _setError: (error) => set({ error }),
+  _setExtending: (extending) => set({ extending }),
 
   _hydrate: () => {
     if (typeof window === 'undefined') return;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<PlayerState> & { queue?: unknown };
-      const snapshot = parsed as unknown as { savedAt?: number; queue?: Track[]; index?: number };
-      const queue = snapshot.savedAt && Date.now() - snapshot.savedAt < 8 * 60 * 60 * 1000 && Array.isArray(snapshot.queue)
-        ? snapshot.queue.filter(t => t && typeof t.id === 'string' && t.artist && t.artwork) : [];
+      const saved = JSON.parse(raw) as Partial<PlayerState> & { savedAt?: number; queue?: unknown[] };
+      const fresh = typeof saved.savedAt === 'number' && Date.now() - saved.savedAt < RESUME_WINDOW_MS;
+      // Anything saved by an older version is cleaned: foreign image addresses are dropped.
+      const queue = fresh && Array.isArray(saved.queue) ? saved.queue.map(sanitizeTrack).filter((t): t is Track => t !== null) : [];
       set({
         queue,
-        index: Math.min(Math.max(0, snapshot.index ?? 0), Math.max(0, queue.length - 1)),
-        volume: typeof parsed.volume === 'number' ? parsed.volume : initial.volume,
-        muted: Boolean(parsed.muted),
-        repeat: (parsed.repeat as RepeatMode) ?? 'off',
-        shuffle: Boolean(parsed.shuffle),
-        rate: typeof parsed.rate === 'number' ? parsed.rate : 1,
-        originLabel: typeof parsed.originLabel === 'string' ? parsed.originLabel : '',
-        originHref: typeof parsed.originHref === 'string' ? parsed.originHref : undefined,
+        index: Math.min(Math.max(0, saved.index ?? 0), Math.max(0, queue.length - 1)),
+        volume: typeof saved.volume === 'number' ? Math.min(1, Math.max(0, saved.volume)) : initial.volume,
+        muted: Boolean(saved.muted),
+        repeat: saved.repeat === 'all' || saved.repeat === 'one' ? saved.repeat : 'off',
+        shuffle: Boolean(saved.shuffle),
+        rate: typeof saved.rate === 'number' && saved.rate >= 0.5 && saved.rate <= 2 ? saved.rate : 1,
+        autoplay: saved.autoplay === undefined ? true : Boolean(saved.autoplay),
+        originLabel: typeof saved.originLabel === 'string' ? saved.originLabel : '',
+        originHref: typeof saved.originHref === 'string' ? saved.originHref : undefined,
       });
+      if (get().shuffle) set({ shuffleOrder: buildShuffleOrder(queue.length, get().index) });
     } catch {
-      /* corrupt storage should never break playback */
+      /* corrupt storage must never break playback */
     }
   },
 }));
@@ -403,6 +480,6 @@ export function persistPlayer(): void {
   }
 }
 
-export function currentTrack(state: PlayerState): Track | null {
+export function currentTrack(state: Pick<PlayerState, 'queue' | 'index'>): Track | null {
   return state.queue[state.index] ?? null;
 }

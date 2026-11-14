@@ -21,11 +21,15 @@ import type { Plugin } from 'vite';
 export interface HeaderOptions {
   /** Origin the browser calls for the API, or '' for the same-origin proxy. */
   apiOrigin: string;
+  /** Allow Cloudflare's challenge widget (only when a Turnstile site key is built in). */
+  turnstile?: boolean;
 }
 
-export function contentSecurityPolicy(scriptHashes: string[], apiOrigin: string): string {
+const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
+
+export function contentSecurityPolicy(scriptHashes: string[], apiOrigin: string, turnstile = false): string {
   const api = apiOrigin ? ` ${apiOrigin}` : '';
-  const scripts = ["'self'", ...scriptHashes.map((hash) => `'sha256-${hash}'`)].join(' ');
+  const scripts = ["'self'", ...scriptHashes.map((hash) => `'sha256-${hash}'`), ...(turnstile ? [TURNSTILE_ORIGIN] : [])].join(' ');
   return [
     "default-src 'self'",
     `script-src ${scripts}`,
@@ -38,6 +42,7 @@ export function contentSecurityPolicy(scriptHashes: string[], apiOrigin: string)
     "font-src 'self'",
     "manifest-src 'self'",
     "worker-src 'self'",
+    ...(turnstile ? [`frame-src ${TURNSTILE_ORIGIN}`] : []),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -116,7 +121,7 @@ export function staticHeaders(options: HeaderOptions): Plugin[] {
       closeBundle() {
         if (!building) return;
         mkdirSync(outDir, { recursive: true });
-        writeFileSync(join(outDir, '_headers'), headersFile(contentSecurityPolicy([...hashes], options.apiOrigin)));
+        writeFileSync(join(outDir, '_headers'), headersFile(contentSecurityPolicy([...hashes], options.apiOrigin, options.turnstile)));
       },
     },
   ];
