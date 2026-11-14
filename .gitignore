@@ -21,3 +21,9 @@ playwright-report/
 
 # Wrangler local state
 .wrangler/
+
+# Runtime state
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

@@ -1,3 +1,5 @@
+> Historical reference only. For the active Node runtime, see [deployment](./DEPLOY.md).
+
 # Frontend UI/UX auditi va refaktor
 
 ## 1. Skanerlash natijasi

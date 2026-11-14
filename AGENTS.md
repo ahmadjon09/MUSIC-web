@@ -1,33 +1,17 @@
-# Notes for agents working in this repo
+# Repository guide
 
-## Layout and commands
+- `backend/`: active Fastify API. Node 22.23.4+, `npm ci`, `npm test`, `npm start`.
+- `client/`: Astro SSR with React islands and the Node adapter. `npm ci`, `npx astro sync`, `npx tsc --noEmit`, `npm test`, `npm run build`.
+- `server/`: retired Python reference implementation. Do not deploy it.
+- `docs/DEPLOY.md` and `docs/IMPLEMENTATION.md`: active deployment and known limits. Other design documents are historical.
 
-* `client/` — Astro 7 SSR + React 19 islands. `npm ci`, `npm run dev`, `npm test`,
-  `npx tsc --noEmit`, `npm run build:cf`, `npm run check:cf`.
-* `server/` — FastAPI for a Hugging Face Space. `python -m pytest tests/ -q`.
-* The dev site proxies `/api` to `http://127.0.0.1:7861`. Both processes have to be
-  running for a page to render data.
+Use the prose conventions in `.claude/skills/unslop/SKILL.md`.
 
-## Writing
+## Invariants
 
-Use the unslop skill at `.claude/skills/unslop/SKILL.md` for prose: README, docs,
-UI copy, commit messages that humans will read. Code comments included — keep them
-short and concrete, and never restate what the next line does.
-
-Not for: code, paths, command output, error strings. Leave those literal.
-
-`docs/UNSLOP.md` explains the script, and why the deterministic pass mustn't be
-run blind on files that contain tool names.
-
-## Invariants worth not breaking
-
-1. **One Worker, one Space.** `client/wrangler.jsonc` sets `preview_urls: false`
-   and the local preview runs `--local`. Do not add per-branch workers.
-2. **Nothing session-bound may be cached.** `client/src/lib/cache-policy.ts` lists
-   the paths the edge cache refuses; session, resolve, stream, recognize, metrics
-   and diagnostics responses are all in it.
-3. **A track change resets playback.** `client/src/lib/player.ts` detaches the old
-   source and its `loadedmetadata` handler before attaching a new one. Removing
-   that is how a new track inherits the previous playhead.
-4. **The library is the account.** Likes, playlists and history live in
-   `localStorage`; nothing server-side identifies a listener.
+1. Node handles every API and media request. Do not reintroduce an edge API/media proxy.
+2. Keep source infrastructure out of client bundles, UI copy, public documentation and DTOs. Run `node scripts/leak-audit.mjs`.
+3. Never cache account data or personalized responses in a shared frontend cache.
+4. A track change resets playback and detaches stale metadata handlers.
+5. Successful catalog and recommendation responses meet their minimum distinct-track counts; unavailable catalogs must not be padded with fictional tracks.
+6. Public health history distinguishes no observations from healthy observations.

@@ -2,7 +2,7 @@
 import { Icon } from "../../islands/Icon";
 /**
  * Track page: canonical metadata, a full MusicRecording graph, the original
- * SoundCloud credit, related tracks and an embedded lyric sheet.
+ * the catalog credit, related tracks and an embedded lyric sheet.
  */
 import Base from '../../layouts/Base.astro';
 import Shelf from '../../components/Shelf.astro';
@@ -32,7 +32,7 @@ const artistHref = `/artist/${track.artist.id}-${track.artist.permalink || 'arti
 const published = track.created_at ?? track.display_date ?? null;
 const description =
   (track.description?.trim().slice(0, 280) ?? '') ||
-  `${track.title} by ${track.artist.username} on SoundCloud. Stream it on Auralis with synced lyrics and no account needed.`;
+  `${track.title} by ${track.artist.username} on the catalog. Stream it on Auralis with synced lyrics and no account needed.`;
 
 const jsonLd = [
   musicRecordingNode(site, track, `/track/${track.id}`),
@@ -111,9 +111,9 @@ if (published) facts.push({ label: 'Published', value: formatRelativeDate(publis
         </div>
 
         <div class="mt-5 rounded-[12px] border border-line bg-surface-1 p-3.5">
-          <p class="mb-2 text-[10.5px] uppercase tracking-[0.14em] text-ink-2">On SoundCloud</p>
+          <p class="mb-2 text-[10.5px] uppercase tracking-[0.14em] text-ink-2">On the catalog</p>
           <a
-            href={track.permalink_url || `https://soundcloud.com/${track.artist.permalink}`}
+            href={track.permalink_url || `https://the catalog.com/${track.artist.permalink}`}
             target="_blank"
             rel="noopener noreferrer nofollow"
             class="flex items-center justify-between gap-2 text-[13px] text-ink-0 hover:text-accent"
@@ -122,7 +122,7 @@ if (published) facts.push({ label: 'Published', value: formatRelativeDate(publis
             <Icon name="external" size={13} className="shrink-0" />
           </a>
           <p class="mt-2 text-[11.5px] leading-relaxed text-ink-2">
-            Plays, likes and comments belong to SoundCloud and reflect the last fetch. Auralis does not host,
+            Plays, likes and comments belong to the catalog and reflect the last fetch. Auralis does not host,
             re-upload or offer downloads of this audio.
           </p>
         </div>

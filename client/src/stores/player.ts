@@ -1,3 +1,4 @@
+import { recordEvent } from '../lib/events';
 /**
  * Player store — the single source of truth for playback.
  *
@@ -266,6 +267,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
 
   next: (options) => {
     const state = get();
+    if (!options?.auto && state.queue[state.index]) recordEvent(state.queue[state.index]!.id, 'skip');
     const index = nextIndex(state, options?.auto ?? false);
     if (index === -1) {
       set({ isPlaying: false, currentTime: 0, duration: 0 });

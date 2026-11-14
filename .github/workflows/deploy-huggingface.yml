@@ -1,62 +1,10 @@
-name: Deploy server to Hugging Face Space
-
-# Simple force-sync: every commit on main replaces the Space repo with
-# server/ (rsync --delete) and force-pushes it. No health polling, no
-# waiting — Hugging Face builds and reports status on the Space page.
-#
-# Required (Settings → Secrets and variables → Actions):
-#   Secret   HF_TOKEN      — HF token with *write* role
-#   Variable HF_SPACE_ID   — e.g. "your-name/auralis-api"
-
+name: Retired deployment notice
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
-    inputs:
-      space_id:
-        description: "HF Space id (user/name). Blank = use HF_SPACE_ID variable"
-        required: false
-        type: string
-
-concurrency:
-  group: deploy-huggingface
-  cancel-in-progress: true
-
 permissions:
   contents: read
-
-env:
-  HF_SPACE_ID: ${{ inputs.space_id || vars.HF_SPACE_ID }}
-
 jobs:
-  deploy:
-    name: Force-push server/ → HF Space
+  notice:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Force-sync server/ to the Space
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: |
-          set -euo pipefail
-          [ -n "${HF_TOKEN:-}" ]   || { echo "::error::Secret HF_TOKEN missing (write-role HF token)."; exit 1; }
-          [ -n "${HF_SPACE_ID:-}" ] || { echo "::error::Variable HF_SPACE_ID missing (e.g. your-name/auralis-api)."; exit 1; }
-
-          git clone --depth 1 "https://oauth2:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE_ID}" space
-          git -C space config user.name "github-actions[bot]"
-          git -C space config user.email "github-actions[bot]@users.noreply.github.com"
-
-          # Full replace: the Space is a mirror of server/, nothing else.
-          rsync -a --delete \
-            --exclude '.git/' --exclude '__pycache__/' --exclude '.pytest_cache/' \
-            --exclude '.venv/' --exclude '*.pyc' --exclude 'tests/' \
-            --exclude 'Dockerfile' --exclude '.dockerignore' \
-            server/ space/
-
-          cd space
-          git add -A
-          # --allow-empty so every main commit redeploys, even client-only ones.
-          git commit --allow-empty -m "deploy: ${GITHUB_SHA} (${GITHUB_REF_NAME})"
-          git push --force origin HEAD:main
-          echo "✅ Force-pushed to https://huggingface.co/spaces/${HF_SPACE_ID} — build status lives there."
+      - run: echo "Use the Node deployment guide in docs/DEPLOY.md. The previous runtime is retired."

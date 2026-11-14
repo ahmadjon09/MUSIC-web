@@ -1,5 +1,5 @@
 /**
- * SoundCloud's genre strings are free text ("Hip-hop", "R&B", "Drum & Bass"),
+ * provider_beta's genre strings are free text ("Hip-hop", "R&B", "Drum & Bass"),
  * the API's genre pages are twelve fixed slugs. This maps one to the other, so
  * the library can say "you keep playing hip-hop" without guessing.
  */

@@ -1,3 +1,5 @@
+> Historical reference only. For the active Node runtime, see [deployment](./DEPLOY.md).
+
 diff --git a/client/astro.config.mjs b/client/astro.config.mjs
 index 6e3737c..627ec2e 100644
 --- a/client/astro.config.mjs
@@ -401,7 +403,7 @@ index 0f8ba5e..0000000
 -      <a href="/design" class="hover:text-ink-0">Design</a>
 -    </nav>
 -    <p class="mt-2 text-[10.5px] leading-relaxed text-ink-2">
--      Audio by its creators on SoundCloud. Stream only.
+-      Audio by its creators on provider_beta. Stream only.
 -    </p>
 -  </div>
 -</aside>
@@ -1167,7 +1169,7 @@ index 87ac809..9a2ec29 100644
 +              <kbd className="ml-2 rounded border border-line px-1 font-mono">↵</kbd>
 +              open
 +            </span>
-+            <span className="truncate sm:text-right">SoundCloud catalogue</span>
++            <span className="truncate sm:text-right">provider_beta catalogue</span>
            </div>
          </div>
 -      )}
@@ -2501,10 +2503,10 @@ index 3bed923..a0f20bc 100644
  
  <Base
    title={query ? `“${query}” — search results` : 'Search music'}
--  description={query ? `Tracks, artists and playlists matching “${query}” on Auralis.` : 'Search the SoundCloud catalogue: tracks, artists and playlists, streamable instantly with no account.'}
+-  description={query ? `Tracks, artists and playlists matching “${query}” on Auralis.` : 'Search the provider_beta catalogue: tracks, artists and playlists, streamable instantly with no account.'}
 +  description={query
 +    ? `Tracks, artists and playlists matching “${query}” on Auralis.`
-+    : 'Search the SoundCloud catalogue: tracks, artists and playlists, streamable instantly with no account.'}
++    : 'Search the provider_beta catalogue: tracks, artists and playlists, streamable instantly with no account.'}
    canonicalPath={query ? `/search?q=${encodeURIComponent(query)}` : '/search'}
    noindex={Boolean(query)}
    jsonLd={jsonLd}
@@ -2536,7 +2538,7 @@ index 3bed923..a0f20bc 100644
 -        </button>
 -      </div>
 -      <p class="mt-1.5 text-[11.5px] text-ink-2">
--        Results come straight from SoundCloud. Press <kbd class="rounded border border-line px-1 text-[10.5px]">⌘K</kbd>
+-        Results come straight from provider_beta. Press <kbd class="rounded border border-line px-1 text-[10.5px]">⌘K</kbd>
 -        anywhere for the quick palette.
 +    <header class="mb-5">
 +      <p class="mb-1 text-[11px] uppercase tracking-[0.14em] text-ink-2">Search</p>
@@ -2546,7 +2548,7 @@ index 3bed923..a0f20bc 100644
 +      <p class="mt-1.5 max-w-[64ch] text-[13px] leading-relaxed text-ink-1">
 +        {query
 +          ? `${total} ${total === 1 ? 'result' : 'results'} across tracks, artists and playlists.`
-+          : 'The public SoundCloud catalogue: millions of independent uploads, mixes and edits. Try a genre, a mood, or an artist name.'}
++          : 'The public provider_beta catalogue: millions of independent uploads, mixes and edits. Try a genre, a mood, or an artist name.'}
        </p>
 -    </form>
 +    </header>
@@ -2558,7 +2560,7 @@ index 3bed923..a0f20bc 100644
 -        <section class="mt-10">
 -          <h1 class="text-[22px] font-semibold tracking-[-0.02em]">Find something to play</h1>
 -          <p class="mt-1.5 max-w-[60ch] text-[13px] leading-relaxed text-ink-1">
--            Search covers the public SoundCloud catalogue: millions of independent uploads, mixes and edits. Try a
+-            Search covers the public provider_beta catalogue: millions of independent uploads, mixes and edits. Try a
 -            genre, a mood, or an artist name.
 -          </p>
 -          <ul class="mt-5 flex flex-wrap gap-2 text-[12.5px]">
@@ -2614,7 +2616,7 @@ index 3bed923..a0f20bc 100644
 -      ) : empty ? (
 -        <EmptyState
 -          title={`Nothing matched “${query}”`}
--          body="SoundCloud returned no results for that. Check the spelling, try fewer words, or browse a genre instead."
+-          body="provider_beta returned no results for that. Check the spelling, try fewer words, or browse a genre instead."
 -          actionLabel="Browse genres"
 -          actionHref="/genres"
 -        />
@@ -2713,7 +2715,7 @@ index 3bed923..a0f20bc 100644
 +          {empty ? (
 +            <EmptyState
 +              title={`No ${type} matched “${query}”`}
-+              body="SoundCloud returned nothing for this tab. Check the spelling, try fewer words, or look at another result type."
++              body="provider_beta returned nothing for this tab. Check the spelling, try fewer words, or look at another result type."
 +              actionLabel="Browse genres"
 +              actionHref="/genres"
 +            />
@@ -3599,7 +3601,7 @@ index 0000000..7f1219c
 +          </div>
 +          <LegalLinks onNavigate={onClose} />
 +          <p className="mt-2 text-[10.5px] leading-relaxed text-ink-2">
-+            Audio by its creators on SoundCloud. Stream only.
++            Audio by its creators on provider_beta. Stream only.
 +          </p>
 +        </div>
 +      </div>
@@ -3777,7 +3779,7 @@ index 0000000..7f1219c
 +          </div>
 +          <LegalLinks />
 +          <p className="sidebar-label mt-2 text-[10.5px] leading-relaxed text-ink-2">
-+            Audio by its creators on SoundCloud. Stream only.
++            Audio by its creators on provider_beta. Stream only.
 +          </p>
 +        </div>
 +      </aside>

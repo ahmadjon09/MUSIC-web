@@ -45,12 +45,12 @@ describe('same-origin API forwarding', () => {
     expect((await response.json()).error.code).toBe('forbidden_origin');
   });
 
-  it('lets the edge cache catalogue reads but never signed or per-session calls', async () => {
+  it('never caches potentially personalized responses', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"items":[],"next_cursor":null}', {
       headers: { 'content-type': 'application/json' },
     })));
     const charts = await callProxy('GET', 'v1/charts?limit=20');
-    expect(charts.headers.get('cache-control')).toContain('s-maxage=60');
+    expect(charts.headers.get('cache-control')).toBe('no-store');
 
     const resolve = await callProxy('GET', 'v1/resolve/123');
     expect(resolve.headers.get('cache-control')).toBe('no-store');

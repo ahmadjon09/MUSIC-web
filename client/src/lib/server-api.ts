@@ -166,12 +166,11 @@ export const serverApi = {
       emptyTracks,
     ),
   genres: () => safe(read<Genre[]>('/api/v1/genres', TTL.genres), [] as Genre[]),
-  searchTracks: (query: string, limit = 24) =>
+  searchTracks: (query: string, limit = 24, cookie?: string) =>
     safe(
-      read<TrackList>(
-        `/api/v1/search?q=${encodeURIComponent(query)}&type=tracks&limit=${limit}`,
-        TTL.search,
-      ),
+      fetch(`${API_BASE}/api/v1/search?q=${encodeURIComponent(query)}&type=tracks&limit=${limit}`, {
+        headers: cookie ? { Cookie: cookie } : {}, signal: AbortSignal.timeout(20000),
+      }).then(async response => { if (!response.ok) throw new Error('Search temporarily unavailable'); return response.json() as Promise<TrackList>; }),
       emptyTracks,
     ),
   searchArtists: (query: string, limit = 12) =>

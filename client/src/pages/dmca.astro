@@ -1,45 +1,7 @@
 ---
 import LegalPage from '../components/LegalPage.astro';
 ---
-<LegalPage
-  title="Copyright and DMCA"
-  intro="Auralis hosts no music. It plays what SoundCloud already publishes publicly. If something should not be streamable, it can be blocked here as well as there."
-  path="/dmca"
->
-  <h2>Where the audio lives</h2>
-  <p>
-    Every track you hear is served by SoundCloud from the original uploader's account. Auralis resolves that public
-    stream on demand, remuxes it so browsers can seek in it, and caches the result temporarily. It keeps no library,
-    offers no downloads, and cannot grant rights it does not hold.
-  </p>
-  <p>
-    The fastest and most complete remedy is therefore a takedown with SoundCloud, since that removes the source for
-    every client — not just this one.
-  </p>
-
-  <h2>Blocking a track or artist here</h2>
-  <p>
-    Auralis maintains a blocklist. When a track id or artist id is on it, the API refuses to resolve or stream that
-    content even if SoundCloud still serves it. Send a notice and the blocklist is updated without needing to argue
-    the underlying claim:
-  </p>
-  <ul>
-    <li>Identification of the copyrighted work you own or represent.</li>
-    <li>The SoundCloud URL of the infringing upload, or the numeric track id (the number in our track page URL).</li>
-    <li>A statement that you have a good-faith belief the use is not authorised.</li>
-    <li>Your contact details, and a statement that the information is accurate and that you are authorised to act for the rights holder.</li>
-  </ul>
-  <p>Send notices to the contact address published with this deployment. Blocked ids are added to <code class="text-[12px]">server/src/core/blocklist.py</code> and take effect on the next restart.</p>
-
-  <h2>Counter-notice</h2>
-  <p>
-    If your track was blocked and you believe that was a mistake, send the track id and a short explanation. Blocks
-    made in error are removed promptly.
-  </p>
-
-  <h2>Repeat uploaders</h2>
-  <p>
-    Because Auralis streams rather than hosts, a repeat-infringer policy lives upstream at SoundCloud. What this
-    service can do is block an artist id entirely, and it does once a pattern of notices exists.
-  </p>
+<LegalPage title="Copyright" intro="Music belongs to its creators and rights holders." path="/dmca">
+ <h2>Requesting removal</h2><p>Contact the operator using the contact address published with this deployment. Include the Auralis track URL, identification of the protected work, your contact details, and a statement that you are authorized to act for the rights holder and believe the use is unauthorized.</p>
+ <h2>Disputed notices</h2><p>If you believe a removal was mistaken, contact the operator with the track URL and an explanation.</p>
 </LegalPage>
