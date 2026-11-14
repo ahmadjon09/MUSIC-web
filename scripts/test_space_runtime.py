@@ -1,5 +1,6 @@
 """CPU checks for the Gradio launcher; CUDA allocation is a separate Space test."""
 
+import ast
 import importlib.util
 import json
 import os
@@ -72,6 +73,35 @@ class SpectrumTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_gpu_callback_is_directly_registered_on_discoverable_demo(self):
+        # CPU cannot allocate ZeroGPU. Check the registration contract separately
+        # from the CPU numerical test, including Gradio hot-reload discovery.
+        import runpy
+
+        namespace = runpy.run_path(
+            str(TEMPLATE / "app.py"), run_name="registration_test"
+        )
+        demo = namespace["demo"]
+        callback = namespace["analyze_excerpt"]
+        self.assertTrue(any(fn.fn is callback for fn in demo.fns.values()))
+        tree = ast.parse((TEMPLATE / "app.py").read_text())
+        fn = next(
+            n
+            for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name == "analyze_excerpt"
+        )
+        self.assertTrue(
+            any(
+                isinstance(d, ast.Call)
+                and isinstance(d.func, ast.Attribute)
+                and isinstance(d.func.value, ast.Name)
+                and d.func.value.id == "spaces"
+                and d.func.attr == "GPU"
+                for d in fn.decorator_list
+            )
+        )
+        demo.close()
+
     def test_child_environment_keeps_catalog_key_but_not_deployment_token(self):
         with patch.dict(
             os.environ,
