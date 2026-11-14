@@ -20,7 +20,7 @@ export function organizationNode(site: string): Record<string, unknown> {
       height: 512,
     },
     description:
-      'Auralis is a free, no-login web player for discovering and streaming independent music.',
+      'Auralis is a free, no-login web player for discovering and streaming independent music hosted on SoundCloud.',
   };
 }
 

@@ -156,13 +156,13 @@ export default function RecognitionUI() {
   };
 
   const playMatch = () => {
-    const track = result?.provider_beta_matches?.[0];
+    const track = result?.soundcloud_matches?.[0];
     if (!track) return;
     usePlayer.getState().playTrack(track, { label: 'Recognised track', href: '/recognize' });
   };
 
   const busy = stage === 'requesting' || stage === 'recording' || stage === 'uploading';
-  const match = result?.provider_beta_matches?.[0] ?? null;
+  const match = result?.soundcloud_matches?.[0] ?? null;
 
   return (
     <div>
@@ -280,7 +280,7 @@ export default function RecognitionUI() {
             )}
           </div>
           <p className="mt-3 text-[12px] text-ink-2">
-            We could not find a playable copy of this recording. Try searching for it by name.
+            SoundCloud search did not find a streamable copy of this recording. Try searching for it by name.
           </p>
         </div>
       )}

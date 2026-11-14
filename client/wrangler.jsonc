@@ -1,6 +1,38 @@
 {
+  // Auralis web — Cloudflare Workers settings merged into the build.
+  //
+  // IMPORTANT: do not add "main"/"assets.directory" here. At build time the
+  // @astrojs/cloudflare adapter validates this file before any output exists
+  // and generates the real deploy config at dist/server/wrangler.json
+  // (main = entry.mjs next to it, assets = ../client). Deploy with:
+  //   npm run build:cf && npx wrangler deploy -c dist/server/wrangler.json
+  // (or just: npm run deploy:cf). This file only carries what the generated
+  // config should inherit: worker name, compat date/flags, vars.
+  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "auralis-client",
-  "compatibility_date": "2026-11-14",
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // One Worker, one hostname. Preview URLs mint a separate deployment URL for
+  // every upload, which is the fastest way to end up with a long list of
+  // workers you never open. Turn them off; test with `wrangler dev --local`.
+  "workers_dev": true,
   "preview_urls": false,
-  "assets": { "directory": "./dist/client" }
+
+  // Smart Placement moves the isolate next to the Hugging Face Space it waits
+  // on, instead of next to the visitor. For a server-rendered page whose slowest
+  // step is an upstream call, that is most of the latency.
+  "placement": { "mode": "smart" },
+
+  "observability": {
+    "enabled": true,
+    // Full-rate logs on every request is noise you pay for. 10% is enough to
+    // see errors and trends.
+    "head_sampling_rate": 0.1
+  },
+  "vars": {
+    // Public site origin for canonical/OG/sitemap URLs. Override in the
+    // Cloudflare dashboard if you use a custom domain.
+    "PUBLIC_SITE_URL": "https://auralis-client.maxmudov8883.workers.dev"
+  }
 }
