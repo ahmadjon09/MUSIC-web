@@ -43,6 +43,6 @@ node scripts/leak-audit.mjs
 
 ## Deploy
 
-See [deployment](docs/DEPLOY.md) and [implementation limits](docs/IMPLEMENTATION.md). Mount persistent storage for SQLite and back it up. This is a single-instance baseline, not a completed multi-region HA deployment.
+Backend changes merged to `main` trigger a force-sync to the configured Space using the existing `HF_TOKEN` Actions secret. See [automatic deployment](docs/DEPLOY-HF.md), [self-hosting](docs/DEPLOY.md) and [implementation limits](docs/IMPLEMENTATION.md). Mount persistent storage for SQLite and back it up. This is a single-instance baseline, not a completed multi-region HA deployment.
 
 The `server/` Python application is retired reference code. Do not deploy it alongside the active API. Older design notes describe that retired runtime; the deployment guide above takes precedence.

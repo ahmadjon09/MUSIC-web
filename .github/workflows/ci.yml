@@ -19,6 +19,7 @@ jobs:
             client/package-lock.json
       - run: npm ci --prefix backend
       - run: npm test --prefix backend
+      - run: python3 scripts/test_deploy_hf.py
       - run: npm ci --prefix client
       - run: cd client && npx astro sync && npx tsc --noEmit && npm test && npm run build
       - run: node scripts/leak-audit.mjs
