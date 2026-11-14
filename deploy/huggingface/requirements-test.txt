@@ -3,3 +3,6 @@ gradio==6.31.0
 pydantic==2.12.5
 numpy==2.2.6
 nodejs-wheel==24.19.0
+
+# Exercise the real decorator (a CPU no-op outside ZeroGPU), not a local substitute.
+spaces

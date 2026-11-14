@@ -51,3 +51,9 @@ The script force-replaces the remote branch without copying local environment fi
 ## Existing frontend address
 
 The former frontend address can remain an entry point with `client` build command `npm run build:cf` and deploy command `npx wrangler deploy -c dist/server/wrangler.json`. This publishes only static redirect assets, not an API or audio proxy. `APP_ORIGIN` defaults to the configured Space app. The browser moves to that origin, so login cookies and playback stay same-origin. Node SSR output must never be uploaded as a Worker bundle. Builds with `WORKERS_CI=1` also select this static build automatically.
+
+## ZeroGPU callback discovery
+
+The entrypoint imports `spaces` before Gradio/CUDA libraries and applies the literal `@spaces.GPU(duration=20)` decorator to the real audio-analysis callback. That same callback is registered directly on the queued Gradio event. A module-level `demo` exposes the Blocks object to the managed Gradio launcher. Do not replace this with a conditional identity decorator, a dummy GPU function, or a callback hidden behind a local wrapper.
+
+If the platform reports “No @spaces.GPU function detected during startup”, inspect registration and the managed launcher logs, not Astro build warnings. The CPU suite checks decorator syntax, module-level demo discovery and callback identity, but cannot certify platform GPU detection or CUDA allocation. Confirm both with the readiness checks above after redeployment.

@@ -12,23 +12,29 @@ import time
 import urllib.error
 import urllib.request
 
-ZERO_GPU = os.environ.get("SPACES_ZERO_GPU", "").lower() in {"1", "true", "t"}
-# Import before Gradio so its normal launch hook reports the real GPU function.
-if ZERO_GPU:
-    import spaces
+# Use the SDK decorator directly, before importing Gradio or CUDA libraries.
+# Outside ZeroGPU the SDK itself leaves the function unchanged.
+import spaces
 
-    gpu_task = spaces.GPU(duration=20)
-else:
-    gpu_task = lambda fn: fn
+ZERO_GPU = os.environ.get("SPACES_ZERO_GPU", "").lower() in {"1", "true", "t"}
 
 from audio_analysis import spectrum
 
 ROOT = Path(__file__).resolve().parent
 
 
-@gpu_task
+@spaces.GPU(duration=20)
 def analyze_excerpt(audio):
-    return spectrum(audio, use_cuda=ZERO_GPU)
+    import gradio as gr
+
+    if audio is None:
+        raise gr.Error("Choose an audio file first")
+    try:
+        return spectrum(audio, use_cuda=ZERO_GPU)
+    except gr.Error:
+        raise
+    except Exception:
+        raise gr.Error("Audio analysis is temporarily unavailable") from None
 
 
 def node_tools():
@@ -172,16 +178,6 @@ def stop_api(process):
 def build_studio():
     import gradio as gr
 
-    def analyze(audio):
-        if audio is None:
-            raise gr.Error("Choose an audio file first")
-        try:
-            return analyze_excerpt(audio)
-        except gr.Error:
-            raise
-        except Exception:
-            raise gr.Error("Audio analysis is temporarily unavailable") from None
-
     with gr.Blocks(
         title="Auralis Audio Studio", analytics_enabled=False, delete_cache=(600, 600)
     ) as demo:
@@ -191,7 +187,7 @@ def build_studio():
         audio = gr.Audio(sources=["upload"], type="numpy", label="Audio excerpt")
         output = gr.JSON(label="Spectral analysis")
         gr.Button("Analyze audio", variant="primary").click(
-            analyze,
+            analyze_excerpt,
             inputs=audio,
             outputs=output,
             concurrency_limit=1,
@@ -201,6 +197,11 @@ def build_studio():
             "Listening service: [process health](/api/v1/healthz) · [catalog availability](/api/v1/status)"
         )
     return demo.queue(max_size=8, default_concurrency_limit=1)
+
+
+# Gradio's managed launcher discovers this object in the entrypoint module.
+# Keep the actual GPU callback directly on the event, not hidden in a closure.
+demo = build_studio()
 
 
 def main():
@@ -224,10 +225,8 @@ def main():
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, stop)
-    demo = None
     try:
         wait_api(process, public_port)
-        demo = build_studio()
         space_host = os.environ.get("SPACE_HOST", "")
         public_root = f"https://{space_host}/studio" if space_host else "/studio"
         # Standard launch is intentional: spaces registers its startup report here.
