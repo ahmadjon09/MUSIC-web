@@ -69,6 +69,30 @@ class TestRecognition:
             assert art and all(art[k].startswith("/api/v1/art/") for k in ("small", "medium", "large")), track["title"]
             assert track["artist"]["avatar_url"].startswith("/api/v1/art/artist/")
 
+    def test_the_identified_songs_cover_comes_back_as_our_own_signed_address(self, stack: Stack) -> None:
+        seed_catalogue(stack)
+        stack.recognizer.result = {
+            **(stack.recognizer.result or {}),
+            "cover_url": "http://img.example.test/cover/abc.png",
+            "background_url": "http://img.example.test/bg/abc.png",
+        }
+        response = clip(stack)
+        result = response.json()["result"]
+        for key in ("cover_url", "background_url"):
+            assert result[key].startswith("/api/v1/art/u/"), key
+        assert "img.example.test" not in response.text
+        # the signed address serves the image through us, fetching the original once
+        before = len(stack.art_requests)
+        art = stack.client.get(result["cover_url"], headers={"Referer": "https://app.example.test/recognize"})
+        assert art.status_code == 200 and art.headers["content-type"] == "image/png"
+        assert len(stack.art_requests) == before + 1
+        stack.client.get(result["cover_url"], headers={"Referer": "https://app.example.test/recognize"})
+        assert len(stack.art_requests) == before + 1  # the second view is served from our own copy
+        # tampering with the payload is refused, so the endpoint is not an open image proxy
+        sig, payload = result["cover_url"].rsplit("/", 2)[-2:]
+        forged = stack.client.get(f"/api/v1/art/u/{sig}/{payload[:-2]}AA", headers={"Referer": "https://app.example.test/"})
+        assert forged.status_code == 404
+
     def test_when_the_primary_source_is_down_discovery_still_fills_the_list(self, stack: Stack) -> None:
         from src.services.catalog.fetcher import SourceUnavailable
 
@@ -237,6 +261,16 @@ class TestRecommendations:
         related = {str(9300 + i) for i in range(40)}
         assert len(related & set(ids[:10])) >= 5  # history seeds outrank the generic chart
         assert_clean(stack.client.get("/api/v1/recommendations?limit=20", headers=stack.auth(token)))
+
+    def test_a_personal_list_is_never_cacheable_by_anyone_else(self, stack: Stack) -> None:
+        stack.discovery.chart = [dtrack(str(8000 + i), f"Chart {i}", f"Hit {i}") for i in range(30)]
+        token = stack.register()["token"]
+        personal = stack.client.get("/api/v1/recommendations?limit=12", headers=stack.auth(token))
+        assert "no-store" in personal.headers["cache-control"] and "private" in personal.headers["cache-control"]
+        assert "x-auth-token" in personal.headers["vary"].lower()
+        anonymous = stack.client.get("/api/v1/recommendations?limit=12", headers=stack.headers)
+        assert "x-auth-token" in anonymous.headers["vary"].lower()  # a cache must not mix the two
+        assert "no-store" not in anonymous.headers.get("cache-control", "")
 
     def test_anonymous_seeds_still_work_and_page_deep(self, stack: Stack) -> None:
         seed_catalogue(stack)

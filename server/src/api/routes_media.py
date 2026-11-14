@@ -14,6 +14,7 @@ from ..core.errors import InvalidRequest, Overloaded, RateLimited, StreamLinkInv
 from ..core.security import verify_stream_link
 from ..models.schemas import RecognitionResponse, RecognitionResult, Track
 from ..services.catalog.ids import validate_track_id
+from ..services.artwork import sign_remote
 from .deps import CatalogDep, ClientDep, ServicesDep, require_origin_header
 
 log = logging.getLogger("auralis.stream")
@@ -235,7 +236,13 @@ async def recognize(
     if not outcome["matched"]:
         return RecognitionResponse(matched=False, elapsed_ms=int(outcome.get("elapsed_ms", 0)))
 
-    result = RecognitionResult(**outcome["result"])
+    # The fingerprint service's cover and backdrop addresses never reach the browser:
+    # they are re-issued as signed paths on this server, like every other image.
+    shaped = dict(outcome["result"])
+    for key in ("cover_url", "background_url"):
+        if shaped.get(key):
+            shaped[key] = sign_remote(str(shaped[key]), services.settings.session_secret)
+    result = RecognitionResult(**shaped)
     primary: Track | None = None
     matches: list[Track] = []
     try:

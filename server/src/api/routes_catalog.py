@@ -13,7 +13,7 @@ import re
 import time
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from ..core.errors import InvalidRequest, NotFound
 from ..models.schemas import (
@@ -258,6 +258,7 @@ async def recommendations(
     services: ServicesDep,
     client: ClientDep,
     user: OptionalUserDep,
+    response: Response,
     seeds: Annotated[str, Query(max_length=200)] = "",
     genres: Annotated[str, Query(max_length=120)] = "",
     exclude: Annotated[str, Query(max_length=2400)] = "",
@@ -273,6 +274,12 @@ async def recommendations(
     and anything already heard is filtered out server-side.
     """
     services.search_limiter.check(client.session.sid, cost=1.0)
+    # A signed-in listener's list comes from their stored history, so no shared cache
+    # (the edge, a proxy) may keep it for anyone else. The anonymous variant varies
+    # on the account header for the same reason.
+    response.headers["Vary"] = "X-Auth-Token"
+    if user is not None:
+        response.headers["Cache-Control"] = "private, no-store"
     if services.recommender is None:
         return TrackList(items=[])
     items, next_cursor = await services.recommender.recommend(
