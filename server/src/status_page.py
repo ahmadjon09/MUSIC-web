@@ -107,12 +107,12 @@ STATUS_HTML = """
     </div>
     <dl class="grid">
       <div class="cell"><dt>Version</dt><dd id="auralis-version">—</dd></div>
-      <div class="cell"><dt>yt-dlp</dt><dd id="auralis-ytdlp">—</dd></div>
+      <div class="cell"><dt>Engine</dt><dd id="auralis-engine">—</dd></div>
       <div class="cell"><dt>Uptime</dt><dd id="auralis-uptime">—</dd></div>
       <div class="cell"><dt>Tracks cached</dt><dd id="auralis-cached">—</dd></div>
     </dl>
     <div class="foot">
-      <span>Streams are transient and never stored. Audio belongs to its creators on SoundCloud.</span>
+      <span>Streams are transient and never stored. Audio belongs to its creators.</span>
       <span>Health: <a href="/api/v1/healthz">/api/v1/healthz</a></span>
     </div>
   </div>
@@ -143,7 +143,7 @@ STATUS_JS = """
           : "Degraded — serving with reduced capacity");
         text("auralis-latency", Math.round(performance.now() - started) + " ms");
         text("auralis-version", data.version);
-        text("auralis-ytdlp", data.ytdlp_version);
+        text("auralis-engine", data.engine_version);
         text("auralis-uptime", fmtUptime(data.uptime_seconds));
         text("auralis-cached", String((data.audio_cache && data.audio_cache.tracks_cached) || 0));
       })

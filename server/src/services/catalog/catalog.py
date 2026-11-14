@@ -1,0 +1,764 @@
+"""The catalogue facade: the primary source and discovery behind one interface.
+
+Routes, the recommender and recognition all talk to this class and never to a
+source directly. It owns four things:
+
+**Merge.** Search asks the primary source and the discovery catalogue at once.
+Primary rows lead (they play with no transcoding); discovery tops the page up.
+Duplicates collapse on a normalised artist+title key. A composite cursor remembers
+where each source stopped, so deep paging is exact instead of approximate.
+
+**Silent fallback.** Every source call is wrapped: a timeout, a block, a changed
+page layout or a plain outage turns into "that source contributed nothing". The
+chain is primary -> discovery -> last good cached answer -> an empty list with
+HTTP 200. Callers never see a source error.
+
+**Depth.** ``related`` builds a pool of up to a couple of hundred candidates from
+every angle (discovery related pages, the track's own song page, its artist's
+listing, searches on the artist), ranks them and pages through it.
+
+**Audio.** ``ensure_audio`` turns a track id into bytes on disk: a direct download
+for primary tracks (refreshing an expired address once), the HLS remux for
+discovery tracks, and, if a primary track's file is gone for good, the same
+recording from discovery.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import dataclasses
+import json
+import logging
+from typing import Any, Awaitable, Callable
+
+import httpx
+
+from ...core.cache import SwrCache
+from ...core.config import Settings, get_settings
+from ...core.errors import AppError, NotFound, UpstreamError
+from ..artwork import sign_remote
+from ..audio import AudioCache, AudioEntry
+from ..discovery import DiscoveryClient, decode_cursor, encode_cursor
+from .directory import DirTrack, TrackDirectory
+from .genres import engagement_score, genre_by_slug, genre_slug_for
+from .ids import is_primary_artist, is_primary_track, validate_artist_id
+from .parser import Row
+from .primary import PrimarySource
+from .shape import (
+    artist_art_path,
+    from_directory,
+    primary_ids,
+    primary_track,
+    publish_discovery,
+    publish_discovery_artist,
+    publish_playlist,
+)
+from .text import match_score, norm_key, slugify
+
+log = logging.getLogger("auralis.catalog")
+
+#: How long search waits for the primary source before answering from discovery alone.
+PRIMARY_BUDGET = 7.0
+POOL_MAX = 240
+_SOFT_ERRORS = (AppError, httpx.HTTPError, asyncio.TimeoutError)
+_LEGACY_SKIP_PRIMARY = 10**6
+
+
+# --------------------------------------------------------------------------- #
+# cursors
+# --------------------------------------------------------------------------- #
+def encode_search_cursor(primary_offset: int, discovery_offset: int) -> str:
+    raw = json.dumps({"p": primary_offset, "d": discovery_offset}, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def decode_search_cursor(cursor: str | None) -> tuple[int, int]:
+    """``(primary_offset, discovery_offset)``; a plain-offset cursor is discovery only."""
+    if not cursor:
+        return 0, 0
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+    except (ValueError, json.JSONDecodeError):
+        return 0, 0
+    if not isinstance(payload, dict):
+        return 0, 0
+    try:
+        if "p" in payload or "d" in payload:
+            return max(0, int(payload.get("p", 0))), max(0, int(payload.get("d", 0)))
+        return _LEGACY_SKIP_PRIMARY, max(0, int(payload.get("o", 0)))
+    except (TypeError, ValueError):
+        return 0, 0
+
+
+def _track_key(track: dict[str, Any]) -> str:
+    return norm_key(str((track.get("artist") or {}).get("username") or ""), str(track.get("title") or ""))
+
+
+def diversify(items: list[dict[str, Any]], max_run: int = 3) -> list[dict[str, Any]]:
+    """Reorder (stably) so no artist appears more than ``max_run`` times in a row."""
+    pending = list(items)
+    out: list[dict[str, Any]] = []
+    while pending:
+        pick = 0
+        if len(out) >= max_run:
+            tail = {(t.get("artist") or {}).get("id") or (t.get("artist") or {}).get("username") for t in out[-max_run:]}
+            if len(tail) == 1:
+                banned = next(iter(tail))
+                for index, candidate in enumerate(pending):
+                    who = (candidate.get("artist") or {}).get("id") or (candidate.get("artist") or {}).get("username")
+                    if who != banned:
+                        pick = index
+                        break
+        out.append(pending.pop(pick))
+    return out
+
+
+class Catalog:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        discovery: DiscoveryClient,
+        primary: PrimarySource | None,
+        directory: TrackDirectory,
+        sign: Callable[[str], str] | None = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self.discovery = discovery
+        self.primary = primary
+        self.directory = directory
+        self._sign = sign or (lambda url: sign_remote(url, self.settings.session_secret))
+        self._caches: dict[str, SwrCache] = {}
+        self._bridge = SwrCache(1800, stale=1800, max_items=3000)
+
+    # ------------------------------------------------------------------ caching
+    def _cache(self, name: str, ttl: float, keep: float = 6 * 3600) -> SwrCache:
+        cache = self._caches.get(name)
+        if cache is None:
+            cache = self._caches[name] = SwrCache(ttl, stale=ttl, keep_on_error=keep, max_items=1500)
+        return cache
+
+    async def cached(self, name: str, key: str, ttl: float, factory: Callable[[], Awaitable[Any]], keep: float = 6 * 3600) -> Any:
+        return await self._cache(name, ttl, keep).through(key, factory)
+
+    # ------------------------------------------------------------------ source wrappers
+    async def _primary_rows(self, query: str, *, budget: float | None = None) -> list[Row]:
+        if self.primary is None or not self.primary.enabled or not query.strip():
+            return []
+        task = asyncio.ensure_future(self.primary.search(query))
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), budget) if budget else await task
+        except asyncio.TimeoutError:
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())  # keep filling the cache quietly
+            return []
+        except _SOFT_ERRORS:
+            return []
+
+    async def _primary_page(self, path: str | None) -> list[Row]:
+        if self.primary is None or not self.primary.enabled or not path:
+            return []
+        try:
+            return await self.primary.page(path)
+        except _SOFT_ERRORS:
+            return []
+
+    async def _discovery_search(self, query: str, limit: int, offset: int) -> tuple[list[dict[str, Any]], str | None, int]:
+        try:
+            return await self.discovery.search_tracks(query, limit=limit, offset=offset)
+        except _SOFT_ERRORS:
+            return [], None, 0
+
+    # ------------------------------------------------------------------ publishing
+    async def publish_rows(self, rows: list[Row]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        entries: list[DirTrack] = []
+        artists = []
+        for row in rows:
+            payload, entry, artist_entry = primary_track(row, self.settings.max_track_duration_ms)
+            if not payload["playable"]:
+                continue
+            out.append(payload)
+            entries.append(entry)
+            if artist_entry is not None:
+                artists.append(artist_entry)
+        await self.directory.put(entries, artists)
+        return out
+
+    async def publish_discovery_tracks(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        entries: list[DirTrack] = []
+        artists = []
+        for item in items:
+            if not item.get("id") or not item.get("playable", True):
+                continue
+            payload, entry, artist_entry = publish_discovery(item)
+            out.append(payload)
+            entries.append(entry)
+            if artist_entry is not None:
+                artists.append(artist_entry)
+        await self.directory.put(entries, artists)
+        return out
+
+    # ------------------------------------------------------------------ search
+    async def search_tracks(
+        self, query: str, *, limit: int = 24, cursor: str | None = None
+    ) -> tuple[list[dict[str, Any]], str | None, int]:
+        """Primary rows first, discovery topping the page up, one composite cursor."""
+        query = " ".join(query.split())
+        p_off, d_off = decode_search_cursor(cursor)
+
+        async def run() -> tuple[list[dict[str, Any]], str | None, int]:
+            discovery_task = asyncio.ensure_future(self._discovery_search(query, limit, d_off))
+            rows = await self._primary_rows(query, budget=PRIMARY_BUDGET)
+            d_items, d_next, d_total = await discovery_task
+
+            page_rows = rows[p_off : p_off + limit]
+            page = await self.publish_rows(page_rows)
+            seen = {_track_key(t) for t in page}
+            primary_keys = {norm_key(r.artist, r.title) for r in rows}
+            p_next = p_off + len(page_rows)
+
+            consumed = 0
+            picked: list[dict[str, Any]] = []
+            for item in d_items:
+                if len(page) + len(picked) >= limit:
+                    break
+                consumed += 1
+                key = _track_key(item)
+                if key in seen or key in primary_keys:
+                    continue
+                seen.add(key)
+                picked.append(item)
+            page.extend(await self.publish_discovery_tracks(picked))
+            more_primary = p_next < len(rows)
+            exhausted_batch = consumed >= len(d_items)
+            if d_next is not None and exhausted_batch:
+                d_new = decode_cursor(d_next)
+            else:
+                d_new = d_off + consumed
+            more_discovery = (d_next is not None) or not exhausted_batch
+            next_cursor = encode_search_cursor(p_next, d_new) if (more_primary or more_discovery) else None
+            return page, next_cursor, len(rows) + d_total
+
+        return await self.cached("search", f"{query.casefold()}|{limit}|{p_off}|{d_off}", self.settings.search_cache_ttl_seconds, run)
+
+    async def search_artists(self, query: str, *, limit: int = 24, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None, int]:
+        offset = decode_cursor(cursor)
+
+        async def run() -> tuple[list[dict[str, Any]], str | None, int]:
+            try:
+                items, next_cursor, total = await self.discovery.search_artists(query, limit=limit, offset=offset)
+            except _SOFT_ERRORS:
+                items, next_cursor, total = [], None, 0
+            published = [publish_discovery_artist(i) for i in items]
+            extra: list[dict[str, Any]] = []
+            if offset == 0:
+                extra = await self._primary_artists(query, {a["username"].casefold() for a in published})
+            return published + extra, next_cursor, total + len(extra)
+
+        return await self.cached("search_artists", f"{query.casefold()}|{limit}|{offset}", self.settings.search_cache_ttl_seconds, run)
+
+    async def _primary_artists(self, query: str, have: set[str]) -> list[dict[str, Any]]:
+        """Artists seen in the primary listing for ``query`` (name-matched, distinct)."""
+        rows = await self._primary_rows(query, budget=PRIMARY_BUDGET)
+        found: dict[str, dict[str, Any]] = {}
+        entries = []
+        for row in rows:
+            if not row.artist or row.artist.casefold() in have:
+                continue
+            _payload, track_entry, artist_entry = primary_track(row)
+            artist_id = track_entry.artist_id
+            if not artist_id or artist_entry is None:
+                continue
+            slot = found.setdefault(artist_id, {
+                "id": artist_id, "username": row.artist, "permalink": slugify(row.artist),
+                "avatar_url": artist_art_path(artist_id), "banner_url": None, "bio": "",
+                "followers_count": 0, "followings_count": 0, "track_count": 0, "playlist_count": 0,
+                "likes_count": 0, "reposts_count": 0, "verified": False, "city": None,
+                "country_code": None, "created_at": None, "permalink_url": "",
+            })
+            slot["track_count"] += 1
+            entries.append(artist_entry)
+        await self.directory.put((), entries)
+        return sorted(found.values(), key=lambda a: a["track_count"], reverse=True)[:6]
+
+    async def search_playlists(self, query: str, *, limit: int = 24, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None, int]:
+        offset = decode_cursor(cursor)
+
+        async def run() -> tuple[list[dict[str, Any]], str | None, int]:
+            try:
+                items, next_cursor, total = await self.discovery.search_playlists(query, limit=limit, offset=offset)
+            except _SOFT_ERRORS:
+                return [], None, 0
+            return [publish_playlist(i, self._sign) for i in items], next_cursor, total
+
+        return await self.cached("search_playlists", f"{query.casefold()}|{limit}|{offset}", self.settings.search_cache_ttl_seconds, run)
+
+    async def suggest(self, query: str) -> dict[str, list[dict[str, Any]]]:
+        async def run() -> dict[str, list[dict[str, Any]]]:
+            (tracks, _c, _t), (artists, _c2, _t2) = await asyncio.gather(
+                self.search_tracks(query, limit=6), self.search_artists(query, limit=3)
+            )
+            return {"tracks": tracks[:6], "artists": artists[:3]}
+
+        return await self.cached("suggest", query.casefold(), self.settings.search_cache_ttl_seconds, run)
+
+    # ------------------------------------------------------------------ tracks
+    async def get_track(self, track_id: str) -> dict[str, Any]:
+        if is_primary_track(track_id):
+            entry = await self.directory.track(track_id)
+            if entry is None:
+                raise NotFound("Track not found.")
+            return from_directory(entry, self.settings.max_track_duration_ms)
+
+        async def run() -> dict[str, Any]:
+            raw = await self.discovery.get_track(track_id)
+            payload, entry, artist_entry = publish_discovery(raw)
+            await self.directory.put([entry], [artist_entry] if artist_entry else [])
+            return payload
+
+        return await self.cached("track", track_id, self.settings.track_cache_ttl_seconds, run, keep=24 * 3600)
+
+    async def get_tracks(self, ids: list[str]) -> list[dict[str, Any]]:
+        """Bulk lookup for libraries: directory first, discovery for numeric strays."""
+        known = await self.directory.tracks(ids)
+        out: dict[str, dict[str, Any]] = {
+            i: from_directory(e, self.settings.max_track_duration_ms) for i, e in known.items()
+        }
+        stray = [i for i in ids if i not in out and not is_primary_track(i)]
+        if stray:
+            try:
+                fetched = await self.discovery.get_tracks(stray)
+            except _SOFT_ERRORS:
+                fetched = []
+            for track in await self.publish_discovery_tracks(fetched):
+                out[track["id"]] = track
+        return [out[i] for i in ids if i in out]
+
+    # ------------------------------------------------------------------ related
+    async def related(self, track_id: str, *, limit: int = 24, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
+        offset = decode_cursor(cursor)
+        pool = await self._related_pool(track_id)
+        page = pool[offset : offset + limit]
+        more = offset + limit < len(pool)
+        return page, (encode_cursor(offset + limit) if more else None)
+
+    async def _related_pool(self, track_id: str) -> list[dict[str, Any]]:
+        async def run() -> list[dict[str, Any]]:
+            return await self._build_pool(track_id)
+
+        return await self.cached("related", track_id, self.settings.related_cache_ttl_seconds, run, keep=12 * 3600)
+
+    async def related_light(self, track_id: str, *, limit: int = 30) -> list[dict[str, Any]]:
+        """A cheap related list (one request per source) for callers that fan out over
+        many seeds, such as recommendations. ``related`` is the deep version."""
+
+        async def run() -> list[dict[str, Any]]:
+            entry = await self.directory.track(track_id) if is_primary_track(track_id) else None
+            if entry is None and is_primary_track(track_id):
+                return []
+            discovery_id = track_id
+            out: list[dict[str, Any]] = []
+            if entry is not None:
+                out.extend(await self._primary_rows_published(entry.ref.get("page")))
+                bridged = await self.bridge(entry)
+                if bridged is None:
+                    return out[:limit]
+                discovery_id = str(bridged["id"])
+            try:
+                items, _cursor = await self.discovery.related(discovery_id, limit=min(limit, 50))
+            except _SOFT_ERRORS:
+                items = []
+            out.extend(await self.publish_discovery_tracks(items))
+            return [t for t in out if t.get("id") != track_id][:limit]
+
+        return await self.cached("related_light", f"{track_id}|{limit}", self.settings.related_cache_ttl_seconds, run, keep=12 * 3600)
+
+    async def bridge(self, entry: DirTrack) -> dict[str, Any] | None:
+        """The discovery catalogue's version of a primary-source track, if there is one."""
+
+        async def run() -> dict[str, Any] | None:
+            query = f"{entry.artist} {entry.title}".strip()
+            items, _c, _t = await self._discovery_search(query, 8, 0)
+            best: tuple[float, dict[str, Any]] | None = None
+            for item in items:
+                if not item.get("playable", True):
+                    continue
+                artist = str((item.get("artist") or {}).get("username") or "")
+                score = match_score(entry.artist, entry.title, artist, str(item.get("title") or ""))
+                if entry.duration_ms and item.get("duration_ms"):
+                    gap = abs(entry.duration_ms - int(item["duration_ms"]))
+                    if gap > max(25_000, entry.duration_ms * 0.2):
+                        continue
+                if best is None or score > best[0]:
+                    best = (score, item)
+            return best[1] if best and best[0] >= 0.6 else None
+
+        return await self._bridge.through(f"b:{entry.id}", run)
+
+    async def _build_pool(self, track_id: str) -> list[dict[str, Any]]:
+        base = await self.get_track(track_id)
+        entry = await self.directory.track(track_id)
+        artist = base.get("artist") or {}
+        artist_name = str(artist.get("username") or "")
+        title = str(base.get("title") or "")
+        own_key = norm_key(artist_name, title)
+
+        discovery_id: str | None = None
+        if not is_primary_track(track_id):
+            discovery_id = track_id
+        elif entry is not None:
+            bridged = await self.bridge(entry)
+            discovery_id = str(bridged["id"]) if bridged else None
+
+        sources: list[tuple[str, float, Awaitable[Any]]] = []
+        if discovery_id:
+            sources.append(("related", 3.0, self._discovery_related_pages(discovery_id)))
+        artist_numeric = str(artist.get("id") or "")
+        if artist_numeric.isdigit():
+            sources.append(("artist", 2.0, self._discovery_artist(artist_numeric)))
+        if entry is not None and is_primary_track(track_id):
+            sources.append(("song_page", 2.6, self._primary_rows_published(entry.ref.get("page"))))
+            sources.append(("artist_page", 2.2, self._primary_rows_published(entry.ref.get("artist_page"))))
+        if artist_name:
+            sources.append(("search", 1.4, self._primary_search_published(artist_name)))
+            sources.append(("discovery_search", 1.0, self._discovery_search_published(artist_name)))
+        if title and len(title.split()) <= 4:
+            sources.append(("title_search", 0.8, self._primary_search_published(title)))
+
+        results = await asyncio.gather(*(s[2] for s in sources), return_exceptions=True)
+        scored: dict[str, tuple[float, dict[str, Any]]] = {}
+        for (name, weight, _coro), result in zip(sources, results):
+            if isinstance(result, BaseException):
+                continue
+            total = max(1, len(result))
+            for index, item in enumerate(result):
+                if item.get("id") == track_id or not item.get("playable", True):
+                    continue
+                key = _track_key(item)
+                if key == own_key:
+                    continue
+                relevance = weight * (1.0 - 0.6 * index / total)
+                if str((item.get("artist") or {}).get("username") or "").casefold() == artist_name.casefold():
+                    relevance += 0.9
+                relevance += min(1.0, engagement_score(item) / 40.0)
+                previous = scored.get(key)
+                if previous is None or relevance > previous[0]:
+                    scored[key] = (relevance, item)
+        ranked = [item for _score, item in sorted(scored.values(), key=lambda pair: pair[0], reverse=True)]
+        return diversify(ranked[:POOL_MAX])
+
+    async def _discovery_related_pages(self, discovery_id: str, pages: int = 3) -> list[dict[str, Any]]:
+        async def one(offset: int) -> list[dict[str, Any]]:
+            try:
+                items, _cursor = await self.discovery.related(discovery_id, limit=50, offset=offset)
+            except _SOFT_ERRORS:
+                return []
+            return items
+
+        batches = await asyncio.gather(*(one(i * 50) for i in range(pages)))
+        return await self.publish_discovery_tracks([item for batch in batches for item in batch])
+
+    async def _discovery_artist(self, artist_id: str) -> list[dict[str, Any]]:
+        try:
+            items, _cursor = await self.discovery.artist_tracks(artist_id, limit=40)
+        except _SOFT_ERRORS:
+            return []
+        return await self.publish_discovery_tracks(items)
+
+    async def _discovery_search_published(self, query: str) -> list[dict[str, Any]]:
+        items, _c, _t = await self._discovery_search(query, 40, 0)
+        return await self.publish_discovery_tracks(items)
+
+    async def _primary_search_published(self, query: str) -> list[dict[str, Any]]:
+        return await self.publish_rows(await self._primary_rows(query, budget=PRIMARY_BUDGET))
+
+    async def _primary_rows_published(self, path: str | None) -> list[dict[str, Any]]:
+        return await self.publish_rows(await self._primary_page(path))
+
+    # ------------------------------------------------------------------ artists
+    async def get_artist(self, artist_id: str) -> dict[str, Any]:
+        artist_id = validate_artist_id(artist_id)
+        if is_primary_artist(artist_id):
+            entry = await self.directory.artist(artist_id)
+            if entry is None:
+                raise NotFound("Artist not found.")
+            rows = await self._primary_page(entry.ref.get("page")) or await self._primary_rows(entry.name, budget=PRIMARY_BUDGET)
+            mine = [r for r in rows if primary_ids(r)[1] == artist_id] or rows
+            return {
+                "id": artist_id, "username": entry.name, "permalink": entry.permalink,
+                "avatar_url": artist_art_path(artist_id), "banner_url": None, "bio": "",
+                "followers_count": 0, "followings_count": 0, "track_count": len(mine), "playlist_count": 0,
+                "likes_count": 0, "reposts_count": 0, "verified": False, "city": None,
+                "country_code": None, "created_at": None, "permalink_url": "",
+            }
+
+        async def run() -> dict[str, Any]:
+            return publish_discovery_artist(await self.discovery.get_artist(artist_id))
+
+        return await self.cached("artist", artist_id, self.settings.track_cache_ttl_seconds, run, keep=24 * 3600)
+
+    async def artist_tracks(self, artist_id: str, *, limit: int = 24, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
+        artist_id = validate_artist_id(artist_id)
+        offset = decode_cursor(cursor)
+
+        async def run() -> tuple[list[dict[str, Any]], str | None]:
+            if is_primary_artist(artist_id):
+                entry = await self.directory.artist(artist_id)
+                if entry is None:
+                    raise NotFound("Artist not found.")
+                rows = await self._primary_page(entry.ref.get("page"))
+                if not rows:
+                    rows = await self._primary_rows(entry.name, budget=PRIMARY_BUDGET)
+                mine = [r for r in rows if primary_ids(r)[1] == artist_id] or rows
+                page = mine[offset : offset + limit]
+                more = offset + limit < len(mine)
+                return await self.publish_rows(page), (encode_cursor(offset + limit) if more else None)
+            try:
+                items, next_cursor = await self.discovery.artist_tracks(artist_id, limit=limit, offset=offset)
+            except _SOFT_ERRORS:
+                return [], None
+            return await self.publish_discovery_tracks(items), next_cursor
+
+        return await self.cached("artist_tracks", f"{artist_id}|{limit}|{offset}", self.settings.related_cache_ttl_seconds, run)
+
+    # ------------------------------------------------------------------ playlists, charts, genres
+    async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
+        async def run() -> dict[str, Any]:
+            raw = await self.discovery.get_playlist(playlist_id)
+            tracks = await self.publish_discovery_tracks(raw.get("tracks") or [])
+            payload = publish_playlist(raw, self._sign)
+            payload["tracks"] = tracks
+            return payload
+
+        return await self.cached("playlist", playlist_id, self.settings.track_cache_ttl_seconds, run, keep=24 * 3600)
+
+    async def playlist_related(
+        self, playlist_id: str, *, limit: int = 24, cursor: str | None = None
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Tracks that fit a playlist but are not in it: a deep, pageable list.
+
+        Seeds are spread across the playlist (first, middle, last and a quarter
+        in), so a playlist that drifts from one style to another gets suggestions
+        for both ends instead of only the opening tracks. Each seed contributes its
+        related list; the playlist's most frequent artists add their other tracks.
+        """
+        offset = decode_cursor(cursor)
+
+        async def run() -> list[dict[str, Any]]:
+            playlist = await self.get_playlist(playlist_id)
+            members = playlist.get("tracks") or []
+            if not members:
+                return []
+            member_ids = {str(t["id"]) for t in members}
+            member_keys = {_track_key(t) for t in members}
+            count = len(members)
+            picks = sorted({0, count // 4, count // 2, (3 * count) // 4, count - 1})
+            seeds = [str(members[i]["id"]) for i in picks if i < count][:5]
+            artist_counts: dict[str, int] = {}
+            for track in members:
+                aid = str((track.get("artist") or {}).get("id") or "")
+                if aid:
+                    artist_counts[aid] = artist_counts.get(aid, 0) + 1
+            top_artists = [a for a, _n in sorted(artist_counts.items(), key=lambda kv: kv[1], reverse=True)[:2]]
+
+            jobs: list[tuple[float, Awaitable[Any]]] = [(1.0, self.related_light(seed, limit=40)) for seed in seeds]
+            for aid in top_artists:
+                jobs.append((0.8, self._artist_tracks_flat(aid)))
+            results = await asyncio.gather(*(j[1] for j in jobs), return_exceptions=True)
+
+            best: dict[str, tuple[float, dict[str, Any]]] = {}
+            for (weight, _coro), result in zip(jobs, results):
+                if isinstance(result, BaseException):
+                    continue
+                for index, track in enumerate(result):
+                    key = _track_key(track)
+                    if str(track.get("id")) in member_ids or key in member_keys or not track.get("playable", True):
+                        continue
+                    score = weight * 100 + engagement_score(track) - index * 0.2
+                    # Appearing under several seeds is the strongest "fits the whole list" signal.
+                    if key in best:
+                        score = max(score, best[key][0]) + 25
+                    if key not in best or score > best[key][0]:
+                        best[key] = (score, track)
+            ranked = [t for _s, t in sorted(best.values(), key=lambda pair: pair[0], reverse=True)]
+            return diversify(ranked[:POOL_MAX])
+
+        pool = await self.cached("playlist_related", playlist_id, self.settings.related_cache_ttl_seconds, run, keep=12 * 3600)
+        page = pool[offset : offset + limit]
+        return page, (encode_cursor(offset + limit) if offset + limit < len(pool) else None)
+
+    async def _artist_tracks_flat(self, artist_id: str) -> list[dict[str, Any]]:
+        items, _cursor = await self.artist_tracks(artist_id, limit=40)
+        return items
+
+    async def waveform(self, track_id: str) -> dict[str, Any]:
+        if is_primary_track(track_id):
+            return {"peaks": []}
+
+        async def run() -> dict[str, Any]:
+            return (await self.discovery.waveform(track_id)) or {"peaks": []}
+
+        return await self.cached("waveform", track_id, 24 * 3600, run)
+
+    async def chart(self, *, limit: int = 20, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
+        offset = decode_cursor(cursor)
+
+        async def run() -> tuple[list[dict[str, Any]], str | None]:
+            try:
+                items, next_cursor = await self.discovery.chart_trending(limit=limit, offset=offset)
+            except _SOFT_ERRORS:
+                items, next_cursor = [], None
+            published = await self.publish_discovery_tracks(items)
+            if not published and offset == 0:
+                rows = await self._primary_rows("top hits", budget=PRIMARY_BUDGET)
+                return await self.publish_rows(rows[:limit]), None
+            return published, next_cursor
+
+        return await self.cached("charts", f"{limit}|{offset}", 300, run)
+
+    async def genre(self, slug: str, *, limit: int = 24, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
+        genre = genre_by_slug(slug)
+        offset = decode_cursor(cursor)
+
+        async def run() -> tuple[list[dict[str, Any]], str | None]:
+            page = min(limit, 50)
+            raw, _c, _t = await self._discovery_search(genre["query"], page, offset)
+            playable = [t for t in raw if t.get("playable", True)]
+            playable.sort(key=engagement_score, reverse=True)
+            items = await self.publish_discovery_tracks(playable)
+            if len(items) < page // 2 and offset == 0:
+                rows = await self._primary_rows(genre["query"], budget=PRIMARY_BUDGET)
+                have = {_track_key(t) for t in items}
+                extra = [t for t in await self.publish_rows(rows[:page]) if _track_key(t) not in have]
+                items.extend(extra)
+            # The offset advances by the requested page size, not by how many rows
+            # survived the filter: the upstream index is what the cursor means.
+            next_cursor = encode_cursor(offset + page) if len(raw) >= page else None
+            return items, next_cursor
+
+        return await self.cached("genre", f"{slug}|{limit}|{offset}", 600, run)
+
+    # ------------------------------------------------------------------ recognition
+    async def recognition_matches(
+        self, artist: str | None, title: str, *, genre: str | None = None, want: int = 5
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """The identified song plus at least ``want`` more relevant tracks.
+
+        Queries widen until there are enough candidates: ``artist title`` first
+        (other uploads of the song), then the title alone, then the artist alone
+        (more of their music), then the best candidate's related pool. If sources
+        are degraded and that still falls short, the song's genre page and finally
+        the chart fill the list, so the screen is never left with a lone result.
+        """
+        artist = (artist or "").strip()
+        title = title.strip()
+        candidates: dict[str, tuple[float, dict[str, Any]]] = {}
+
+        async def gather_for(query: str) -> None:
+            if not query.strip():
+                return
+            (tracks, _c, _t) = await self.search_tracks(query, limit=20)
+            for track in tracks:
+                name = str((track.get("artist") or {}).get("username") or "")
+                score = match_score(artist, title, name, str(track.get("title") or ""))
+                if artist and name.casefold() == artist.casefold():
+                    score = max(score, 0.3)  # same artist, different song: still relevant
+                key = _track_key(track)
+                if key not in candidates or score > candidates[key][0]:
+                    candidates[key] = (score, track)
+
+        for query in (f"{artist} {title}", title, artist):
+            await gather_for(query)
+            if len(candidates) >= want + 1:
+                break
+
+        def ordered() -> list[tuple[float, dict[str, Any]]]:
+            def rank(pair: tuple[float, dict[str, Any]]) -> tuple[float, int, float]:
+                score, track = pair
+                is_primary = 1 if is_primary_track(str(track.get("id"))) else 0
+                return (round(score, 2), is_primary, engagement_score(track))
+
+            return sorted(candidates.values(), key=rank, reverse=True)
+
+        ranked = ordered()
+        if len(ranked) < want + 1 and ranked:
+            seed = ranked[0][1]
+            more, _next = await self.related(str(seed["id"]), limit=30)
+            for track in more:
+                candidates.setdefault(_track_key(track), (0.1, track))
+            ranked = ordered()
+        if len(ranked) < want + 1:
+            fillers: list[dict[str, Any]] = []
+            slug = genre_slug_for(genre)
+            if slug:
+                fillers.extend((await self.genre(slug, limit=20))[0])
+            if len(ranked) + len(fillers) < want + 1:
+                fillers.extend((await self.chart(limit=20))[0])
+            for track in fillers:
+                candidates.setdefault(_track_key(track), (0.05, track))
+            ranked = ordered()
+
+        if not ranked:
+            return None, []
+        top_score, top = ranked[0]
+        primary = top if top_score >= 0.35 else None
+        rest = [t for _s, t in ranked if primary is None or t["id"] != primary["id"]]
+        return primary, rest[: max(want, 8)]
+
+    # ------------------------------------------------------------------ audio
+    async def ensure_audio(self, audio: AudioCache, track_id: str) -> AudioEntry:
+        """Bytes on disk (or on their way) for ``track_id``, with silent fallbacks."""
+        if not is_primary_track(track_id):
+            return await self._ensure_discovery_audio(audio, track_id, track_id)
+
+        entry = await self.directory.track(track_id)
+        if entry is None or self.primary is None:
+            raise NotFound("Track not found.")
+        primary = self.primary
+
+        def opener(url: str) -> Callable[[int], Any]:
+            return lambda start=0: primary.open_audio(url, start)
+
+        url = str(entry.ref.get("mp3") or "")
+        if url:
+            try:
+                return await audio.ensure_direct(track_id, opener(url), entry.duration_ms)
+            except UpstreamError:
+                log.info("stored audio address failed; refreshing", extra={"extra_fields": {"track": track_id}})
+        try:
+            fresh = await primary.refresh_audio(entry)
+        except _SOFT_ERRORS:
+            fresh = None
+        if fresh and fresh != url:
+            entry = dataclasses.replace(entry, ref={**entry.ref, "mp3": fresh})
+            await self.directory.put([entry])
+            try:
+                return await audio.ensure_direct(track_id, opener(fresh), entry.duration_ms)
+            except UpstreamError:
+                pass
+        alternate = await self.bridge(entry)
+        if alternate is not None:
+            log.info("playing a primary track from the alternate source", extra={"extra_fields": {"track": track_id}})
+            return await self._ensure_discovery_audio(audio, track_id, str(alternate["id"]))
+        raise UpstreamError("Audio is not available for this track.")
+
+    async def _ensure_discovery_audio(self, audio: AudioCache, cache_id: str, discovery_id: str) -> AudioEntry:
+        resolved = await self.discovery.resolve_stream(discovery_id)
+        duration = int(resolved.get("duration_ms") or 0)
+        if not duration:
+            try:
+                duration = int((await self.discovery.get_track(discovery_id)).get("duration_ms") or 0)
+            except _SOFT_ERRORS:
+                duration = 0
+        return await audio.ensure(cache_id, resolved["hls_url"], resolved["http_headers"], duration)
+
+    # ------------------------------------------------------------------ status
+    def diagnostics(self) -> dict[str, Any]:
+        return {
+            "primary": self.primary.diagnostics() if self.primary else {"enabled": False},
+            "discovery": self.discovery.diagnostics() if hasattr(self.discovery, "diagnostics") else {},
+            "caches": {name: len(cache) for name, cache in self._caches.items()},
+        }
+

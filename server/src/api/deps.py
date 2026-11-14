@@ -12,13 +12,21 @@ from fastapi import Depends, Header, Request
 from ..core.blocklist import Blocklist, load_blocklist
 from ..core.blocklist import default_path as default_blocklist_path
 from ..core.config import Settings, get_settings
-from ..core.errors import ForbiddenOrigin, SessionRequired
+from ..core.db import Database
+from ..core.errors import AuthRequired, ForbiddenOrigin, SessionRequired
 from ..core.ratelimit import ByteBudget, ConcurrencyGuard, TokenBucketLimiter
 from ..core.security import OriginPolicy, Session, SessionStore, client_ip
+from ..services.accounts import AccountService, User
+from ..services.artwork import ArtworkService
 from ..services.audio import AudioCache
+from ..services.catalog.catalog import Catalog
+from ..services.catalog.directory import TrackDirectory
+from ..services.catalog.primary import PrimarySource
+from ..services.catalog.recommend import Recommender
+from ..services.discovery import DiscoveryClient
 from ..services.lyrics import LyricsService
 from ..services.recognize import Recognizer
-from ..services.soundcloud import SoundCloudClient
+from ..services.status_store import ProbeRunner, StatusStore
 
 log = logging.getLogger("auralis.origin")
 
@@ -28,7 +36,7 @@ class Services:
     """Process-wide singletons, created once in the app factory."""
 
     settings: Settings
-    soundcloud: SoundCloudClient
+    discovery: DiscoveryClient
     audio: AudioCache
     lyrics: LyricsService
     recognizer: Recognizer
@@ -42,12 +50,32 @@ class Services:
     stream_concurrency: ConcurrencyGuard
     started_at: float
     blocklist: Blocklist = field(default_factory=Blocklist)
+    # Storage and the catalogue stack. All optional so a test can build ``Services``
+    # with just the pieces it exercises; routes that need one raise a clean error.
+    db: Database | None = None
+    directory: TrackDirectory | None = None
+    primary: PrimarySource | None = None
+    catalog: Catalog | None = None
+    recommender: Recommender | None = None
+    artwork: ArtworkService | None = None
+    accounts: AccountService | None = None
+    auth_limiter: TokenBucketLimiter | None = None
+    status: StatusStore | None = None
+    probes: ProbeRunner | None = None
+    # Fire-and-forget tasks (prefetch warm-ups), held so they are not collected mid-flight.
+    background: set = field(default_factory=set)
 
     @classmethod
     def create(cls, settings: Settings) -> "Services":
+        db = Database(settings.database_path)
+        directory = TrackDirectory(db)
+        discovery = DiscoveryClient(settings)
+        primary = PrimarySource(settings)
+        catalog = Catalog(settings, discovery=discovery, primary=primary, directory=directory)
+        accounts = AccountService(db, settings)
         return cls(
             settings=settings,
-            soundcloud=SoundCloudClient(settings),
+            discovery=discovery,
             audio=AudioCache(settings),
             lyrics=LyricsService(settings),
             recognizer=Recognizer(settings),
@@ -62,6 +90,15 @@ class Services:
             stream_concurrency=ConcurrencyGuard(4),
             blocklist=load_blocklist(settings.blocklist_path or default_blocklist_path()),
             started_at=time.time(),
+            db=db,
+            directory=directory,
+            primary=primary,
+            catalog=catalog,
+            recommender=Recommender(catalog, accounts),
+            artwork=ArtworkService(settings, directory),
+            accounts=accounts,
+            auth_limiter=TokenBucketLimiter(settings.rate_auth),
+            status=StatusStore(db, settings),
         )
 
 
@@ -165,3 +202,44 @@ async def client_context(
 
 
 ClientDep = Annotated[ClientContext, Depends(client_context)]
+
+
+def _need(value, what: str):
+    if value is None:  # pragma: no cover - only when a test builds a partial Services
+        from ..core.errors import Overloaded
+
+        raise Overloaded(5)
+    return value
+
+
+def get_catalog(services: ServicesDep) -> Catalog:
+    return _need(services.catalog, "catalog")
+
+
+CatalogDep = Annotated[Catalog, Depends(get_catalog)]
+
+
+async def optional_user(
+    services: ServicesDep,
+    x_auth: Annotated[str | None, Header(alias="X-Auth-Token")] = None,
+) -> User | None:
+    """The signed-in account, or ``None``. A bad or expired token is treated as
+    signed out here: browsing never fails because an account token went stale."""
+    if not x_auth or services.accounts is None:
+        return None
+    return await services.accounts.authenticate(x_auth.strip())
+
+
+async def current_user(
+    services: ServicesDep,
+    x_auth: Annotated[str | None, Header(alias="X-Auth-Token")] = None,
+) -> User:
+    """The signed-in account, or a clean 401 the client uses to show the sign-in form."""
+    if not x_auth:
+        raise AuthRequired("Sign in to continue.")
+    accounts = _need(services.accounts, "accounts")
+    return await accounts.require(x_auth.strip())
+
+
+OptionalUserDep = Annotated["User | None", Depends(optional_user)]
+UserDep = Annotated[User, Depends(current_user)]

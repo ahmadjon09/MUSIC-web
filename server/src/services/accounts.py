@@ -1,0 +1,580 @@
+"""Accounts, listening history, likes and search patterns.
+
+Email and password only: no phone numbers, no social sign-in, no verification
+step. Registering is signing in.
+
+Design choices, each of which is a thing that is easy to get wrong:
+
+* **Passwords** are hashed with scrypt (stdlib, memory-hard) and a per-user salt,
+  in a thread so the event loop keeps serving audio while a login hashes.
+* **Tokens** are 256 random bits. Only their SHA-256 is stored, so a leaked
+  database file does not leak sessions. They live 30 days and are checked against
+  a 60-second memo so a busy listener costs one database read a minute, not one
+  per request. Logging out clears the memo at once.
+* **Unknown emails cost the same as wrong passwords**: a dummy hash is verified,
+  so response time does not reveal which addresses are registered.
+* **Lockout**: five failures per address in 15 minutes locks that address for the
+  rest of the window. Per-IP rate limiting is applied in the routes.
+* **Play events are idempotent.** Each play carries a client-generated id; a retry
+  or a progress update with the same id updates the row instead of adding one.
+* **The avatar seed** is a hash over the random user id *and* the email. It is
+  stable and unique, and it cannot be used to test whether an email is registered
+  (a plain hash of the address could).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import logging
+import os
+import re
+import secrets
+import sqlite3
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from ..core.config import Settings, get_settings
+from ..core.db import Database
+from ..core.errors import (
+    AccountLocked,
+    AuthInvalid,
+    EmailTaken,
+    InvalidCredentials,
+    InvalidRequest,
+)
+from .catalog.ids import validate_track_id
+
+log = logging.getLogger("auralis.accounts")
+
+_EMAIL = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}$")
+_CLIENT_ID = re.compile(r"[A-Za-z0-9_\-:]{6,72}")
+_CONTEXT = re.compile(r"[a-z0-9:_\-]{1,24}")
+_WEAK = frozenset(
+    {"password", "password1", "12345678", "123456789", "1234567890", "qwertyui", "qwerty123", "iloveyou", "11111111", "abcd1234"}
+)
+
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
+MAX_BATCH = 100
+MAX_MS = 6 * 3600 * 1000
+HOUR = 3600
+
+
+# --------------------------------------------------------------------------- #
+# value types
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class User:
+    id: str
+    email: str
+    display_name: str
+    avatar_seed: str
+    created_at: int
+
+    @property
+    def avatar_url(self) -> str:
+        return f"/api/v1/avatar/{self.avatar_seed}.svg"
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "email": self.email,
+            "display_name": self.display_name,
+            "avatar_url": self.avatar_url,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass
+class Affinity:
+    """What a listener keeps coming back to, ranked, for the recommender."""
+
+    seed_tracks: list[str] = field(default_factory=list)
+    artists: list[tuple[str, str]] = field(default_factory=list)  # (artist_id, name)
+    genres: list[str] = field(default_factory=list)  # free-text genre labels
+    terms: list[str] = field(default_factory=list)
+    known: set[str] = field(default_factory=set)  # every track already played or liked
+    skipped_artists: set[str] = field(default_factory=set)
+
+    @property
+    def cold(self) -> bool:
+        return not (self.seed_tracks or self.artists or self.genres or self.terms)
+
+
+# --------------------------------------------------------------------------- #
+# pure helpers (unit-tested directly)
+# --------------------------------------------------------------------------- #
+def normalise_email(email: str) -> str:
+    value = (email or "").strip().lower()
+    if len(value) > 254 or not _EMAIL.fullmatch(value):
+        raise InvalidRequest("Enter a valid email address.")
+    return value
+
+
+def check_password(password: str, email: str = "") -> None:
+    if not isinstance(password, str) or not 8 <= len(password) <= 128:
+        raise InvalidRequest("Use a password of 8 to 128 characters.")
+    lowered = password.lower()
+    if lowered in _WEAK or (email and lowered == email.split("@", 1)[0]):
+        raise InvalidRequest("That password is too easy to guess. Choose another.")
+
+
+def display_name_from_email(email: str) -> str:
+    """The email prefix: ``alex.k+news@example.com`` -> ``alex.k``."""
+    local = email.split("@", 1)[0]
+    local = local.split("+", 1)[0] or local
+    name = local.strip(" .-_")[:32]
+    return name or "listener"
+
+
+def make_avatar_seed(user_id: str, email: str) -> str:
+    return hashlib.sha256(f"avatar|{user_id}|{email}".encode()).hexdigest()
+
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.scrypt(
+        password.encode(), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=32, maxmem=64 * 1024 * 1024
+    )
+    b64 = lambda raw: base64.b64encode(raw).decode()  # noqa: E731
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${b64(salt)}${b64(digest)}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        scheme, n, r, p, salt, digest = stored.split("$")
+        if scheme != "scrypt":
+            return False
+        expected = base64.b64decode(digest)
+        actual = hashlib.scrypt(
+            password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
+            dklen=len(expected), maxmem=64 * 1024 * 1024,
+        )
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(actual, expected)
+
+
+_DUMMY_HASH: str | None = None
+
+
+def _dummy_hash() -> str:
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = hash_password("dummy-password-for-timing")
+    return _DUMMY_HASH
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _clamp(value: Any, low: int, high: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return low
+    return max(low, min(high, number))
+
+
+def _event_time(value: Any, now: float) -> int:
+    """Seconds since the epoch; accepts milliseconds; never from the far future or past."""
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError):
+        return int(now)
+    if stamp > 1e11:
+        stamp /= 1000.0
+    return int(max(now - 30 * 86400, min(now + 300, stamp)))
+
+
+def normalise_term(term: Any) -> str | None:
+    if not isinstance(term, str):
+        return None
+    value = " ".join(term.lower().split())[:80]
+    return value if len(value) >= 2 else None
+
+
+def play_weight(listened_ms: int, duration_ms: int, completed: bool) -> float:
+    """How strongly one play says "I like this": 1 for a full listen, negative for a skip."""
+    if completed:
+        return 1.0
+    if duration_ms <= 0:
+        return 0.35 if listened_ms > 30_000 else 0.0
+    ratio = min(1.0, listened_ms / duration_ms)
+    if ratio < 0.15:
+        return -0.4
+    return ratio**1.5
+
+
+# --------------------------------------------------------------------------- #
+# service
+# --------------------------------------------------------------------------- #
+class AccountService:
+    def __init__(
+        self,
+        db: Database,
+        settings: Settings | None = None,
+        *,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.db = db
+        self.settings = settings or get_settings()
+        self._clock = clock
+        self._failures: dict[str, list[float]] = {}
+        self._memo: dict[str, tuple[User, int, float]] = {}  # digest -> (user, expires, cached_at)
+
+    # ------------------------------------------------------------------ lockout
+    def _locked_for(self, email: str) -> int:
+        window = self.settings.auth_lockout_seconds
+        now = self._clock()
+        recent = [t for t in self._failures.get(email, []) if now - t < window]
+        if recent:
+            self._failures[email] = recent
+        else:
+            self._failures.pop(email, None)
+        if len(recent) >= self.settings.auth_lockout_failures:
+            return max(1, int(window - (now - recent[0])))
+        return 0
+
+    def _note_failure(self, email: str) -> None:
+        self._failures.setdefault(email, []).append(self._clock())
+        if len(self._failures) > 20_000:  # memory guard against address churn
+            self._failures.clear()
+
+    # ------------------------------------------------------------------ tokens
+    def _issue_token(self, conn: sqlite3.Connection, user_id: str, now: int, label: str) -> tuple[str, int]:
+        token = secrets.token_urlsafe(32)
+        expires = now + self.settings.auth_token_ttl_days * 86400
+        conn.execute(
+            "INSERT INTO auth_tokens(token_hash, user_id, created_at, expires_at, last_used_at, label) VALUES (?,?,?,?,?,?)",
+            (token_digest(token), user_id, now, expires, now, label[:60]),
+        )
+        # Keep a handful of live tokens per account; the oldest fall away.
+        conn.execute(
+            "DELETE FROM auth_tokens WHERE user_id = ? AND token_hash NOT IN "
+            "(SELECT token_hash FROM auth_tokens WHERE user_id = ? ORDER BY last_used_at DESC LIMIT 8)",
+            (user_id, user_id),
+        )
+        return token, expires
+
+    @staticmethod
+    def _user(row: sqlite3.Row) -> User:
+        return User(
+            id=row["id"], email=row["email"], display_name=row["display_name"],
+            avatar_seed=row["avatar_seed"], created_at=int(row["created_at"]),
+        )
+
+    # ------------------------------------------------------------------ credentials
+    async def register(self, email: str, password: str, *, label: str = "") -> tuple[User, str, int]:
+        email = normalise_email(email)
+        check_password(password, email)
+        stored = await asyncio.to_thread(hash_password, password)
+        user_id = secrets.token_hex(8)
+        now = int(self._clock())
+        user = User(
+            id=user_id, email=email, display_name=display_name_from_email(email),
+            avatar_seed=make_avatar_seed(user_id, email), created_at=now,
+        )
+
+        def tx(conn: sqlite3.Connection) -> tuple[str, int]:
+            try:
+                conn.execute(
+                    "INSERT INTO users(id, email, display_name, password_hash, avatar_seed, created_at, last_login_at) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (user.id, user.email, user.display_name, stored, user.avatar_seed, now, now),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise EmailTaken("An account with this email already exists. Sign in instead.") from exc
+            return self._issue_token(conn, user.id, now, label)
+
+        token, expires = await self.db.write(tx)
+        return user, token, expires
+
+    async def login(self, email: str, password: str, *, label: str = "") -> tuple[User, str, int]:
+        try:
+            email = normalise_email(email)
+        except InvalidRequest:
+            email = (email or "").strip().lower()[:254]
+        locked = self._locked_for(email)
+        if locked:
+            raise AccountLocked(locked)
+        row = await self.db.read(lambda c: c.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone())
+        candidate = row["password_hash"] if row is not None else _dummy_hash()
+        ok = await asyncio.to_thread(verify_password, password or "", candidate)
+        if row is None or not ok:
+            self._note_failure(email)
+            raise InvalidCredentials("That email and password do not match.")
+        self._failures.pop(email, None)
+        now = int(self._clock())
+        user = self._user(row)
+
+        def tx(conn: sqlite3.Connection) -> tuple[str, int]:
+            conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, user.id))
+            return self._issue_token(conn, user.id, now, label)
+
+        token, expires = await self.db.write(tx)
+        return user, token, expires
+
+    async def authenticate(self, token: str) -> User | None:
+        if not token or len(token) > 200:
+            return None
+        digest = token_digest(token)
+        now = self._clock()
+        memo = self._memo.get(digest)
+        if memo is not None and now - memo[2] < 60 and memo[1] > now:
+            return memo[0]
+        row = await self.db.read(
+            lambda c: c.execute(
+                "SELECT u.*, t.expires_at AS t_expires, t.last_used_at AS t_used "
+                "FROM auth_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?",
+                (digest,),
+            ).fetchone()
+        )
+        if row is None or int(row["t_expires"]) <= now:
+            self._memo.pop(digest, None)
+            return None
+        user = self._user(row)
+        if now - int(row["t_used"]) > HOUR:
+            await self.db.write(
+                lambda c: c.execute("UPDATE auth_tokens SET last_used_at = ? WHERE token_hash = ?", (int(now), digest))
+            )
+        if len(self._memo) > 5000:
+            self._memo.clear()
+        self._memo[digest] = (user, int(row["t_expires"]), now)
+        return user
+
+    async def require(self, token: str) -> User:
+        user = await self.authenticate(token)
+        if user is None:
+            raise AuthInvalid("Your sign-in expired. Please sign in again.")
+        return user
+
+    async def logout(self, token: str) -> None:
+        digest = token_digest(token)
+        self._memo.pop(digest, None)
+        await self.db.write(lambda c: c.execute("DELETE FROM auth_tokens WHERE token_hash = ?", (digest,)))
+
+    # ------------------------------------------------------------------ events
+    async def record_events(self, user_id: str, events: list[dict[str, Any]]) -> dict[str, int]:
+        """Apply a batch of play / like / search events in order. Bad events are skipped."""
+        now = self._clock()
+        ops: list[tuple[str, tuple[Any, ...]]] = []
+        counts = {"plays": 0, "likes": 0, "searches": 0, "skipped": 0}
+        for event in events[:MAX_BATCH]:
+            if not isinstance(event, dict):
+                counts["skipped"] += 1
+                continue
+            kind = event.get("type")
+            try:
+                if kind == "play":
+                    op = self._play_op(user_id, event, now)
+                    counts["plays"] += 1
+                elif kind in ("like", "unlike"):
+                    op = self._like_op(user_id, event, now, liked=(kind == "like" and event.get("liked", True) is not False))
+                    counts["likes"] += 1
+                elif kind == "search":
+                    term = normalise_term(event.get("q"))
+                    if term is None:
+                        raise ValueError("empty search")
+                    op = ("search", (user_id, term, int(now)))
+                    counts["searches"] += 1
+                else:
+                    raise ValueError("unknown event")
+            except (ValueError, InvalidRequest):
+                counts["skipped"] += 1
+                continue
+            except Exception as exc:  # noqa: BLE001 - validate_track_id raises NotFound
+                if getattr(exc, "status", None) == 404:
+                    counts["skipped"] += 1
+                    continue
+                raise
+            ops.append(op)
+        if ops:
+            await self.db.write(lambda c: self._apply(c, ops))
+        return counts
+
+    @staticmethod
+    def _play_op(user_id: str, event: dict[str, Any], now: float) -> tuple[str, tuple[Any, ...]]:
+        client_id = str(event.get("client_id") or "")
+        if not _CLIENT_ID.fullmatch(client_id):
+            raise ValueError("bad client id")
+        track_id = validate_track_id(str(event.get("track_id") or ""))
+        duration = _clamp(event.get("duration_ms"), 0, MAX_MS)
+        listened = _clamp(event.get("listened_ms"), 0, MAX_MS)
+        completed = bool(event.get("completed")) or (duration > 0 and listened >= duration * 0.9)
+        context = str(event.get("context") or "")
+        context = context if _CONTEXT.fullmatch(context) else ""
+        started = _event_time(event.get("at"), now)
+        return ("play", (user_id, client_id, track_id, started, listened, duration, int(completed), context))
+
+    @staticmethod
+    def _like_op(user_id: str, event: dict[str, Any], now: float, *, liked: bool) -> tuple[str, tuple[Any, ...]]:
+        track_id = validate_track_id(str(event.get("track_id") or ""))
+        stamp = _event_time(event.get("at"), now)
+        return ("like" if liked else "unlike", (user_id, track_id, stamp))
+
+    @staticmethod
+    def _apply(conn: sqlite3.Connection, ops: list[tuple[str, tuple[Any, ...]]]) -> None:
+        for name, args in ops:
+            if name == "play":
+                conn.execute(
+                    "INSERT INTO plays(user_id, client_id, track_id, started_at, listened_ms, duration_ms, completed, context) "
+                    "VALUES (?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(user_id, client_id) DO UPDATE SET "
+                    "listened_ms = MAX(listened_ms, excluded.listened_ms), "
+                    "duration_ms = MAX(duration_ms, excluded.duration_ms), "
+                    "completed = MAX(completed, excluded.completed)",
+                    args,
+                )
+            elif name == "like":
+                conn.execute("INSERT OR IGNORE INTO likes(user_id, track_id, created_at) VALUES (?,?,?)", args)
+            elif name == "unlike":
+                conn.execute("DELETE FROM likes WHERE user_id = ? AND track_id = ?", args[:2])
+            elif name == "search":
+                conn.execute(
+                    "INSERT INTO search_terms(user_id, term, count, last_at) VALUES (?,?,1,?) "
+                    "ON CONFLICT(user_id, term) DO UPDATE SET count = count + 1, last_at = excluded.last_at",
+                    args,
+                )
+        # Keep per-user search history bounded.
+        users = {args[0] for _name, args in ops if _name == "search"}
+        for user_id in users:
+            conn.execute(
+                "DELETE FROM search_terms WHERE user_id = ? AND term NOT IN "
+                "(SELECT term FROM search_terms WHERE user_id = ? ORDER BY last_at DESC LIMIT 300)",
+                (user_id, user_id),
+            )
+
+    # ------------------------------------------------------------------ library
+    async def sync(self, user_id: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Merge a browser's local library into the account (union, never a delete)."""
+        now = self._clock()
+        events: list[dict[str, Any]] = []
+        for like in (snapshot.get("likes") or [])[:2000]:
+            if isinstance(like, dict):
+                events.append({"type": "like", "track_id": like.get("id"), "at": like.get("at")})
+        for item in (snapshot.get("history") or [])[:500]:
+            if isinstance(item, dict):
+                at = _event_time(item.get("at"), now)
+                events.append({
+                    "type": "play", "client_id": f"imp-{item.get('id')}-{at}", "track_id": item.get("id"),
+                    "at": at, "completed": True, "context": "import",
+                    "duration_ms": item.get("duration_ms") or 0, "listened_ms": item.get("listened_ms") or 0,
+                })
+        for term in (snapshot.get("searches") or [])[:100]:
+            events.append({"type": "search", "q": term})
+        for start in range(0, len(events), MAX_BATCH):
+            await self.record_events(user_id, events[start : start + MAX_BATCH])
+        return await self.library(user_id)
+
+    async def library(self, user_id: str, history_limit: int = 200) -> dict[str, Any]:
+        def read(conn: sqlite3.Connection) -> dict[str, Any]:
+            likes = conn.execute(
+                "SELECT track_id, created_at FROM likes WHERE user_id = ? ORDER BY created_at DESC LIMIT 2000", (user_id,)
+            ).fetchall()
+            history = conn.execute(
+                "SELECT track_id, MAX(started_at) AS at, SUM(listened_ms) AS ms FROM plays WHERE user_id = ? "
+                "GROUP BY track_id ORDER BY at DESC LIMIT ?",
+                (user_id, history_limit),
+            ).fetchall()
+            terms = conn.execute(
+                "SELECT term, count FROM search_terms WHERE user_id = ? ORDER BY last_at DESC LIMIT 30", (user_id,)
+            ).fetchall()
+            totals = conn.execute(
+                "SELECT COUNT(*) AS plays, COALESCE(SUM(listened_ms), 0) AS ms FROM plays WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            return {
+                "likes": [{"id": r["track_id"], "at": r["created_at"]} for r in likes],
+                "history": [{"id": r["track_id"], "at": r["at"], "listened_ms": r["ms"]} for r in history],
+                "searches": [{"q": r["term"], "count": r["count"]} for r in terms],
+                "stats": {
+                    "plays": int(totals["plays"]),
+                    "listened_minutes": int(totals["ms"] // 60000),
+                    "likes": len(likes),
+                },
+            }
+
+        return await self.db.read(read)
+
+    # ------------------------------------------------------------------ affinity
+    async def affinity(self, user_id: str, *, seeds: int = 6, artists: int = 4, genres: int = 3) -> Affinity:
+        """Ranked taste signals from recent plays, likes and searches.
+
+        Each play is weighted by how much of the track was heard (a skip counts
+        against), decayed with a 14-day half-life so taste follows the listener;
+        a like is worth three full listens and decays over 30 days.
+        """
+        now = self._clock()
+
+        def read(conn: sqlite3.Connection) -> tuple[list[sqlite3.Row], list[sqlite3.Row], list[sqlite3.Row]]:
+            plays = conn.execute(
+                "SELECT p.track_id, p.started_at, p.listened_ms, p.duration_ms, p.completed, "
+                "t.artist_id, t.artist, t.genre FROM plays p LEFT JOIN tracks t ON t.id = p.track_id "
+                "WHERE p.user_id = ? ORDER BY p.started_at DESC LIMIT 500",
+                (user_id,),
+            ).fetchall()
+            likes = conn.execute(
+                "SELECT l.track_id, l.created_at, t.artist_id, t.artist, t.genre FROM likes l "
+                "LEFT JOIN tracks t ON t.id = l.track_id WHERE l.user_id = ? ORDER BY l.created_at DESC LIMIT 300",
+                (user_id,),
+            ).fetchall()
+            terms = conn.execute(
+                "SELECT term, count, last_at FROM search_terms WHERE user_id = ? ORDER BY last_at DESC LIMIT 60",
+                (user_id,),
+            ).fetchall()
+            return plays, likes, terms
+
+        plays, likes, terms = await self.db.read(read)
+
+        track_score: dict[str, float] = {}
+        artist_score: dict[str, float] = {}
+        artist_name: dict[str, str] = {}
+        genre_score: dict[str, float] = {}
+        known: set[str] = set()
+
+        def credit(track_id: str, artist_id: str | None, artist: str | None, genre: str | None, score: float) -> None:
+            track_score[track_id] = track_score.get(track_id, 0.0) + score
+            if artist_id:
+                artist_score[artist_id] = artist_score.get(artist_id, 0.0) + score
+                artist_name.setdefault(artist_id, artist or "")
+            if genre and score > 0:
+                genre_score[genre] = genre_score.get(genre, 0.0) + score
+
+        for row in plays:
+            known.add(row["track_id"])
+            age_days = max(0.0, (now - row["started_at"]) / 86400)
+            weight = play_weight(row["listened_ms"], row["duration_ms"], bool(row["completed"]))
+            credit(row["track_id"], row["artist_id"], row["artist"], row["genre"], weight * 0.5 ** (age_days / 14))
+        for row in likes:
+            known.add(row["track_id"])
+            age_days = max(0.0, (now - row["created_at"]) / 86400)
+            credit(row["track_id"], row["artist_id"], row["artist"], row["genre"], 3.0 * 0.5 ** (age_days / 30))
+
+        term_score = {
+            row["term"]: row["count"] * 0.5 ** (max(0.0, (now - row["last_at"]) / 86400) / 21) for row in terms
+        }
+        positive = lambda scores: sorted(((k, v) for k, v in scores.items() if v > 0), key=lambda kv: kv[1], reverse=True)  # noqa: E731
+        return Affinity(
+            seed_tracks=[k for k, _ in positive(track_score)[:seeds]],
+            artists=[(k, artist_name.get(k, "")) for k, _ in positive(artist_score)[:artists]],
+            genres=[k for k, _ in positive(genre_score)[:genres]],
+            terms=[k for k, _ in positive(term_score)[:3]],
+            known=known,
+            skipped_artists={k for k, v in artist_score.items() if v < -0.8},
+        )
+
+    # ------------------------------------------------------------------ housekeeping
+    async def prune(self) -> dict[str, int]:
+        now = int(self._clock())
+        cutoff_plays = now - 365 * 86400
+
+        def tx(conn: sqlite3.Connection) -> dict[str, int]:
+            tokens = conn.execute("DELETE FROM auth_tokens WHERE expires_at < ?", (now,)).rowcount
+            plays = conn.execute("DELETE FROM plays WHERE started_at < ?", (cutoff_plays,)).rowcount
+            return {"tokens": tokens, "plays": plays}
+
+        return await self.db.write(tx)

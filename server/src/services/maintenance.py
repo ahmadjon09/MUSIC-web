@@ -1,8 +1,8 @@
-"""Keeping yt-dlp fresh without a redeploy.
+"""Keeping the extractor library fresh without a redeploy.
 
-SoundCloud changes its internals regularly; an extractor that worked in the
-morning can fail by the evening. A Space image is frozen at build time, so the
-process checks PyPI on boot and every ``ytdlp_autoupdate_hours`` hours and
+Upstream catalogues change their internals regularly; an extractor that worked in
+the morning can fail by the evening. A Space image is frozen at build time, so the
+process checks PyPI on boot and every ``extractor_autoupdate_hours`` hours and
 installs a newer release into the running environment. The version in use is
 reported by ``/healthz`` so a stale extractor is visible, not invisible.
 
@@ -56,7 +56,7 @@ def _install(version: str) -> bool:
     return result.returncode == 0
 
 
-class YtDlpKeeper:
+class ExtractorKeeper:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self._task: asyncio.Task[None] | None = None
@@ -84,8 +84,8 @@ class YtDlpKeeper:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                log.warning("yt-dlp check failed", extra={"extra_fields": {"err": str(exc)[:160]}})
-            await asyncio.sleep(max(1, self.settings.ytdlp_autoupdate_hours) * 3600)
+                log.warning("extractor check failed", extra={"extra_fields": {"err": str(exc)[:160]}})
+            await asyncio.sleep(max(1, self.settings.extractor_autoupdate_hours) * 3600)
 
     async def _check_once(self) -> None:
         import time
@@ -96,15 +96,15 @@ class YtDlpKeeper:
         latest = await loop.run_in_executor(None, _latest_version)
         if not latest:
             self.last_result = "offline"
-            log.info("yt-dlp update check skipped (offline)")
+            log.info("extractor update check skipped (offline)")
             return
         if latest == installed:
             self.last_result = f"current:{installed}"
             return
-        log.info("updating yt-dlp", extra={"extra_fields": {"from": installed, "to": latest}})
+        log.info("updating the extractor", extra={"extra_fields": {"from": installed, "to": latest}})
         ok = await loop.run_in_executor(None, _install, latest)
         self.last_result = f"updated:{latest}" if ok else f"update_failed:{installed}->{latest}"
         if ok:
-            log.info("yt-dlp updated", extra={"extra_fields": {"version": latest}})
+            log.info("extractor updated", extra={"extra_fields": {"version": latest}})
         else:
-            log.warning("yt-dlp update failed", extra={"extra_fields": {"version": latest}})
+            log.warning("extractor update failed", extra={"extra_fields": {"version": latest}})

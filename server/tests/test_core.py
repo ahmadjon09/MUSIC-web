@@ -39,7 +39,7 @@ from src.core.security import (  # noqa: E402
 from src.api import deps, routes_catalog, routes_system  # noqa: E402
 from src.api.routes_media import parse_range  # noqa: E402
 from src.services.lyrics import LyricsService  # noqa: E402
-from src.services.soundcloud import artwork_variants, decode_cursor, upgrade_artwork  # noqa: E402
+from src.services.discovery import artwork_variants, decode_cursor, upgrade_artwork  # noqa: E402
 
 
 def settings(**overrides: object) -> Settings:
@@ -273,31 +273,31 @@ class TestLyrics:
 
 
 # --------------------------------------------------------------------------- #
-# soundcloud helpers
+# discovery helpers
 # --------------------------------------------------------------------------- #
-class TestSoundCloudHelpers:
+class TestDiscoveryHelpers:
     def test_artwork_variants(self) -> None:
-        variants = artwork_variants("https://i1.sndcdn.com/artworks-abc-large.jpg")
+        variants = artwork_variants("https://img.example.test/artworks-abc-large.jpg")
         assert variants["large"].endswith("-t500x500.jpg")
         assert variants["small"].endswith("-t120x120.jpg")
 
     def test_upgrade_artwork(self) -> None:
-        assert upgrade_artwork("https://i1.sndcdn.com/artworks-abc-large.jpg") == (
-            "https://i1.sndcdn.com/artworks-abc-t500x500.jpg"
+        assert upgrade_artwork("https://img.example.test/artworks-abc-large.jpg") == (
+            "https://img.example.test/artworks-abc-t500x500.jpg"
         )
         assert upgrade_artwork(None) is None
 
     def test_cursor_round_trip(self) -> None:
-        from src.services.soundcloud import _cursor_from_next
+        from src.services.discovery import _cursor_from_next
 
-        cursor = _cursor_from_next("https://api-v2.soundcloud.com/search/tracks?offset=48&limit=24", 24)
+        cursor = _cursor_from_next("https://catalogue.example.test/search/tracks?offset=48&limit=24", 24)
         assert decode_cursor(cursor) == 48
         assert decode_cursor(None) == 0
         assert decode_cursor("garbage") == 0
 
     @staticmethod
     def _svc_track(**overrides):  # type: ignore[no-untyped-def]
-        from src.services.soundcloud import SoundCloudClient
+        from src.services.discovery import DiscoveryClient
 
         raw = {
             "id": 42,
@@ -307,7 +307,7 @@ class TestSoundCloudHelpers:
             "user": {"id": 7, "username": "Artist"},
         }
         raw.update(overrides)
-        return SoundCloudClient().track(raw)
+        return DiscoveryClient().track(raw)
 
     def test_list_filter_drops_over_30_min(self) -> None:
         assert self._svc_track(duration=31 * 60 * 1000)["playable"] is False
@@ -683,7 +683,7 @@ class TestCorsAgreesWithOriginGate:
         app.include_router(routes_catalog.router, prefix="/api/v1")
         services = deps.Services(
             settings=cfg,
-            soundcloud=object(),  # type: ignore[arg-type]  # never reached
+            discovery=object(),  # type: ignore[arg-type]  # never reached
             audio=object(),  # type: ignore[arg-type]
             lyrics=object(),  # type: ignore[arg-type]
             recognizer=object(),  # type: ignore[arg-type]

@@ -13,8 +13,8 @@ from fastapi.responses import Response, StreamingResponse
 from ..core.errors import InvalidRequest, Overloaded, RateLimited, StreamLinkInvalid, UpstreamError
 from ..core.security import verify_stream_link
 from ..models.schemas import RecognitionResponse, RecognitionResult, Track
-from ..services.soundcloud import validate_id
-from .deps import ClientDep, ServicesDep, require_origin_header
+from ..services.catalog.ids import validate_track_id
+from .deps import CatalogDep, ClientDep, ServicesDep, require_origin_header
 
 log = logging.getLogger("auralis.stream")
 
@@ -68,6 +68,7 @@ def parse_range(header: str | None, size: int | None) -> tuple[int, int | None] 
 async def stream(
     request: Request,
     services: ServicesDep,
+    catalog: CatalogDep,
     track_id: str,
     s: str = "",
     exp: str = "",
@@ -80,7 +81,7 @@ async def stream(
     after the session ends. ``<audio>`` cannot send custom headers, which is why
     this endpoint does not use the session header like the JSON endpoints do.
     """
-    track_id = validate_id(track_id)
+    track_id = validate_track_id(track_id)
     verify_stream_link(services.settings, track_id, s, exp, sig)
 
     if services.settings.require_session and s not in services.sessions._sessions:  # noqa: SLF001
@@ -95,19 +96,10 @@ async def stream(
         services.stream_limiter.check(f"stream:{link_key}", cost=0.2)
 
         entry = services.audio.stat(track_id)
-        if entry is None:
-            resolved = await services.soundcloud.resolve_stream(track_id)
-            duration = 0
-            if resolved.get("duration_ms"):
-                duration = int(resolved["duration_ms"])
-            else:
-                try:
-                    duration = int((await services.soundcloud.get_track(track_id)).get("duration_ms") or 0)
-                except Exception:  # noqa: BLE001 - duration is a nicety, not a requirement
-                    duration = 0
-            entry = await services.audio.ensure(
-                track_id, resolved["hls_url"], resolved["http_headers"], duration
-            )
+        if entry is None or entry.state == "error":
+            # ``ensure_audio`` picks the cheapest route for the track (direct file,
+            # or the HLS remux) and falls back between sources without telling us.
+            entry = await catalog.ensure_audio(services.audio, track_id)
 
         # Wait for the first encoded frames. A track still queued behind the
         # transcode semaphore fails fast with 503 + Retry-After rather than
@@ -199,7 +191,7 @@ async def stream(
 @router.get("/stream/{track_id}/status", response_model=dict)
 async def stream_status(services: ServicesDep, track_id: str) -> dict[str, Any]:
     """Cheap readiness probe used by the player's buffering UI."""
-    track_id = validate_id(track_id)
+    track_id = validate_track_id(track_id)
     entry = services.audio.peek(track_id)
     if entry is None:
         return {"state": "absent", "available_bytes": 0, "total_bytes": 0}
@@ -215,8 +207,14 @@ async def recognize(
     request: Request,
     services: ServicesDep,
     client: ClientDep,
+    catalog: CatalogDep,
 ) -> RecognitionResponse:
-    """Identify a short clip and map the match back onto SoundCloud."""
+    """Identify a short clip, then find it in the catalogue.
+
+    The answer has three parts: ``result`` (what the song is), ``primary`` (the best
+    playable copy of it) and ``matches`` (at least five more relevant tracks to show
+    beneath it: other uploads, more by the artist, then related music).
+    """
     session = client.session
 
     ctype = request.headers.get("content-type", "application/octet-stream")
@@ -238,17 +236,19 @@ async def recognize(
         return RecognitionResponse(matched=False, elapsed_ms=int(outcome.get("elapsed_ms", 0)))
 
     result = RecognitionResult(**outcome["result"])
-    query = " ".join(part for part in [result.artist, result.title] if part)
+    primary: Track | None = None
     matches: list[Track] = []
     try:
-        items, _cursor, _total = await services.soundcloud.search_tracks(query, limit=6)
-        matches = [Track(**item) for item in items if item.get("playable", True)][:4]
+        top, rest = await catalog.recognition_matches(result.artist, result.title, genre=result.genre, want=5)
+        primary = Track(**top) if top else None
+        matches = [Track(**item) for item in rest]
     except Exception:  # noqa: BLE001 - a catalogue hiccup must not fail recognition
-        log.warning("soundcloud mapping failed", extra={"extra_fields": {"q": query[:60]}})
+        log.warning("catalogue mapping failed", extra={"extra_fields": {"q": (result.title or "")[:60]}})
 
     return RecognitionResponse(
         matched=True,
         elapsed_ms=int(outcome.get("elapsed_ms", 0)),
         result=result,
-        soundcloud_matches=matches,
+        primary=primary,
+        matches=matches,
     )

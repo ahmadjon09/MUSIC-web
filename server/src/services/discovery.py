@@ -1,15 +1,19 @@
-"""SoundCloud metadata access.
+"""Discovery catalogue client.
 
-Two upstreams, each used where it is strongest:
+The secondary catalogue: charts, genre lists, related tracks, playlists and
+artist pages. It feeds recommendations and fills lists the primary source cannot
+(see ``catalog.py`` for how the two are merged). Two access paths, each used
+where it is strongest:
 
-* ``api-v2.soundcloud.com`` — every list and detail endpoint. Fast (0.2–1.1 s),
+* The catalogue's JSON API: every list and detail endpoint. Fast (0.2-1.1 s),
   cursor-paginated, rich objects. Requires a guest ``client_id``.
-* ``yt-dlp`` — only to resolve the playable HLS manifest (api-v2 exposes the
-  transcodings, but fetching them needs the same request dance yt-dlp already
-  maintains) and as a fallback when api-v2 rotates its client_id.
+* The extractor library: only to resolve the playable HLS manifest as a
+  fallback, and to obtain the guest ``client_id``.
 
-The ``client_id`` is obtained exactly the way yt-dlp does it (the extractor caches
-one), then reused directly. It is refreshed on 401/403.
+The ``client_id`` is obtained the way the extractor does it (it caches one), then
+reused directly. It is refreshed on 401/403.
+
+Addresses come from ``core/endpoints.py``; nothing in this module names a vendor.
 """
 
 from __future__ import annotations
@@ -27,14 +31,15 @@ from urllib.parse import quote
 import httpx
 
 from ..core.config import Settings, get_settings
+from ..core.endpoints import endpoint
 from ..core.errors import DrmProtected, NotFound, UpstreamError, UpstreamTimeout
 
-log = logging.getLogger("auralis.soundcloud")
+log = logging.getLogger("auralis.discovery")
 
 _GENRE_URN_SAFE = re.compile(r"^[a-z0-9\-]{2,40}$")
 _DRM_MARKERS = ("drm protected", "this video is drm", "drm_protected")
 
-# SoundCloud artwork URLs end in a size token we can swap for CDN-resized variants.
+# Artwork URLs end in a size token we can swap for CDN-resized variants.
 _ARTWORK_SIZES = {
     "small": "t120x120",
     "medium": "t200x200",
@@ -45,7 +50,7 @@ _ARTWORK_SIZES = {
 
 
 def artwork_variants(url: str | None) -> dict[str, str]:
-    """Derive CDN image variants from a SoundCloud artwork URL, safely."""
+    """Derive CDN image variants from an artwork URL, safely."""
     if not url:
         return {}
     base = url
@@ -85,18 +90,18 @@ def _iso(created: str | None) -> str | None:
     return created if "T" in created else f"{created}T00:00:00Z"
 
 
-class SoundCloudError(UpstreamError):
-    """A SoundCloud failure raised outside the api-v2 request path.
+class DiscoveryError(UpstreamError):
+    """A catalogue failure raised outside the JSON API request path.
 
     Subclasses ``UpstreamError`` on purpose: an upstream fault must reach the
     client as a 502 with a machine code, never as an opaque 500. (The client_id
     bootstrap runs in a thread pool, and before this it escaped as
-    ``SoundCloudError`` straight into the catch-all handler.)
+    ``DiscoveryError`` straight into the catch-all handler.)
     """
 
 
-class SoundCloudClient:
-    """Async façade over api-v2 with a shared pooled HTTP client."""
+class DiscoveryClient:
+    """Async façade over the discovery catalogue API with a shared pooled HTTP client."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -105,7 +110,7 @@ class SoundCloudClient:
         self._client_id_lock = asyncio.Lock()
         self._request_timeout = self.settings.upstream_timeout_seconds
         # Last observed upstream outcome. Surfaced on /healthz so "the empty
-        # lists are SoundCloud's fault, not ours" needs one curl instead of a
+        # lists are the upstream's fault, not ours" needs one curl instead of a
         # log hunt. Never contains the client_id itself.
         self.last_status: int | None = None
         self.last_error: str | None = None
@@ -135,7 +140,7 @@ class SoundCloudClient:
 
     # ------------------------------------------------------------------ client_id
     async def _bootstrap_client_id(self) -> str:
-        """Ask yt-dlp's extractor for a guest client_id (it maintains this)."""
+        """Ask the extractor library for a guest client_id (it maintains this)."""
         loop = asyncio.get_running_loop()
 
         def _blocking() -> str | None:
@@ -143,34 +148,32 @@ class SoundCloudClient:
 
             ydl = yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True})
             try:
-                ydl.extract_info("scsearch1:auralis", download=False)
+                ydl.extract_info(f"{endpoint('DISCOVERY_SEARCH_PREFIX')}auralis", download=False)
             except Exception:  # noqa: BLE001 - the search result itself is irrelevant
-                log.info("client_id warm search failed; reading yt-dlp cache directly")
-            cached = ydl.cache.load("soundcloud", "client_id")
+                log.info("client_id warm search failed; reading the extractor cache directly")
+            cached = ydl.cache.load(endpoint("DISCOVERY_CACHE_NAMESPACE"), "client_id")
             return str(cached) if cached else None
 
         try:
             cached = await loop.run_in_executor(None, _blocking)
-        except Exception as exc:  # noqa: BLE001 - import/runtime failure of yt-dlp
-            self.last_error = f"yt-dlp unavailable: {type(exc).__name__}"
+        except Exception as exc:  # noqa: BLE001 - import/runtime failure of the extractor
+            self.last_error = "extractor_unavailable"
             log.error(
                 "client_id bootstrap failed",
                 extra={"extra_fields": {"err": f"{type(exc).__name__}: {str(exc)[:160]}"}},
             )
-            raise UpstreamError(
-                "SoundCloud access could not be initialised on the server (yt-dlp)."
-            ) from exc
+            raise UpstreamError("The catalogue is temporarily unavailable.") from exc
         if not cached:
             # Surface *why* on /healthz: an empty catalogue with no explanation is
             # what made this deployment look healthy while returning no tracks.
-            self.last_error = "yt-dlp could not obtain a SoundCloud client_id"
+            self.last_error = "no_key"
             log.error(
-                "client_id bootstrap returned nothing — SoundCloud api-v2 calls cannot "
-                "be signed, so every catalogue list will be empty. Usually yt-dlp is "
-                "outdated or SoundCloud changed its site; the YtDlpKeeper retries in "
+                "client_id bootstrap returned nothing, so discovery calls cannot "
+                "be signed and every discovery list will be empty. Usually the extractor "
+                "is outdated or the upstream changed its site; the ExtractorKeeper retries in "
                 "the background."
             )
-            raise UpstreamError("SoundCloud access could not be initialised (no client_id).")
+            raise UpstreamError("The catalogue is temporarily unavailable.")
         return cached
 
     async def client_id(self, *, force: bool = False) -> str:
@@ -180,70 +183,70 @@ class SoundCloudClient:
             if self._client_id and not force:
                 return self._client_id
             self._client_id = await self._bootstrap_client_id()
-            log.info("soundcloud client_id acquired")
+            log.info("discovery client_id acquired")
             return self._client_id
 
-    # ------------------------------------------------------------------ api-v2
+    # ------------------------------------------------------------------ catalogue API
     async def api(self, path: str, params: dict[str, Any] | None = None, *, retries: int = 2) -> Any:
-        """GET api-v2/<path>, refreshing client_id once on auth failure."""
+        """GET <api>/<path>, refreshing the guest key once on auth failure."""
         params = {k: v for k, v in (params or {}).items() if v is not None}
         last_error: Exception | None = None
         for attempt in range(retries + 1):
             cid = await self.client_id(force=attempt > 0)
             query = dict(params)
             query["client_id"] = cid
-            url = f"{self.settings.soundcloud_api_base}/{path.lstrip('/')}"
+            url = f"{self.settings.discovery_api_base}/{path.lstrip('/')}"
             try:
                 client = await self._http()
                 response = await client.get(url, params=query)
             except httpx.TimeoutException as exc:
                 last_error = exc
                 if attempt >= retries:
-                    raise UpstreamTimeout("SoundCloud did not answer in time.") from exc
+                    raise UpstreamTimeout("The catalogue took too long to answer.") from exc
                 await asyncio.sleep(0.4 * (attempt + 1))
                 continue
             except httpx.HTTPError as exc:
                 last_error = exc
                 if attempt >= retries:
-                    raise UpstreamError("SoundCloud is unreachable.") from exc
+                    raise UpstreamError("The catalogue is temporarily unavailable.") from exc
                 await asyncio.sleep(0.4 * (attempt + 1))
                 continue
 
             self.last_status = response.status_code
             if response.status_code in (401, 403):
                 self._client_id = None
-                self.last_error = f"api-v2 auth rejected ({response.status_code})"
+                self.last_error = f"auth_rejected_{response.status_code}"
                 log.warning(
-                    "soundcloud rejected the client_id; re-bootstrapping",
+                    "discovery catalogue rejected the client_id; re-bootstrapping",
                     extra={"extra_fields": {"status": response.status_code, "path": path}},
                 )
-                last_error = UpstreamError(f"SoundCloud rejected the API key ({response.status_code}).")
+                last_error = UpstreamError("The catalogue is temporarily unavailable.")
                 continue
             if response.status_code == 404:
-                raise NotFound("That SoundCloud resource does not exist.")
+                raise NotFound("That resource does not exist.")
             if response.status_code >= 500:
-                last_error = UpstreamError(f"SoundCloud returned {response.status_code}.")
+                last_error = UpstreamError("The catalogue is temporarily unavailable.")
                 if attempt >= retries:
                     raise last_error
                 await asyncio.sleep(0.5 * (attempt + 1))
                 continue
             if response.status_code >= 400:
-                self.last_error = f"api-v2 returned {response.status_code}"
-                raise UpstreamError(f"SoundCloud returned {response.status_code}.")
+                self.last_error = f"status_{response.status_code}"
+                raise UpstreamError("The catalogue is temporarily unavailable.")
             try:
                 payload = response.json()
             except ValueError as exc:
-                self.last_error = "api-v2 returned invalid JSON"
-                raise UpstreamError("SoundCloud returned invalid JSON.") from exc
+                self.last_error = "bad_json"
+                raise UpstreamError("The catalogue is temporarily unavailable.") from exc
             self.last_error = None
             self.last_ok_at = time.time()
             return payload
-        raise last_error if isinstance(last_error, Exception) else UpstreamError("SoundCloud request failed.")
+        raise last_error if isinstance(last_error, Exception) else UpstreamError("The catalogue is temporarily unavailable.")
 
     def diagnostics(self) -> dict[str, Any]:
         """Upstream health for /healthz — no network call, no secrets."""
         return {
-            "client_id_cached": bool(self._client_id),
+            "key_cached": bool(self._client_id),
             "last_status": self.last_status,
             "last_error": self.last_error,
             "last_ok_age_s": (
@@ -387,7 +390,9 @@ class SoundCloudClient:
             "permalink_url": raw.get("permalink_url") or "",
         }
         if include_tracks:
-            payload["tracks"] = self._listable([self.track(t) for t in (raw.get("tracks") or []) if t and t.get("kind") == "track"])
+            payload["tracks"] = self._listable(
+                [self.track(t) for t in (raw.get("tracks") or []) if t and t.get("kind") == "track" and t.get("title")]
+            )
         return payload
 
     # ------------------------------------------------------------------ endpoints
@@ -446,7 +451,36 @@ class SoundCloudClient:
         return items, _cursor_from_next(data.get("next_href"), len(items) + offset)
 
     async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
-        return self.playlist(await self.api(f"playlists/{playlist_id}"), include_tracks=True)
+        raw = await self.api(f"playlists/{playlist_id}")
+        if isinstance(raw, dict):
+            raw = await self._hydrate_playlist(raw)
+        return self.playlist(raw, include_tracks=True)
+
+    async def _hydrate_playlist(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Fill in the stub entries of a playlist.
+
+        The API sends every track id of a playlist but only the first few as full
+        objects; the rest are ``{"id", "kind"}`` stubs. Without this step a
+        playlist page showed five real rows and a tail of "Untitled" ghosts, which
+        is why playlists looked shallow. Stubs are fetched 50 at a time, in
+        parallel, and keep their original order; ids that cannot be fetched are
+        dropped rather than rendered empty.
+        """
+        entries = [t for t in (raw.get("tracks") or []) if isinstance(t, dict)]
+        stub_ids = [str(t["id"]) for t in entries if t.get("id") and not t.get("title")]
+        if not stub_ids:
+            return raw
+        batches = [stub_ids[i : i + 50] for i in range(0, len(stub_ids), 50)]
+        pages = await asyncio.gather(
+            *(self.api_or_none("tracks", {"ids": ",".join(batch)}) for batch in batches)
+        )
+        full: dict[str, dict[str, Any]] = {}
+        for page in pages:
+            for item in page if isinstance(page, list) else []:
+                if isinstance(item, dict) and item.get("id") and item.get("title"):
+                    full[str(item["id"])] = {**item, "kind": "track"}
+        hydrated = [full.get(str(t.get("id")), t) if not t.get("title") else t for t in entries]
+        return {**raw, "tracks": [t for t in hydrated if t.get("title")]}
 
     async def chart_trending(self, *, limit: int = 20, offset: int = 0) -> tuple[list[dict[str, Any]], str | None]:
         """Trending chart page, with a search fallback.
@@ -486,7 +520,7 @@ class SoundCloudClient:
 
     # ------------------------------------------------------------------ resolve
     async def _resolve_via_api(self, track_id: str) -> dict[str, Any] | None:
-        """Fast path: mint the signed HLS manifest from api-v2 (≈0.2 s).
+        """Fast path: mint the signed HLS manifest from the catalogue API (≈0.2 s).
 
         ``GET tracks/{id}`` exposes ``media.transcodings``; each transcoding URL,
         fetched with the same client_id, returns the signed playback manifest.
@@ -536,28 +570,28 @@ class SoundCloudClient:
         }
 
     async def api_url(self, url: str) -> Any:
-        """GET an absolute api-v2 URL with the client_id appended."""
-        if not url.startswith(self.settings.soundcloud_api_base):
-            raise UpstreamError("Refusing to fetch a non-SoundCloud URL.")
+        """GET an absolute catalogue API URL with the guest key appended."""
+        if not url.startswith(self.settings.discovery_api_base):
+            raise UpstreamError("The catalogue is temporarily unavailable.")
         cid = await self.client_id()
         client = await self._http()
         try:
             response = await client.get(url, params={"client_id": cid})
         except httpx.TimeoutException as exc:
-            raise UpstreamTimeout("SoundCloud timed out.") from exc
+            raise UpstreamTimeout("The catalogue took too long to answer.") from exc
         except httpx.HTTPError as exc:
-            raise UpstreamError("SoundCloud is unreachable.") from exc
+            raise UpstreamError("The catalogue is temporarily unavailable.") from exc
         if response.status_code in (401, 403):
             await self.client_id(force=True)
-            raise UpstreamError("SoundCloud rejected the API key.")
+            raise UpstreamError("The catalogue is temporarily unavailable.")
         if response.status_code == 404:
             raise NotFound("That media resource does not exist.")
         if response.status_code >= 400:
-            raise UpstreamError(f"SoundCloud returned {response.status_code}.")
+            raise UpstreamError("The catalogue is temporarily unavailable.")
         try:
             return response.json()
         except ValueError as exc:
-            raise UpstreamError("SoundCloud returned invalid JSON.") from exc
+            raise UpstreamError("The catalogue is temporarily unavailable.") from exc
 
     async def resolve_stream(self, track_id: str) -> dict[str, Any]:
         """Resolve the playable HLS manifest, fast path first.
@@ -567,10 +601,10 @@ class SoundCloudClient:
         fast = await self._resolve_via_api(track_id)
         if fast is not None:
             return fast
-        return await self._resolve_with_ytdlp(track_id)
+        return await self._resolve_with_extractor(track_id)
 
-    async def _resolve_with_ytdlp(self, track_id: str) -> dict[str, Any]:
-        """Fallback: yt-dlp's extractor (slower, but tracks SoundCloud changes)."""
+    async def _resolve_with_extractor(self, track_id: str) -> dict[str, Any]:
+        """Fallback: the extractor library (slower, but tracks upstream changes)."""
         loop = asyncio.get_running_loop()
 
         def _blocking() -> dict[str, Any]:
@@ -583,7 +617,7 @@ class SoundCloudClient:
                 "socket_timeout": 20,
                 "noprogress": True,
             }
-            url = f"https://api.soundcloud.com/tracks/{track_id}"
+            url = endpoint("DISCOVERY_TRACK_URL").replace("{id}", str(track_id))
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=False)
             formats = info.get("formats") or []
@@ -597,7 +631,7 @@ class SoundCloudClient:
                 if best is None or _int(fmt.get("abr")) > _int(best.get("abr")):
                     best = fmt
             if not best:
-                raise SoundCloudError("No playable audio rendition was returned.")
+                raise DiscoveryError("No playable audio rendition was returned.")
             return {
                 "hls_url": best.get("url"),
                 "http_headers": best.get("http_headers") or {},
@@ -611,34 +645,21 @@ class SoundCloudClient:
 
         try:
             return await loop.run_in_executor(None, _blocking)
-        except Exception as exc:  # noqa: BLE001 - normalise yt-dlp's many error types
+        except Exception as exc:  # noqa: BLE001 - normalise the extractor's many error types
             message = str(exc)
             lowered = message.lower()
             if any(marker in lowered for marker in _DRM_MARKERS):
                 raise DrmProtected() from exc
             if "404" in message or "not found" in lowered or "unavailable" in lowered:
-                raise NotFound("This track is no longer available on SoundCloud.") from exc
+                raise NotFound("This track is no longer available.") from exc
             if "geo" in lowered or "not available in your country" in lowered:
                 raise UpstreamError("This track is not available in the server's region.") from exc
             log.warning("resolve failed", extra={"extra_fields": {"track_id": track_id, "error": message[:300]}})
-            raise UpstreamError("Could not resolve this track's audio.") from exc
+            raise UpstreamError("This track could not be prepared for playback.") from exc
 
     # ------------------------------------------------------------------ misc
-    async def resolve_url(self, url: str) -> dict[str, Any]:
-        if not re.match(r"^https?://(www\.|m\.)?soundcloud\.com/", url):
-            raise NotFound("Only SoundCloud links can be resolved.")
-        data = await self.api("resolve", {"url": url})
-        kind = data.get("kind")
-        if kind == "track":
-            return {"type": "track", **self.track(data)}
-        if kind == "user":
-            return {"type": "artist", **self.artist(data)}
-        if kind == "playlist":
-            return {"type": "playlist", **self.playlist(data, include_tracks=True)}
-        raise NotFound("Unsupported SoundCloud resource.")
-
     async def waveform(self, track_id: str) -> dict[str, Any] | None:
-        """Downsample SoundCloud's 1800-point waveform to ~100 points for the UI."""
+        """Downsample the 1800-point waveform to ~100 points for the UI."""
         raw = await self.api_or_none(f"tracks/{track_id}")
         if not raw or not raw.get("waveform_url"):
             return None
@@ -677,7 +698,7 @@ def encode_cursor(offset: int) -> str:
 
 
 def _cursor_from_next(next_href: str | None, fallback_offset: int) -> str | None:
-    """Turn api-v2's next_href into an opaque, client-safe cursor."""
+    """Turn the catalogue API's next_href into an opaque, client-safe cursor."""
     if not next_href:
         return None
     match = re.search(r"[?&]offset=(\d+)", next_href)
@@ -697,7 +718,7 @@ def decode_cursor(cursor: str | None) -> int:
 
 
 def validate_id(value: str) -> str:
-    """SSRF guard: SoundCloud ids are digits only."""
+    """SSRF guard: discovery ids are digits only."""
     if not re.fullmatch(r"\d{1,20}", value or ""):
         raise NotFound("Malformed track id.")
     return value

@@ -67,6 +67,42 @@ class SessionInvalid(AppError):
     code = "session_invalid"
 
 
+class AuthRequired(AppError):
+    """An account call without credentials."""
+
+    status = 401
+    code = "auth_required"
+
+
+class AuthInvalid(AppError):
+    """The account token is unknown, revoked or expired: the client should sign in again."""
+
+    status = 401
+    code = "auth_invalid"
+
+
+class InvalidCredentials(AppError):
+    status = 401
+    code = "invalid_credentials"
+
+
+class EmailTaken(AppError):
+    status = 409
+    code = "email_taken"
+
+
+class AccountLocked(AppError):
+    status = 429
+    code = "account_locked"
+
+    def __init__(self, retry_after: int = 900) -> None:
+        super().__init__(
+            "Too many failed attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+            detail={"retry_after": retry_after},
+        )
+
+
 class StreamLinkInvalid(AppError):
     status = 403
     code = "stream_link_invalid"

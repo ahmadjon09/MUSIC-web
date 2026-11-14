@@ -2,28 +2,26 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Request
-from starlette.concurrency import run_in_threadpool
+from fastapi import APIRouter, Header, Request, Response
 
-from ..core.config import get_settings
+from ..core.cache import SwrCache
 from ..core.errors import InvalidRequest, SessionRequired
 from ..core.logging import metrics
 from ..core.security import client_ip, verify_turnstile
 from ..models.schemas import HealthResponse, Lyrics, SessionResponse, Track
-from ..services.soundcloud import validate_id
-from .deps import ClientDep, ServicesDep, require_origin_header
+from ..services.catalog.ids import validate_track_id
+from .deps import CatalogDep, ClientDep, ServicesDep
 
 log = logging.getLogger("auralis.system")
 
 router = APIRouter()
 
 
-def _ytdlp_version() -> str:
+def _engine_version() -> str:
     try:
         import yt_dlp
 
@@ -63,38 +61,60 @@ async def create_session(request: Request, services: ServicesDep) -> SessionResp
     )
 
 
+def _count(value: Any) -> int:
+    """How many items a probe returned: a list, an ``(items, cursor, ...)`` tuple, or a scalar."""
+    if isinstance(value, tuple) and value and isinstance(value[0], list):
+        return len(value[0])
+    if isinstance(value, (list, tuple)):
+        return len(value)
+    return 1 if value else 0
+
+
+def _catalogue_health(services: Any) -> dict[str, object]:
+    """What /healthz may say about the sources: states and short codes, never
+    addresses, hosts or exception text."""
+    # getattr: test doubles need not implement diagnostics(); a missing probe is
+    # reported as unavailable, never a 500.
+    probe = getattr(services.discovery, "diagnostics", None)
+    detail: dict[str, object] = probe() if callable(probe) else {"available": False}
+    primary = services.primary.diagnostics() if services.primary is not None else {"enabled": False}
+    return {
+        "available": not detail.get("last_error"),
+        "last_error": detail.get("last_error"),
+        "last_ok_age_s": detail.get("last_ok_age_s"),
+        "primary": {
+            "enabled": bool(primary.get("enabled")),
+            "layout": primary.get("strategy"),
+            "breaker": primary.get("breaker"),
+        },
+    }
+
+
 @router.get("/healthz", response_model=HealthResponse)
 async def healthz(services: ServicesDep) -> HealthResponse:
-    """Cheap liveness probe — never touches yt-dlp, SoundCloud or ffmpeg.
+    """Cheap liveness probe: never starts a transcode or a scrape.
 
-    It does report the *last observed* upstream outcome, so an operator can tell
-    "the process is fine but SoundCloud is refusing our client_id" (empty
-    catalogue, every list renders an empty state) apart from "the process is
-    healthy and serving". Filling those fields costs nothing: they are written by
-    whatever request touched SoundCloud last.
+    It does report the *last observed* source outcome, so an operator can tell
+    "the process is fine but the catalogue is refusing our key" (empty lists
+    everywhere) from "the process is healthy and serving". The fields are written
+    by whatever request touched a source last, so filling them costs nothing.
     """
     uptime = time.time() - services.started_at
     cache = services.audio.stats()
-    # getattr: test doubles and future upstream replacements need not implement
-    # diagnostics(); a missing probe is reported as "unknown", never a 500.
-    probe = getattr(services.soundcloud, "diagnostics", None)
-    soundcloud: dict[str, object] = (
-        probe() if callable(probe) else {"available": False}
-    )
-    upstream: dict[str, object] = {"soundcloud": soundcloud}
+    catalogue = _catalogue_health(services)
     status = "ok"
     if int(cache["tracks_transcoding"]) > 50 or cache["disk_free"] < 200 * 1024**2:
         status = "degraded"
-    if soundcloud.get("last_error"):
+    if catalogue.get("last_error"):
         status = "degraded"
     return HealthResponse(
         status=status,
         version=services.settings.version,
         environment=services.settings.environment,
-        ytdlp_version=_ytdlp_version(),
+        engine_version=_engine_version(),
         uptime_seconds=round(uptime, 1),
         audio_cache=cache,
-        upstream=upstream,
+        upstream={"catalogue": catalogue},
     )
 
 
@@ -110,56 +130,58 @@ async def public_status(services: ServicesDep) -> dict[str, Any]:
 async def catalog_diagnostics(services: ServicesDep, client: ClientDep) -> dict[str, Any]:
     """One call that answers "why am I seeing no tracks?".
 
-    Runs the same three upstream paths the home page uses (trending chart, one
-    genre search, the client_id bootstrap) and reports what each returned instead
-    of hiding a failure behind an empty list. Requires a session like any other
-    catalogue route; the payload contains counts and error strings only.
+    Runs the paths the home page uses (the chart, a genre search, the primary
+    listing) and reports what each returned instead of hiding a failure behind an
+    empty list. Requires a session like any other catalogue route. The payload is
+    counts, timings and short codes only: no addresses and no exception text.
     """
     checks: dict[str, Any] = {}
-    sc = services.soundcloud
+    discovery = services.discovery
 
-    async def probe(name: str, coro_factory) -> None:
+    async def probe(name: str, factory) -> None:
         started = time.perf_counter()
         try:
-            value = await coro_factory()
+            value = await factory()
         except Exception as exc:  # noqa: BLE001 - this endpoint reports, never raises
             checks[name] = {
                 "ok": False,
-                "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                "code": getattr(exc, "code", None) or "failed",
                 "ms": round((time.perf_counter() - started) * 1000, 1),
             }
             return
-        count = len(value) if isinstance(value, list) else (1 if value else 0)
+        count = _count(value)
         checks[name] = {
             "ok": count > 0,
             "items": count,
             "ms": round((time.perf_counter() - started) * 1000, 1),
         }
 
-    await probe("client_id", lambda: sc.client_id())
-    await probe("charts", lambda: sc.chart_trending(limit=5))
-    await probe("search", lambda: sc.search_tracks("lofi", limit=5))
+    await probe("discovery_key", lambda: discovery.client_id())
+    await probe("discovery_chart", lambda: discovery.chart_trending(limit=5))
+    await probe("discovery_search", lambda: discovery.search_tracks("lofi", limit=5))
+    if services.primary is not None and services.primary.enabled:
+        await probe("primary_search", lambda: services.primary.search("music", fresh=True))
 
     ok = all(check["ok"] for check in checks.values())
-    probe_upstream = getattr(sc, "diagnostics", None)
+    catalogue = _catalogue_health(services)
     return {
         "ok": ok,
         "checked_at": int(time.time()),
-        "ytdlp_version": _ytdlp_version(),
-        "upstream": probe_upstream() if callable(probe_upstream) else {},
+        "engine_version": _engine_version(),
+        "upstream": {"catalogue": catalogue},
         "checks": checks,
         "verdict": (
-            "Upstream is returning tracks."
+            "Every source is returning tracks."
             if ok
-            else "At least one upstream path returned nothing — see checks and upstream.last_error."
+            else "At least one source returned nothing; see checks and upstream.catalogue.last_error."
         ),
     }
 
 
 @router.get("/lyrics/{track_id}", response_model=Lyrics)
-async def lyrics(services: ServicesDep, client: ClientDep, track_id: str) -> Lyrics:
-    track_id = validate_id(track_id)
-    track_payload = await services.soundcloud.get_track(track_id)
+async def lyrics(services: ServicesDep, client: ClientDep, catalog: CatalogDep, track_id: str) -> Lyrics:
+    track_id = validate_track_id(track_id)
+    track_payload = await catalog.get_track(track_id)
     track = Track(**track_payload)
     head = await services.audio.read_head(track_id)
     result = await services.lyrics.get(
@@ -189,4 +211,27 @@ async def internal_metrics(
     snapshot = metrics.snapshot()
     snapshot["audio"] = services.audio.stats()
     snapshot["sessions"] = services.sessions.count()
+    if services.catalog is not None:
+        snapshot["catalog"] = services.catalog.diagnostics()
+    if services.artwork is not None:
+        snapshot["artwork"] = services.artwork.diagnostics()
     return snapshot
+
+
+@router.get("/uptime", response_model=dict)
+async def uptime(services: ServicesDep, response: Response) -> dict[str, Any]:
+    """The status page's data: 90 days of uptime, latency and incidents per component.
+
+    Public and cacheable: it contains no addresses, counts or error text, only
+    component names, states and numbers. The snapshot is memoised for 30 seconds so
+    a busy status page costs one database read per half minute.
+    """
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=120"
+    store = services.status
+    if store is None:
+        return {"generated_at": int(time.time()), "retention_days": 90, "components": [], "incidents": [],
+                "overall": {"state": "unknown", "message": "Collecting data", "uptime_90d": None}}
+    return await _uptime_cache.through("snapshot", store.snapshot)
+
+
+_uptime_cache = SwrCache(30, stale=120, keep_on_error=600, max_items=2)
