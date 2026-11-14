@@ -1,13 +1,16 @@
 # Implementation state
 
-The active runtime is `backend/` plus the Node-adapted `client/`. Legacy Python and edge deployment files are not part of the supported deployment.
+The active runtime is `backend/` plus the Node-adapted `client/`. The Space deployment uses the separate Gradio launcher in `deploy/huggingface/` to supervise Node and provide audio spectrum analysis. The retired `server/` application and legacy edge deployment files are not deployed.
 
 ## Verified locally
 
 Offline tests exercise HTML fixtures, silent fallback, minimum-density behavior, deduplication, source-neutral response DTOs, generated profiles, Argon2id hashes, cookie revocation, playlist ownership, event collection, unobserved health history, Range responses and private-network blocking. Client checks cover the existing player behavior and proxy contract.
 
+The Gradio launcher is also tested locally through the full audio upload, queue and CPU spectral-analysis path, including shutdown of the Node child. Tests do not prove remote ZeroGPU allocation.
+
 ## Deployment checks still required
 
+- Verify the Gradio SDK build, startup report and real GPU analysis on the deployed Space. A successful local CPU analysis is not evidence of CUDA readiness.
 - Live catalog search, authorized API credentials, discovery ordering and playable progressive audio URLs have not been verified in this sandbox. Its outbound network is restricted. API entitlements and supported response shapes must be checked against the deployment account.
 - The discovery adapter supports progressive audio. HLS-only entries are not transcoded. Streams can expire between search and playback; automatic cross-catalog recovery for a currently playing track is not implemented.
 - Search attempts header inspection on the first five results and on track detail reads. Duration and bitrate can remain unknown when a bounded header prefix is insufficient. Unverified duration is the catalog estimate, not an asserted measurement. No acoustic tempo analysis is performed; ranking uses tempo only when supplied by the catalog.

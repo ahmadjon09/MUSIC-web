@@ -309,3 +309,58 @@ test("public metadata cannot echo source infrastructure", async (t) => {
   );
   assert.doesNotMatch(JSON.stringify(track), /soundcloud|dydki|sunproxy/i);
 });
+
+test("optional studio proxy keeps API routes in Node and scrubs account credentials", async (t) => {
+  const { default: Fastify } = await import("fastify");
+  const studio = Fastify();
+  let captured;
+  studio.get("/config", async (req) => {
+    captured = req.headers;
+    return { ready: true };
+  });
+  studio.post("/upload", async (req) => ({ bytes: req.body.length }));
+  studio.addContentTypeParser(
+    "application/octet-stream",
+    { parseAs: "buffer" },
+    (_req, body, done) => done(null, body),
+  );
+  await studio.listen({ host: "127.0.0.1", port: 0 });
+  t.after(() => studio.close());
+  const origin = `http://127.0.0.1:${studio.server.address().port}`;
+  const app = await setup(t, { studioOrigin: origin });
+  const response = await app.inject({
+    url: "/studio/config",
+    headers: {
+      cookie: "auralis_auth=private",
+      authorization: "Bearer private",
+      "x-session-token": "private",
+    },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().ready, true);
+  assert.equal(captured.cookie, undefined);
+  assert.equal(captured.authorization, undefined);
+  assert.equal(captured["x-session-token"], undefined);
+  const upload = await app.inject({
+    method: "POST",
+    url: "/studio/upload",
+    headers: { "content-type": "application/octet-stream" },
+    payload: Buffer.alloc(32000),
+  });
+  assert.equal(upload.statusCode, 200);
+  assert.equal(upload.json().bytes, 32000);
+  assert.equal(
+    (await app.inject("/api/v1/healthz")).json().environment,
+    "node",
+  );
+  assert.equal((await app.inject("/")).headers.location, "/studio/");
+});
+
+test("studio proxy refuses arbitrary external targets", async (t) => {
+  const db = database(":memory:");
+  t.after(() => db.close());
+  await assert.rejects(
+    buildApp({ db, providers: [], studioOrigin: "https://example.com" }),
+    /loopback/,
+  );
+});

@@ -1,27 +1,42 @@
 # Automatic Space deployment
 
-`.github/workflows/deploy-huggingface.yml` force-pushes a clean deployment snapshot when `main` changes under `backend/`, `server/`, the Space template directory, or the deployment script/workflow. A manual run is also available from Actions. API tests must pass before the push.
+`.github/workflows/deploy-huggingface.yml` force-pushes a clean snapshot when `main` changes under `backend/`, `server/`, the Space template directory, or deployment scripts/workflow. A manual run is also available from Actions. API tests, staging checks and CPU launcher integration tests must pass before the push.
 
-The active API lives in `backend/`. Changes to the retired `server/` directory still trigger the workflow, but only the active Node API is deployed. The snapshot replaces the Space's `main` history and files; files maintained manually in the Space repository will be removed. Space Variables and Secrets are managed separately and are not part of the Git snapshot.
+The Space uses **Gradio SDK**, not Docker, so the existing ZeroGPU hardware selection can be retained. The active API remains in `backend/`. The retired Python server is not deployed.
 
 ## Configuration
 
 - GitHub Actions Secret: `HF_TOKEN`, with write access to the target Space.
 - Optional GitHub Actions Variable: `HF_SPACE_ID`. Default: `ahmadjon09/fd33d`.
 - Manual `space_id` input overrides the variable for that run.
-- Frontend build values are listed in `client/.env.example`. Set them in the frontend build environment or copy the example to `client/.env` locally; the backend deployment does not rebuild the frontend.
+- Frontend build values are listed in `client/.env.example`. The backend deployment does not rebuild the frontend.
 
-No access token is placed in a remote URL, commit, deployment file, or public output. Authentication uses a temporary Git credential prompt helper.
+The Git snapshot is a full force replacement, including its history. Files maintained manually in the Space repository will be removed. Space Variables and Secrets are separate and remain configured in the Space settings. Credentials never enter the remote URL or Git snapshot.
 
-## Space runtime
+## Runtime
 
-The deployment includes a Docker SDK README and a Node 24 image listening on port 7860. The image sets `SITE_ORIGIN` to the configured frontend origin. Select CPU hardware: the previous GPU-specific runtime is not used by this Node image.
+`app.py` is the SDK entrypoint. It uses the pinned, third-party `nodejs-wheel` runtime, installs `package-lock.json` dependencies with `npm ci` on first startup, and supervises the Node child process. The npm install cache is keyed by lockfile content and Node version.
 
-If persistent storage is attached at `/data`, set `DATABASE_PATH=/data/auralis.sqlite` in Space Variables. Without that setting, the temporary database is lost during container replacement. Keep catalog credentials in Space Secrets, not GitHub deployment files.
+Node owns public port 7860 and handles all `/api/*` and `/media/*` requests directly. `/` redirects to `/studio/`. Only the studio routes are forwarded to the local Gradio service on loopback port 7862. Both processes stop together. Do not configure a second service on either port.
 
-A successful workflow means the snapshot was pushed. Check the Space build/runtime status and `/api/v1/healthz` before treating the deployment as ready.
+Gradio starts through its standard `Blocks.launch()` path with SSR disabled. There is no custom startup-report patch and no dummy GPU function. The real `spaces.GPU` function performs a windowed spectral analysis of uploaded audio with PyTorch CUDA. The UI reports peak frequency, spectral centroid and level. Inputs are limited to 24 MB uploads, 8–48 kHz sample rates and the first 30 seconds. GPU work is queued one job at a time. Temporary Gradio files are periodically deleted; they are not added to the music catalog.
 
-## Manual push from a trusted machine
+Normal listening does not allocate a GPU. GPU quota or allocation errors are surfaced as a generic analysis error, not disguised as a successful GPU run. Outside ZeroGPU, the studio has a CPU implementation for development and CI. `SPACES_ZERO_GPU` must be left to the platform: do not force it off to mask deployment errors.
+
+Keep catalog credentials in Space Secrets. If persistent storage is attached at `/data`, set `DATABASE_PATH=/data/auralis.sqlite`. Otherwise the temporary database is lost when the container is replaced. `SITE_ORIGIN` defaults to the configured frontend origin and may be overridden in Space Variables.
+
+## Readiness checks
+
+A successful Actions run proves that a snapshot was pushed, not that the remote runtime or GPU is ready. After the Space finishes building:
+
+1. `/api/v1/healthz` must return HTTP 200 with `environment: node`.
+2. `/studio/` and `/studio/config` must return HTTP 200 without referring the browser to an internal port.
+3. Upload an authorized short WAV file and select **Analyze audio**. On ZeroGPU, a successful result must say `accelerator: GPU`.
+4. Check `/api/v1/status` for catalog health separately; process startup does not validate catalog credentials.
+
+Local and CI tests exercise the full upload/queue/CPU analysis path and supervisor shutdown. Real CUDA allocation and platform startup reporting require a deployed ZeroGPU Space and are not asserted by those tests.
+
+## Manual push
 
 Export `HF_TOKEN` from a secret store, optionally set `HF_SPACE_ID`, then run:
 
@@ -29,4 +44,4 @@ Export `HF_TOKEN` from a secret store, optionally set `HF_SPACE_ID`, then run:
 bash scripts/deploy_hf.sh
 ```
 
-The script force-replaces the remote branch. It does not copy `.env`, local databases, dependencies, tests, or the retired Python server.
+The script force-replaces the remote branch without copying local environment files, databases, dependencies or the retired server. It includes the Gradio launcher, analysis module and SDK dependencies; no Dockerfile is sent.

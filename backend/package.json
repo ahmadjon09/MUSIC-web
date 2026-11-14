@@ -14,6 +14,7 @@
     "@dicebear/collection": "^9.2.4",
     "@dicebear/core": "^9.2.4",
     "@fastify/cookie": "^11.0.2",
+    "@fastify/http-proxy": "^11.6.7",
     "@fastify/rate-limit": "^10.3.0",
     "@node-rs/argon2": "^2.0.2",
     "cheerio": "^1.1.2",
