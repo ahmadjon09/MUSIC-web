@@ -456,6 +456,8 @@ export const api = {
     apiPost<AuthResponse>('/api/v1/auth/login', { email, password }),
   logout: () => apiPost<{ ok: boolean }>('/api/v1/auth/logout'),
   me: () => apiGet<MeResponse>('/api/v1/me'),
+  /** Erase the account and everything stored with it. The password is asked for again. */
+  deleteAccount: (password: string) => apiPost<{ ok: boolean }>('/api/v1/me/delete', { password }),
   /** Listening history, playback time, likes and searches, up to 100 per call. */
   sendEvents: (events: AccountEvent[], options: { keepalive?: boolean } = {}) =>
     apiPost<{ plays: number; likes: number; searches: number; skipped: number }>(

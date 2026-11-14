@@ -18,6 +18,17 @@ const VARIANTS: Record<Variant, string> = {
   danger: 'bg-danger text-bg hover:brightness-105',
 };
 
+export function buttonClasses({ variant = 'secondary', block = false, className }: { variant?: Variant; block?: boolean; className?: string } = {}): string {
+  return cn(
+    'inline-flex min-h-11 select-none items-center justify-center gap-2 rounded-full px-5 text-[15px] font-semibold',
+    'transition-[background-color,filter,transform] duration-150 active:scale-[0.98]',
+    'disabled:opacity-50 disabled:active:scale-100',
+    block && 'w-full',
+    VARIANTS[variant],
+    className,
+  );
+}
+
 /** A 44px-tall button: the minimum comfortable touch target, not a visual preference. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'secondary', loading = false, icon, block = false, className, children, disabled, type = 'button', ...rest },
@@ -29,14 +40,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={cn(
-        'inline-flex min-h-11 select-none items-center justify-center gap-2 rounded-full px-5 text-[15px] font-semibold',
-        'transition-[background-color,filter,transform] duration-150 active:scale-[0.98]',
-        'disabled:opacity-50 disabled:active:scale-100',
-        block && 'w-full',
-        VARIANTS[variant],
-        className,
-      )}
+      className={buttonClasses({ variant, block, className })}
       {...rest}
     >
       {loading ? <LoaderCircle size={18} className="animate-spin" aria-hidden /> : icon}

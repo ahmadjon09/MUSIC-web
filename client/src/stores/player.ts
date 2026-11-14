@@ -194,6 +194,8 @@ export function persistable(state: PlayerState): string {
     queue: state.queue.slice(from, state.index + PERSIST_AHEAD),
     savedAt: Date.now(),
     index: state.index - from,
+    /** Where in the current song, so reopening the app carries on from there. */
+    position: Math.round(state.currentTime),
     volume: state.volume,
     muted: state.muted,
     repeat: state.repeat,
@@ -441,13 +443,15 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const saved = JSON.parse(raw) as Partial<PlayerState> & { savedAt?: number; queue?: unknown[] };
+      const saved = JSON.parse(raw) as Partial<PlayerState> & { savedAt?: number; queue?: unknown[]; position?: number };
       const fresh = typeof saved.savedAt === 'number' && Date.now() - saved.savedAt < RESUME_WINDOW_MS;
       // Anything saved by an older version is cleaned: foreign image addresses are dropped.
       const queue = fresh && Array.isArray(saved.queue) ? saved.queue.map(sanitizeTrack).filter((t): t is Track => t !== null) : [];
+      const position = typeof saved.position === 'number' && Number.isFinite(saved.position) && saved.position > 0 ? saved.position : 0;
       set({
         queue,
         index: Math.min(Math.max(0, saved.index ?? 0), Math.max(0, queue.length - 1)),
+        currentTime: queue.length > 0 ? position : 0,
         volume: typeof saved.volume === 'number' ? Math.min(1, Math.max(0, saved.volume)) : initial.volume,
         muted: Boolean(saved.muted),
         repeat: saved.repeat === 'all' || saved.repeat === 'one' ? saved.repeat : 'off',
@@ -482,4 +486,49 @@ export function persistPlayer(): void {
 
 export function currentTrack(state: Pick<PlayerState, 'queue' | 'index'>): Track | null {
   return state.queue[state.index] ?? null;
+}
+
+/**
+ * Save the queue and settings as they change, so closing the tab (or the installed app)
+ * and coming back finds the same music waiting. Structural changes (a new queue, a
+ * track change, volume, repeat…) are saved within a moment; the position inside a song
+ * changes four times a second and is saved at most every few seconds. The page being
+ * hidden or closed always saves. Returns a function that stops it.
+ */
+export function installPlayerPersistence(store: typeof usePlayer = usePlayer, now: () => number = Date.now): () => void {
+  const signature = (s: PlayerState) => [s.queue.length, s.queue[s.index]?.id, s.index, s.volume, s.muted, s.repeat, s.shuffle, s.rate, s.autoplay, s.originLabel].join('|');
+  let last = signature(store.getState());
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastWrite = 0;
+  const write = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    lastWrite = now();
+    try {
+      window.localStorage.setItem(STORAGE_KEY, persistable(store.getState()));
+    } catch {
+      /* quota: the next change tries again */
+    }
+  };
+  const unsubscribe = store.subscribe((state) => {
+    const next = signature(state);
+    if (next !== last) {
+      last = next;
+      clearTimeout(timer);
+      timer = setTimeout(write, 400);
+    } else if (state.isPlaying && state.queue.length > 0 && now() - lastWrite > 5000 && timer === undefined) {
+      timer = setTimeout(write, 0);
+    }
+  });
+  const onHide = () => {
+    if (document.visibilityState === 'hidden') write();
+  };
+  document.addEventListener('visibilitychange', onHide);
+  window.addEventListener('pagehide', write);
+  return () => {
+    unsubscribe();
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onHide);
+    window.removeEventListener('pagehide', write);
+  };
 }

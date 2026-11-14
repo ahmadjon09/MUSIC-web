@@ -45,7 +45,12 @@ export function ModalRoute({ label, presentation, size = 'auto', depth, isTop, c
   const wide = useIsWide();
   const keyboard = useKeyboardInset(presentation !== 'fullscreen');
 
-  useEffect(() => lockScroll(), []);
+  // Locked while open; released the moment it starts to leave, so the page is scrollable
+  // again at once instead of after the exit animation.
+  useEffect(() => {
+    if (closing) return;
+    return lockScroll();
+  }, [closing]);
   useFocusTrap(panel, isTop && !closing);
   useDragDismiss(panel, root, {
     enabled: isTop && !closing && ((presentation === 'sheet' && !wide) || presentation === 'fullscreen'),

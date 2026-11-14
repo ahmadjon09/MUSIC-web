@@ -207,3 +207,42 @@ describe('signing out', () => {
     expect(m.useAccount.getState().status).toBe('out');
   });
 });
+
+describe('deleting the account', () => {
+  async function signedIn() {
+    const net = happyNetwork();
+    net.set('POST /api/v1/me/delete', json({ ok: true }));
+    const m = await load();
+    m.useLibrary.getState().hydrate();
+    await m.useAccount.getState().login('ada.lovelace@example.com', 'correct horse battery');
+    return { net, m };
+  }
+
+  it('asks the server with the password, then signs out here', async () => {
+    const { net, m } = await signedIn();
+    await m.useAccount.getState().deleteAccount('correct horse battery');
+    expect(net.to('/api/v1/me/delete')[0]!.body).toEqual({ password: 'correct horse battery' });
+    expect(net.to('/api/v1/me/delete')[0]!.headers['x-auth-token']).toBe('ACCOUNT-TOKEN');
+    expect(m.useAccount.getState()).toMatchObject({ status: 'out', user: null });
+    expect(m.api.getAuthToken()).toBeNull();
+    expect(localStorage.getItem('auralis.account.v1')).toBeNull();
+  });
+
+  it('stays signed in, and says plainly what was wrong, when the password is not right', async () => {
+    const { net, m } = await signedIn();
+    net.set('POST /api/v1/me/delete', problem(401, 'invalid_credentials', 'raw detail'));
+    const error = await m.useAccount.getState().deleteAccount('wrong').catch((e) => e);
+    expect(error).toBeInstanceOf(m.AccountFormError);
+    expect(error.message).toBe("That password isn't right.");
+    expect(m.useAccount.getState().status).toBe('in');
+    expect(m.api.getAuthToken()).toBe('ACCOUNT-TOKEN');
+  });
+
+  it('reports a lockout as one', async () => {
+    const { net, m } = await signedIn();
+    net.set('POST /api/v1/me/delete', problem(429, 'account_locked', 'raw', { 'Retry-After': '600' }));
+    const error = await m.useAccount.getState().deleteAccount('x').catch((e) => e);
+    expect(error.message).toMatch(/10 minutes/);
+    expect(m.useAccount.getState().status).toBe('in');
+  });
+});

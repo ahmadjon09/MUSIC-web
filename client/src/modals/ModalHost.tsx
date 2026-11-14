@@ -53,15 +53,6 @@ export function ModalHost() {
   const items = useLeaving(stack);
   const topDepth = Math.max(-1, ...items.filter((item) => !item.closing).map((item) => item.depth));
 
-  // The page behind a modal is inert: focus, taps and screen readers stay in front.
-  useEffect(() => {
-    const app = document.getElementById('app');
-    if (!app) return;
-    if (items.length > 0) app.setAttribute('inert', '');
-    else app.removeAttribute('inert');
-    return () => app.removeAttribute('inert');
-  }, [items.length]);
-
   return (
     <>
       {items.map((item) => {

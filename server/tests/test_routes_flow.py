@@ -7,6 +7,8 @@ address, recommendations follow history, and nothing about the sources leaks.
 
 from __future__ import annotations
 
+import asyncio
+
 import os
 import re
 from typing import Any
@@ -508,3 +510,64 @@ class TestPublicStatus:
         assert diag.status_code in (200, 401, 403, 404)
         if diag.status_code == 200:
             assert_clean(diag)
+
+
+# --------------------------------------------------------------------------- #
+class TestDeletingAnAccount:
+    def _listen(self, stack: Stack, token: str) -> None:
+        stack.client.post("/api/v1/me/events", headers=stack.auth(token), json={"events": [
+            {"type": "like", "track_id": "9001"},
+            {"type": "search", "q": "lofi"},
+            {"type": "play", "client_id": "play-del-001", "track_id": "9001", "duration_ms": 200_000, "listened_ms": 150_000},
+        ]})
+
+    def test_it_erases_the_account_and_everything_stored_with_it(self, stack: Stack) -> None:
+        seed_catalogue(stack)
+        stack.client.get("/api/v1/tracks/9001", headers=stack.headers)
+        auth = stack.register()
+        token = auth["token"]
+        self._listen(stack, token)
+        assert stack.client.get("/api/v1/me", headers=stack.auth(token)).json()["library"]["stats"]["likes"] == 1
+
+        response = stack.client.post("/api/v1/me/delete", headers=stack.auth(token), json={"password": "correct horse battery"})
+        assert response.status_code == 200 and response.json() == {"ok": True}
+
+        # the token no longer opens anything, and signing in again fails: the account is gone
+        assert stack.client.get("/api/v1/me", headers=stack.auth(token)).status_code == 401
+        again = stack.client.post("/api/v1/auth/login", headers=stack.headers, json={"email": "ada.lovelace@example.com", "password": "correct horse battery"})
+        assert again.status_code == 401 and again.json()["error"]["code"] == "invalid_credentials"
+
+        # nothing is left behind in any table that was keyed to the user
+        db = stack.services.db
+        for table in ("users", "auth_tokens", "plays", "likes", "search_terms"):
+            count = asyncio.run(db.read(lambda c, t=table: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]))
+            assert count == 0, table
+
+    def test_a_wrong_password_deletes_nothing_and_counts_toward_the_lockout(self, stack: Stack) -> None:
+        token = stack.register()["token"]
+        for _ in range(3):
+            bad = stack.client.post("/api/v1/me/delete", headers=stack.auth(token), json={"password": "not the password"})
+            assert bad.status_code == 401 and bad.json()["error"]["code"] == "invalid_credentials"
+        assert stack.client.get("/api/v1/me", headers=stack.auth(token)).status_code == 200  # still there
+        # the fourth failure locks the address, so a stolen token cannot grind through guesses
+        stack.client.post("/api/v1/me/delete", headers=stack.auth(token), json={"password": "nope again"})
+        locked = stack.client.post("/api/v1/me/delete", headers=stack.auth(token), json={"password": "correct horse battery"})
+        assert locked.status_code == 429 and locked.json()["error"]["code"] == "account_locked"
+        assert "Retry-After" in locked.headers
+
+    def test_it_needs_a_signed_in_account_and_only_the_password(self, stack: Stack) -> None:
+        anonymous = stack.client.post("/api/v1/me/delete", headers=stack.headers, json={"password": "x"})
+        assert anonymous.status_code == 401
+        token = stack.register()["token"]
+        extra = stack.client.post("/api/v1/me/delete", headers=stack.auth(token), json={"password": "x", "email": "someone@else.com"})
+        assert extra.status_code == 400  # nothing but the password is accepted
+        assert stack.client.post("/api/v1/me/delete", headers=stack.auth(token), json={}).status_code == 400
+        assert stack.client.get("/api/v1/me", headers=stack.auth(token)).status_code == 200
+
+    def test_only_that_account_is_removed(self, stack: Stack) -> None:
+        mine = stack.register("ada.lovelace@example.com")["token"]
+        other = stack.register("grace.hopper@example.com", "another long password")["token"]
+        self._listen(stack, other)
+        stack.client.post("/api/v1/me/delete", headers=stack.auth(mine), json={"password": "correct horse battery"})
+        me = stack.client.get("/api/v1/me", headers=stack.auth(other))
+        assert me.status_code == 200 and me.json()["library"]["stats"]["likes"] == 1

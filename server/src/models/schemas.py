@@ -172,6 +172,14 @@ class HealthResponse(BaseModel):
     upstream: dict[str, object] = Field(default_factory=dict)
 
 
+class PasswordConfirm(BaseModel):
+    """Re-enter the password to do something that cannot be undone (delete the account)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(min_length=1, max_length=256)
+
+
 class Credentials(BaseModel):
     """Email and password: the only way in. No phone number, no social sign-in.
 

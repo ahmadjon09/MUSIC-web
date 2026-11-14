@@ -100,3 +100,35 @@ export function truncate(text: string, max = 60): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
 }
+
+/** "just now", "5 minutes ago", "2 days ago": for a time in epoch seconds. */
+export function timeAgo(seconds: number | null | undefined, now = Date.now()): string {
+  if (!seconds) return '';
+  const diff = Math.round((now / 1000 - seconds));
+  if (diff < 45) return 'just now';
+  const units: [Intl.RelativeTimeFormatUnit, number][] = [['minute', 60], ['hour', 3600], ['day', 86400]];
+  const formatter = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+  let chosen: [Intl.RelativeTimeFormatUnit, number] = ['minute', 60];
+  for (const unit of units) if (diff >= unit[1]) chosen = unit;
+  return formatter.format(-Math.round(diff / chosen[1]), chosen[0]);
+}
+
+/** "Mar 4, 14:07" from epoch seconds. */
+export function formatDateTime(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleString('en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+/** "Mar 4" from a `YYYY-MM-DD` day (UTC, so the label never slips a day with the viewer's time zone). */
+export function formatDay(day: string): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? day : date.toLocaleDateString('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+/** "12 min", "3 h 5 min", "2 d" for a span in seconds. */
+export function formatSpan(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+  return `${Math.round(hours / 24)} d`;
+}

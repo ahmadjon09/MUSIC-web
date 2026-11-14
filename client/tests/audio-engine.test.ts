@@ -213,6 +213,29 @@ describe('switching tracks', () => {
   });
 });
 
+describe('coming back to the app', () => {
+  it('carries on from where the listener left off, paused, instead of from the start', async () => {
+    const track = makeTrack('111');
+    localStorage.setItem('auralis.player.v1', JSON.stringify({ queue: [track], savedAt: Date.now(), index: 0, position: 42, volume: 0.5 }));
+    vi.resetModules();
+    const fresh = new FakeAudio();
+    (window as unknown as { __auralis_audio__: unknown }).__auralis_audio__ = fresh;
+    delete (window as unknown as { __auralis_engine__?: unknown }).__auralis_engine__;
+    delete (window as unknown as { __auralis_player_store__?: unknown }).__auralis_player_store__;
+    fakeNetwork({ 'GET /api/v1/resolve/111': resolveRoute() });
+    const { engine } = await import('../src/audio/engine');
+    const { usePlayer } = await import('../src/stores/player');
+    engine.mount();
+    await vi.waitFor(() => expect(fresh.currentSrc).toContain('/stream/111'));
+    fresh.duration = 200;
+    fresh.emit('loadedmetadata');
+    expect(fresh.currentTime).toBe(42);
+    expect(usePlayer.getState().currentTime).toBe(42);
+    expect(fresh.playCalls).toBe(0); // restored, not started
+    expect(usePlayer.getState().isPlaying).toBe(false);
+  });
+});
+
 describe('what the account hears about listening', () => {
   async function signedIn() {
     mod.api.setAccountId('u1');

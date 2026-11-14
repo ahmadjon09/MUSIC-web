@@ -141,7 +141,11 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener('keydown', onKey);
-      if (previous?.isConnected) previous.focus({ preventScroll: true });
+      // One tick later: the page behind a modal is inert until the commit that closes it
+      // has finished, and an inert element cannot take focus.
+      setTimeout(() => {
+        if (previous?.isConnected && !previous.closest('[inert]')) previous.focus({ preventScroll: true });
+      }, 0);
     };
   }, [ref, active]);
 }

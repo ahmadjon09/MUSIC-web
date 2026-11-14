@@ -227,3 +227,84 @@ describe('restoring a saved session', () => {
     expect(() => store()._hydrate()).not.toThrow();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Saving the session
+// ---------------------------------------------------------------------------
+import { vi } from 'vitest';
+import { installPlayerPersistence } from '../src/stores/player';
+
+describe('saving the session as it changes', () => {
+  const saved = () => JSON.parse(localStorage.getItem('auralis.player.v1') ?? 'null');
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    useDirect();
+  });
+
+  it('saves a new queue within a moment, with where in the song the listener is', async () => {
+    const stop = installPlayerPersistence();
+    store().playQueue(many(0, 5), 2);
+    expect(saved()).toBeNull(); // not synchronously: a burst of changes becomes one write
+    await vi.advanceTimersByTimeAsync(500);
+    expect(saved().queue.length).toBe(5);
+    expect(saved().queue[saved().index].id).toBe('t2');
+    stop();
+  });
+
+  it('saves the position inside a song at most every few seconds, not four times a second', async () => {
+    let clock = 1_000_000;
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const stop = installPlayerPersistence(usePlayer, () => clock);
+    store().playQueue(many(0, 3), 0);
+    await vi.advanceTimersByTimeAsync(500);
+    setItem.mockClear();
+    for (let t = 1; t <= 40; t += 1) {
+      clock += 250;
+      store()._setTime(t * 0.25, 200);
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    const writes = setItem.mock.calls.filter(([k]) => k === 'auralis.player.v1').length;
+    expect(writes).toBeGreaterThanOrEqual(1);
+    expect(writes).toBeLessThanOrEqual(3); // ten seconds of progress: a couple of writes, not forty
+    stop();
+  });
+
+  it('saves immediately when the page is hidden or closed, so nothing is lost', () => {
+    const stop = installPlayerPersistence();
+    store().playQueue(many(0, 2), 1);
+    store()._setTime(77, 200);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(saved().position).toBe(77);
+    expect(saved().queue[saved().index].id).toBe('t1');
+    stop();
+  });
+
+  it('stops saving once stopped', async () => {
+    const stop = installPlayerPersistence();
+    stop();
+    store().playQueue(many(0, 2), 0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(saved()).toBeNull();
+  });
+
+  it('brings the queue and the position back on the next launch', () => {
+    store().playQueue(many(0, 4), 2);
+    store()._setTime(61.4, 200);
+    localStorage.setItem('auralis.player.v1', persistable(store()));
+    store().clearQueue();
+    store()._hydrate();
+    expect(store().queue.map((t) => t.id)).toEqual(['t0', 't1', 't2', 't3']);
+    expect(store().index).toBe(2);
+    expect(store().currentTime).toBe(61);
+    expect(store().isPlaying).toBe(false); // sound never starts on its own
+  });
+
+  it('ignores a nonsense saved position', () => {
+    localStorage.setItem('auralis.player.v1', JSON.stringify({ queue: [track('a')], savedAt: Date.now(), index: 0, position: 'soon' }));
+    store().clearQueue();
+    store()._hydrate();
+    expect(store().currentTime).toBe(0);
+  });
+});

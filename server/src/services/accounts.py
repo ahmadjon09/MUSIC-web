@@ -319,6 +319,35 @@ class AccountService:
         token, expires = await self.db.write(tx)
         return user, token, expires
 
+    async def delete_account(self, user_id: str, password: str) -> bool:
+        """Erase an account and everything stored with it, after re-checking the password.
+
+        The user row owns its sign-ins, plays, likes and search terms through
+        ``ON DELETE CASCADE``, so one delete removes them all. A wrong password counts
+        toward the same lockout as a failed sign-in: deleting is the one thing a
+        stolen token must not be able to do on its own.
+        """
+        row = await self.db.read(lambda c: c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
+        if row is None:
+            return False
+        email = row["email"]
+        locked = self._locked_for(email)
+        if locked:
+            raise AccountLocked(locked)
+        if not await asyncio.to_thread(verify_password, password or "", row["password_hash"]):
+            self._note_failure(email)
+            raise InvalidCredentials("That password does not match.")
+        self._failures.pop(email, None)
+
+        def tx(conn: sqlite3.Connection) -> None:
+            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+
+        await self.db.write(tx)
+        # Authentications remembered in memory must not outlive the account.
+        self._memo = {digest: memo for digest, memo in self._memo.items() if memo[0].id != user_id}
+        log.info("account deleted", extra={"extra_fields": {"user": user_id}})
+        return True
+
     async def authenticate(self, token: str) -> User | None:
         if not token or len(token) > 200:
             return None

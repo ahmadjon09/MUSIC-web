@@ -46,7 +46,7 @@ const SPECS = {
   rename: { args: [(v) => ID.test(v)], required: 1 },
   /** Ask before something destructive: `confirm.<action>[.<id>]`. */
   confirm: {
-    args: [oneOf('delete-playlist', 'clear-history', 'clear-device', 'sign-out', 'remove-like'), (v) => ID.test(v)],
+    args: [oneOf('delete-playlist', 'clear-history', 'clear-device', 'sign-out', 'remove-like', 'delete-account'), (v) => ID.test(v)],
     required: 1,
   },
   /** Sign in or create an account. */

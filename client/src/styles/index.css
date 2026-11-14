@@ -317,7 +317,9 @@ html.theme-fade *::after {
    Modals. One shell (ModalRoute) with four presentations, so every sheet, dialog,
    overlay and full-screen view enters, leaves, dims and traps focus identically.
    --------------------------------------------------------------------------- */
-html.scroll-locked .scroller {
+/* Only the page behind is frozen. Scrolling areas inside a modal (a long queue, lyrics,
+   suggestions) are .scroller too and must keep working. */
+html.scroll-locked #main {
   overflow: hidden;
 }
 
@@ -471,4 +473,71 @@ html.scroll-locked .scroller {
       border-radius: 20px;
     }
   }
+}
+
+/* ---------------------------------------------------------------------------
+   App shell. A phone gets one column with a tab bar and a docked mini player; a
+   tablet gets an icon rail, a desktop the full sidebar, and the player becomes a
+   bar across the bottom. --pad-bottom is the room the scrolling content leaves for
+   whatever is docked at the bottom, so the last row is never hidden behind it.
+   --------------------------------------------------------------------------- */
+.app {
+  --pad-bottom: calc(var(--tab-h) + var(--sab) + 20px);
+  display: grid;
+  height: 100dvh;
+  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: 'main';
+  padding-left: var(--sal);
+  padding-right: var(--sar);
+}
+.app[data-player='on'] {
+  --pad-bottom: calc(var(--tab-h) + var(--sab) + var(--mini-h) + 28px);
+}
+/* With the on-screen keyboard up there is no room for bars: they get out of the way. */
+.app[data-keyboard='open'] .tabbar,
+.app[data-keyboard='open'] .miniplayer {
+  display: none;
+}
+.app[data-keyboard='open'] {
+  --pad-bottom: 20px;
+}
+@media (min-width: 768px) {
+  .app,
+  .app[data-player='on'] {
+    --pad-bottom: 32px;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'nav main'
+      'player player';
+  }
+}
+@media (min-width: 1280px) {
+  .app,
+  .app[data-player='on'] {
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  }
+}
+
+@keyframes route-progress {
+  0% {
+    transform: scaleX(0.05);
+  }
+  60% {
+    transform: scaleX(0.7);
+  }
+  100% {
+    transform: scaleX(0.92);
+  }
+}
+@keyframes banner-in {
+  from {
+    transform: translate3d(0, -100%, 0);
+  }
+}
+
+.page-enter {
+  animation: page-in 0.22s var(--ease-out);
 }

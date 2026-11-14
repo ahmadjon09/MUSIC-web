@@ -25,6 +25,7 @@ from ..models.schemas import (
     Credentials,
     EventBatch,
     MeResponse,
+    PasswordConfirm,
     SyncSnapshot,
 )
 from ..services.accounts import AccountService
@@ -81,6 +82,14 @@ async def logout(
     if not x_auth:
         raise AuthRequired("Sign in to continue.")
     await _accounts(services).logout(x_auth.strip())
+    return {"ok": True}
+
+
+@router.post("/me/delete", response_model=dict)
+async def delete_me(services: ServicesDep, client: ClientDep, user: UserDep, body: PasswordConfirm) -> dict[str, bool]:
+    """Delete the signed-in account and all of its data. Needs the password again."""
+    _throttle(services, client)
+    await _accounts(services).delete_account(user.id, body.password)
     return {"ok": True}
 
 

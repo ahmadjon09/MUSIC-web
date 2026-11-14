@@ -12,6 +12,7 @@ describe('parsing one modal value', () => {
     ['new-playlist', 'new-playlist', []],
     [`new-playlist.${TRACK}`, 'new-playlist', [TRACK]],
     ['confirm.sign-out', 'confirm', ['sign-out']],
+    ['confirm.delete-account', 'confirm', ['delete-account']],
     ['confirm.delete-playlist.pl_abc_123', 'confirm', ['delete-playlist', 'pl_abc_123']],
     ['auth.register', 'auth', ['register']],
     ['sort.title', 'sort', ['title']],

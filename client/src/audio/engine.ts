@@ -280,10 +280,10 @@ export class AudioEngine {
     }
 
     if (track && (!this.activeTrackId || this.activeTrackId !== track.id)) {
-      // Resume only inside the same audio session. A different (or missing) element
-      // means the position in the store belongs to something no longer loaded, and
-      // starting there is exactly the "new track continues from the old one" bug.
-      const resumeAt = this.activeTrackId === track.id ? state.currentTime : 0;
+      // After a launch the store holds the position saved with this very track, so carry
+      // on from there. (A track *change* never gets here: that path always starts at zero,
+      // which is what the "new track inherits the old playhead" guards are for.)
+      const resumeAt = state.currentTime;
       // A restored queue comes back paused (isPlaying is not persisted), so this never
       // starts sound nobody asked for; after a hot reload it resumes what was playing.
       void this.load(track.id, { autoplay: state.isPlaying, startAt: resumeAt });

@@ -40,9 +40,10 @@ export default defineConfig(({ mode }) => {
               registerType: 'prompt',
               injectRegister: false,
               manifest: false,
-              includeAssets: ['favicon.svg', 'default-artwork.svg', 'icons/*.png', 'apple-touch-icon.png'],
+              // The big install icons are fetched by the OS when installing, not needed offline.
+              includeAssets: ['favicon.svg', 'default-artwork.svg', 'icons/icon-192.png', 'icons/maskable-192.png', 'apple-touch-icon.png'],
               workbox: {
-                globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+                globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
                 navigateFallback: '/index.html',
                 // The API, the service worker itself and anything with a file extension are not pages.
                 navigateFallbackDenylist: [/^\/api\//, /^\/sw\.js$/, /\/[^/?]+\.[^/]+$/],

@@ -2,7 +2,7 @@ import { Pause, Play } from 'lucide-react';
 import { memo } from 'react';
 import { Link } from 'react-router';
 import { cn } from '../lib/cn';
-import { artistPath, trackPath } from '../lib/nav';
+import { trackPath } from '../lib/nav';
 import type { Track } from '../lib/types';
 import { usePlayer } from '../stores/player';
 import { Artwork } from './Artwork';
@@ -17,8 +17,9 @@ interface TrackCardProps {
 
 /**
  * A cover with its title and artist underneath, for shelves and grids. The cover
- * plays; the title opens the track; the artist opens the artist. Three separate,
- * generous targets, and a play button that is always visible because there is no hover on a phone.
+ * plays; the text beneath it opens the track page. Two generous targets (the text block
+ * is one 44px link rather than two cramped ones), and a play button that is always
+ * visible because there is no hover on a phone. The artist is one tap further, on the track page.
  */
 export const TrackCard = memo(function TrackCard({ track, onPlay, priority = false, className }: TrackCardProps) {
   const isCurrent = usePlayer((state) => state.queue[state.index]?.id === track.id);
@@ -43,11 +44,9 @@ export const TrackCard = memo(function TrackCard({ track, onPlay, priority = fal
           {isCurrent && isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" className="ml-0.5" />}
         </span>
       </button>
-      <Link to={trackPath(track)} className={cn('mt-2 flex min-h-6 items-center truncate text-[14px] font-medium leading-snug', isCurrent && 'text-accent-text')}>
-        <span className="truncate">{track.title}</span>
-      </Link>
-      <Link to={artistPath(track.artist)} className="flex min-h-6 items-center truncate text-[13px] leading-snug text-ink-1">
-        <span className="truncate">{track.artist.username}</span>
+      <Link to={trackPath(track)} className="-mx-1 mt-1 block min-h-11 rounded-md px-1 py-1.5" aria-label={`${track.title} by ${track.artist.username}: open track page`}>
+        <span className={cn('block truncate text-[14px] font-medium leading-snug', isCurrent && 'text-accent-text')}>{track.title}</span>
+        <span className="block truncate text-[13px] leading-snug text-ink-1">{track.artist.username}</span>
       </Link>
     </div>
   );

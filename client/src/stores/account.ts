@@ -42,6 +42,8 @@ export interface AccountState {
   /** Sign out. With `wipeDevice` the library on this device goes too. */
   logout: (options?: { wipeDevice?: boolean }) => Promise<void>;
   refresh: () => Promise<void>;
+  /** Erase the account on the server, then sign out here. Needs the password. */
+  deleteAccount: (password: string) => Promise<void>;
 }
 
 /** An error that is safe to show a listener as is. */
@@ -212,6 +214,17 @@ export const useAccount = create<AccountState>()((set, get) => {
       await api.logout().catch(() => undefined);
       leave();
       if (options.wipeDevice) useLibrary.getState().wipe();
+    },
+
+    deleteAccount: async (password) => {
+      try {
+        await api.deleteAccount(password);
+      } catch (error) {
+        // A wrong password here is not "email and password don't match": say what it is.
+        if (error instanceof ApiError && error.code === 'invalid_credentials') throw new AccountFormError("That password isn't right.", 'password');
+        throw friendlyAuthError(error);
+      }
+      leave(); // the account no longer exists, so neither does the token; this device's library stays unless removed separately
     },
 
     refresh: async () => {
