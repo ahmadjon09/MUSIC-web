@@ -32,6 +32,7 @@ export const mobileTabs: NavItem[] = [
 ];
 
 export const legalNav = [
+  { href: '/status', label: 'Server status' },
   { href: '/about', label: 'About' },
   { href: '/privacy', label: 'Privacy' },
   { href: '/terms', label: 'Terms' },

@@ -186,7 +186,6 @@ function StatusRow({ status }: { status: ApiStatus }) {
 function LegalLinks({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav aria-label="Legal" className="sidebar-legal flex flex-wrap gap-x-3 gap-y-1">
-      <a href="/status">Server status</a>
       {legalNav.map((item) => (
         <a
           key={item.href}
