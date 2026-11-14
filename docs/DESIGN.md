@@ -1,3 +1,5 @@
+> Historical reference only. For the active Node runtime, see [deployment](./DEPLOY.md).
+
 # DESIGN — Auralis
 
 ## 1. Position

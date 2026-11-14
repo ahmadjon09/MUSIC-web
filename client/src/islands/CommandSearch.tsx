@@ -449,7 +449,7 @@ export default function CommandSearch({ open, onOpenChange }: Props) {
               <kbd className="ml-2 rounded border border-line px-1 font-mono">↵</kbd>
               open
             </span>
-            <span className="truncate sm:text-right">SoundCloud catalogue</span>
+            <span className="truncate sm:text-right">Music catalog</span>
           </div>
         </div>
       </div>

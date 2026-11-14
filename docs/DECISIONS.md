@@ -1,3 +1,5 @@
+> Historical reference only. For the active Node runtime, see [deployment](./DEPLOY.md).
+
 # DECISIONS — Auralis
 
 Every deviation from the master prompt, with the reason and the evidence. Nothing here was skipped silently.
@@ -7,14 +9,14 @@ Every deviation from the master prompt, with the reason and the evidence. Nothin
 ## D1 — HLS is the only audio format; the "progressive MP3 first" rule cannot apply
 
 **Prompt assumed:** prefer progressive `http_mp3`, fall back to HLS.
-**Reality (measured 2026-11-07):** SoundCloud returns exactly two `hls` transcodings (`aac_96k`, `aac_160k`); no `http_mp3` exists. `api-v2` `media.transcodings` confirms this.
+**Reality (measured 2026-11-07):** provider_beta returns exactly two `hls` transcodings (`aac_96k`, `aac_160k`); no `http_mp3` exists. `api-v2` `media.transcodings` confirms this.
 **Decision:** every play goes through ffmpeg remux to MP3 160k, produced **once** per track into a disk cache.
 **Consequence:** cold-start first byte is dominated by the remux (measured 0.63 s to 64 KB) and warm start is a file read (< 10 ms). Documented numbers in BENCHMARKS.
 
 ## D2 — Redirect-to-CDN rejected
 
 **Options:** (a) 302 to the signed HLS/CDN URL; (b) proxy.
-**Rejected (a) because:** the URL is an `.m3u8` with an embedded signed policy *(expires, Signature, Key-Pair-Id)*; browsers cannot play HLS natively (only Safari), the CDN rejects requests lacking SoundCloud's UA, CORS is not granted for Web Audio analysis, and the signature is a hotlinkable credential — exactly what §4.4 forbids.
+**Rejected (a) because:** the URL is an `.m3u8` with an embedded signed policy *(expires, Signature, Key-Pair-Id)*; browsers cannot play HLS natively (only Safari), the CDN rejects requests lacking provider_beta's UA, CORS is not granted for Web Audio analysis, and the signature is a hotlinkable credential — exactly what §4.4 forbids.
 **Chosen (b):** proxy with a transparent disk-backed cache so the upstream is hit only once per track per boot.
 **Cost:** Space egress, quantified in BENCHMARKS.
 
@@ -55,7 +57,7 @@ Measured: `astro dev` with the Cloudflare plugin exceeds the 2 GB sandbox limit 
 
 Kept off entirely as required. The installable PWA manifest is present; without a service worker the app is not offline-capable — accepted trade-off, stated in the manifest-adjacent note and in the Privacy page.
 
-## D11 — "Everything works against real SoundCloud data" and its limits
+## D11 — "Everything works against real provider_beta data" and its limits
 
 All list/detail/stream/lyrics/recognition paths call real upstreams and were exercised live during the build. Two features are inherently best-effort and are presented as such in the UI:
 - **Synced lyrics** exist only where LRCLIB or the file's ID3 `SYLT` frame provides timings; otherwise plain lyrics, otherwise a designed empty state.
@@ -67,7 +69,7 @@ The Space runs one process; counters live in memory. A multi-replica deployment 
 
 ## D13 — Legal risk statement
 
-The app streams third-party audio through yt-dlp. **This may violate SoundCloud's Terms of Service and copyright law in some jurisdictions.** Mitigations implemented: stream-only (no download affordance anywhere in the UI or API), no persistent audio storage beyond a transient playthrough cache that is TTL-evicted, attribution and a link to the original SoundCloud page on every track and artist view, an instant server-side blocklist for track/artist IDs, and a DMCA page. The owner must make the deployment decision with this in view.
+The app streams third-party audio through yt-dlp. **This may violate provider_beta's Terms of Service and copyright law in some jurisdictions.** Mitigations implemented: stream-only (no download affordance anywhere in the UI or API), no persistent audio storage beyond a transient playthrough cache that is TTL-evicted, attribution and a link to the original provider_beta page on every track and artist view, an instant server-side blocklist for track/artist IDs, and a DMCA page. The owner must make the deployment decision with this in view.
 
 ## D14 — Bundled fonts, no runtime CDN
 
@@ -110,7 +112,7 @@ not its own CPU.
 Both endpoints now take `cursor`, and `/recommendations` was added for the
 interest-based shelf. The cursor format is unchanged (`base64({"o": offset})`), so
 old clients keep working.
-Client side, `mergeTracks` dedupes by id: SoundCloud does repeat tracks across
+Client side, `mergeTracks` dedupes by id: provider_beta does repeat tracks across
 pages, and an offset-only loop would show them twice.
 
 ## D19 — Recommendations are computed server-side from client-owned signals

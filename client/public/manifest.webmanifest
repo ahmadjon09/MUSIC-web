@@ -1,7 +1,7 @@
 {
   "name": "Auralis",
   "short_name": "Auralis",
-  "description": "Stream independent music from SoundCloud. No account needed.",
+  "description": "Find your next favorite song.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#12110f",

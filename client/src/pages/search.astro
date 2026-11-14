@@ -26,7 +26,7 @@ const site = (Astro.site ?? new URL('http://localhost:4321')).toString().replace
 
 const [trackResult, artistResult, playlistResult] = query
   ? await Promise.all([
-      serverApi.searchTracks(query, 30),
+      serverApi.searchTracks(query, 30, Astro.request.headers.get('cookie') || undefined),
       serverApi.searchArtists(query, 12),
       serverApi.searchPlaylists(query, 12),
     ])
@@ -64,7 +64,7 @@ const queryHref = (nextType: string) =>
   title={query ? `“${query}” — search results` : 'Search music'}
   description={query
     ? `Tracks, artists and playlists matching “${query}” on Auralis.`
-    : 'Search the SoundCloud catalogue: tracks, artists and playlists, streamable instantly with no account.'}
+    : 'Search music catalog: tracks, artists and playlists, streamable instantly with no account.'}
   canonicalPath={query ? `/search?q=${encodeURIComponent(query)}` : '/search'}
   noindex={Boolean(query)}
   jsonLd={jsonLd}
@@ -78,7 +78,7 @@ const queryHref = (nextType: string) =>
       <p class="mt-1.5 max-w-[64ch] text-[13px] leading-relaxed text-ink-1">
         {query
           ? `${total} ${total === 1 ? 'result' : 'results'} across tracks, artists and playlists.`
-          : 'Everything public on SoundCloud: uploads, mixes, edits. Try a genre, a mood or an artist name.'}
+          : 'Everything public on the catalog: uploads, mixes, edits. Try a genre, a mood or an artist name.'}
       </p>
     </header>
 
@@ -149,7 +149,7 @@ const queryHref = (nextType: string) =>
           {empty ? (
             <EmptyState
               title={`No ${type} matched “${query}”`}
-              body="SoundCloud returned nothing for this tab. Check the spelling, try fewer words, or look at another result type."
+              body="the catalog returned nothing for this tab. Check the spelling, try fewer words, or look at another result type."
               actionLabel="Browse genres"
               actionHref="/genres"
             />

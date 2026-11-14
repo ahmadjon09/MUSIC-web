@@ -1,3 +1,5 @@
+> Historical reference only. For the active Node runtime, see [deployment](./DEPLOY.md).
+
 # Frontend importlari
 
 Yangi npm kutubxonasi qo‘shilmadi. Quyida o‘zgartirilgan fayllarning to‘liq import deklaratsiyalari berilgan. Astro fayllarda importlar frontmatter (`---`) ichida joylashadi.

@@ -2,11 +2,6 @@
 import Base from '../layouts/Base.astro';
 import ServerStatus from '../islands/ServerStatus';
 ---
-<Base title="Server status · Auralis" description="Current API availability and response times." canonicalPath="/status">
-  <div class="mx-auto max-w-3xl px-4 py-8 sm:px-6">
-    <p class="text-xs uppercase tracking-widest text-accent">Service health</p>
-    <h1 class="mt-2 text-3xl font-semibold">Server status</h1>
-    <p class="mt-3 text-sm text-ink-1">Live checks every 30 seconds while this page is visible.</p>
-    <ServerStatus client:load />
-  </div>
+<Base title="Service status — Auralis" description="Current catalog health and 90 days of measured availability." canonicalPath="/status">
+ <div class="mx-auto max-w-4xl px-6 py-10"><p class="text-xs uppercase tracking-widest text-ink-2">Service health</p><h1 class="my-3 text-4xl font-semibold">Here when you press play.</h1><p class="mb-8 text-ink-1">Live observations, including interruptions.</p><ServerStatus client:load /></div>
 </Base>

@@ -315,14 +315,7 @@ export const api = {
     input: { seeds?: string[]; genres?: string[]; exclude?: string[]; limit?: number },
     signal?: AbortSignal,
   ) => {
-    const seeds = (input.seeds ?? []).slice(0, 4).join(',');
-    const genres = (input.genres ?? []).slice(0, 3).join(',');
-    const exclude = (input.exclude ?? []).slice(0, 120).join(',');
-    const limit = input.limit ?? 24;
-    return apiGet<TrackList>(
-      `/api/v1/recommendations?seeds=${encodeURIComponent(seeds)}&genres=${encodeURIComponent(genres)}&exclude=${encodeURIComponent(exclude)}&limit=${limit}`,
-      { signal },
-    );
+    return apiGet<TrackList>('/api/v1/recommendations', { signal });
   },
 
   resolve: (id: string) => apiGet<StreamTicket>(`/api/v1/resolve/${id}`),

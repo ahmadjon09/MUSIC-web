@@ -25,7 +25,7 @@ const jsonLd = [
   collectionPageNode(
     site,
     'Charts',
-    'The most-played tracks on Auralis right now, from SoundCloud.',
+    'The most-played tracks on Auralis right now, from the catalog.',
     '/charts',
     items.slice(0, 20),
   ),
@@ -46,7 +46,7 @@ const jsonLd = [
     <PageHeader
       eyebrow="Charts"
       title="What is playing right now"
-      description="Ranked by plays on the original SoundCloud uploads. The order moves with the catalogue, so read it as a snapshot, not an archive of past charts."
+      description="Ranked by plays on the original the catalog uploads. The order moves with the catalogue, so read it as a snapshot, not an archive of past charts."
     >
       <aside class="flex flex-wrap gap-x-6 gap-y-1 text-[12px] text-ink-2 nums">
         <span><span class="text-ink-0">{items.length}</span> tracks</span>
@@ -59,7 +59,7 @@ const jsonLd = [
       items.length === 0 ? (
         <EmptyState
           title="The chart is empty right now"
-          body="SoundCloud sent back an empty chart. Usually momentary: try again in a minute."
+          body="the catalog sent back an empty chart. Usually momentary: try again in a minute."
           actionLabel="Back to home"
           actionHref="/"
           icon="charts"

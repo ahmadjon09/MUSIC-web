@@ -141,11 +141,11 @@ export interface RecognitionResponse {
   matched: boolean;
   elapsed_ms: number;
   result: RecognitionResult | null;
-  soundcloud_matches: Track[];
+  provider_beta_matches: Track[];
 }
 
 /** Last observed upstream outcome, reported by the API on /healthz. */
-export interface SoundCloudDiagnostics {
+export interface provider_betaDiagnostics {
   client_id_cached?: boolean;
   last_status?: number | null;
   last_error?: string | null;
@@ -166,7 +166,7 @@ export interface Health {
     max_bytes: number;
     disk_free: number;
   };
-  upstream?: { soundcloud?: SoundCloudDiagnostics };
+  upstream?: { provider_beta?: provider_betaDiagnostics };
 }
 
 /** Result of GET /api/v1/diagnostics/catalog. */
@@ -174,7 +174,7 @@ export interface CatalogDiagnostics {
   ok: boolean;
   checked_at: number;
   ytdlp_version: string;
-  upstream: SoundCloudDiagnostics;
+  upstream: provider_betaDiagnostics;
   checks: Record<string, { ok: boolean; items?: number; ms: number; error?: string }>;
   verdict: string;
 }

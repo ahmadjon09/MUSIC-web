@@ -1,3 +1,5 @@
+> Historical reference only. For the active Node runtime, see [deployment](../docs/DEPLOY.md).
+
 ---
 title: Auralis API
 emoji: 🎧
@@ -14,7 +16,7 @@ short_description: Streaming API for the Auralis music web app
 
 # Auralis API
 
-Backend for the Auralis web player: SoundCloud catalogue search, track metadata,
+Backend for the Auralis web player: provider_beta catalogue search, track metadata,
 signed audio streaming with byte-range support, synced lyrics and mic-based song
 recognition. No accounts, no uploads, no persistent audio.
 
@@ -100,7 +102,7 @@ SESSION_SECRET=dev-secret PORT=7860 python app.py
 
 `GET /api/v1/healthz` should return `{"status": "ok", ...}`.
 
-When it says `status: degraded`, `upstream.soundcloud.last_error` says why (an
+When it says `status: degraded`, `upstream.provider_beta.last_error` says why (an
 empty catalogue is almost always a failed `client_id` bootstrap). For a
 per-path breakdown with a session token:
 

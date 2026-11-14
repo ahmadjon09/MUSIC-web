@@ -1,8 +1,10 @@
+> Historical reference only. For the active Node runtime, see [deployment](./DEPLOY.md).
+
 # PLAN — Auralis
 
 ## What this is
 
-A free, no-login music streaming web app: search and play SoundCloud tracks with a premium player, synced lyrics, and Shazam-style recognition.
+A free, no-login music streaming web app: search and play provider_beta tracks with a premium player, synced lyrics, and Shazam-style recognition.
 Two independent deployables: `server/` (Hugging Face Space, FastAPI + Gradio shell) and `client/` (Cloudflare Pages, Astro 7 + React islands).
 
 ## Architecture
@@ -14,10 +16,10 @@ Browser (Astro SSR pages + React islands)
 FastAPI (HF Space, uvicorn+uvloop, orjson)
    ├─ api/         search · tracks · artists · playlists · charts · lyrics · recognize · session · stream
    ├─ core/        config · security (session + HMAC streams) · ratelimit · errors · logging · metrics
-   ├─ services/    soundcloud (api-v2 + yt-dlp resolve) · audio cache (ffmpeg grow-files) · lyrics · shazam
+   ├─ services/    provider_beta (api-v2 + yt-dlp resolve) · audio cache (ffmpeg grow-files) · lyrics · shazam
    └─ Gradio       single "In deployment" status page at "/"
         │
-        ├─ api-v2.soundcloud.com   (metadata: search, tracks, users, playlists, related, charts)
+        ├─ api-v2.provider_beta.com   (metadata: search, tracks, users, playlists, related, charts)
         ├─ yt-dlp                  (resolve HLS manifest per track, on demand)
         └─ ffmpeg                  (HLS → MP3 160k, once per track, cached on disk)
 ```
@@ -46,7 +48,7 @@ FastAPI (HF Space, uvicorn+uvloop, orjson)
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| SoundCloud changes the API again | Features break silently | yt-dlp self-update + version in `/healthz`; api-v2 failures fall back to `scsearch` |
+| provider_beta changes the API again | Features break silently | yt-dlp self-update + version in `/healthz`; api-v2 failures fall back to `scsearch` |
 | DRM-protected tracks (major labels) | A search result cannot play | Detect `report_drm`/`__err`, mark `playable:false`, UI disables play and explains |
 | HF free tier sleeps | Cold start + cache loss | Keep-alive cron, disk cache survives boot, SWR |
 | Ephemeral disk | Cache resets on restart | Accept + document; resolve cache re-warms fast |

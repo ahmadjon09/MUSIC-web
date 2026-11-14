@@ -37,7 +37,7 @@ export function fetchTrackPage(
 }
 
 /**
- * Append a page, dropping ids that are already on screen. SoundCloud repeats
+ * Append a page, dropping ids that are already on screen. provider_beta repeats
  * tracks across pages (an upload can appear twice with different ids, and a
  * retry can return the same page twice), so the list dedupes rather than
  * trusting the offset arithmetic.

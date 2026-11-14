@@ -4,6 +4,7 @@
  */
 
 import { create } from 'zustand';
+import { recordEvent } from '../lib/events';
 import type { PlaylistLocal, Track } from '../lib/types';
 
 const STORAGE_KEY = 'auralis.library.v1';
@@ -114,7 +115,7 @@ const rawLibraryStore = create<LibraryStore>()((set, get) => ({
     const liked = { ...state.liked };
     const tracks = { ...state.tracks, [track.id]: track };
     const nowLiked = !liked[track.id];
-    if (nowLiked) liked[track.id] = track;
+    if (nowLiked) { liked[track.id] = track; recordEvent(track.id, 'like'); }
     else delete liked[track.id];
     const next = { ...state, liked, tracks };
     set({ liked, tracks });
@@ -191,6 +192,7 @@ const rawLibraryStore = create<LibraryStore>()((set, get) => ({
   },
 
   recordPlay: (track) => {
+    recordEvent(track.id, 'play');
     const state = get();
     const history = [{ id: track.id, at: Date.now() }, ...state.history.filter((entry) => entry.id !== track.id)].slice(
       0,

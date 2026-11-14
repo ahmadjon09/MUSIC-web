@@ -1,3 +1,5 @@
+> Historical reference only. For the active Node runtime, see [deployment](./DEPLOY.md).
+
 # unslop — the writing pass used in this repo
 
 [unslop](https://github.com/MohamedAbdallah-14/unslop) (MIT) strips the residue that

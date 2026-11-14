@@ -1,3 +1,5 @@
+> Historical reference only. For the active Node runtime, see [deployment](./DEPLOY.md).
+
 # RESEARCH — Auralis
 
 **Date of research:** 2026-11-07
@@ -6,23 +8,23 @@
 
 ---
 
-## 1. yt-dlp + SoundCloud extractor
+## 1. yt-dlp + provider_beta extractor
 
 | Item | Verified value |
 |---|---|
 | Installed / latest | **yt-dlp 2026.10.26** (PyPI) |
-| Search | `scsearch{N}:<query>` works; returns flat entries with `id`, `title`, `duration`, `uploader`, `webpage_url`, `url` (`https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A<id>`) |
+| Search | `scsearch{N}:<query>` works; returns flat entries with `id`, `title`, `duration`, `uploader`, `webpage_url`, `url` (`https://api.provider_beta.com/tracks/provider_beta%3Atracks%3A<id>`) |
 | Search latency | 2.28 s cold for 5 results (includes client_id bootstrap) |
-| Track resolution | `https://api.soundcloud.com/tracks/<numeric_id>` resolves in **0.68–1.17 s**; permalinks resolve too |
+| Track resolution | `https://api.provider_beta.com/tracks/<numeric_id>` resolves in **0.68–1.17 s**; permalinks resolve too |
 | Formats | **HLS only.** Two renditions: `hls_aac_96k`, `hls_aac_160k` (`m3u8_native`, `ext=m4a`). **No progressive `http_mp3` exists any more.** Older docs/tutorials that assume `http_mp3` are outdated. |
-| DRM | Major-label tracks (e.g. `soundcloud.com/theweeknd/blinding-lights`) raise `This video is DRM protected` (`ExtractorError`). These must be detected and surfaced as unavailable, not as a crash. |
+| DRM | Major-label tracks (e.g. `provider_beta.com/theweeknd/blinding-lights`) raise `This video is DRM protected` (`ExtractorError`). These must be detected and surfaced as unavailable, not as a crash. |
 | Python embedding | `yt_dlp.YoutubeDL({...}).extract_info(url, download=False)`; must run off the event loop (it is blocking) |
-| Breakage cadence | SoundCloud changes frequently; yt-dlp is the fastest-moving fix. The Space must be able to update its own yt-dlp without a redeploy. |
-| client_id | yt-dlp obtains and caches a guest `client_id`; the same id works directly against `api-v2.soundcloud.com` |
+| Breakage cadence | provider_beta changes frequently; yt-dlp is the fastest-moving fix. The Space must be able to update its own yt-dlp without a redeploy. |
+| client_id | yt-dlp obtains and caches a guest `client_id`; the same id works directly against `api-v2.provider_beta.com` |
 
 **Consequence:** the "progressive MP3 first, HLS fallback" design in the prompt is impossible — HLS is the only path. Streaming therefore requires an ffmpeg remux stage, which is designed for in `§2` below.
 
-### 1.1 Direct `api-v2.soundcloud.com` endpoints (verified with the yt-dlp client_id)
+### 1.1 Direct `api-v2.provider_beta.com` endpoints (verified with the yt-dlp client_id)
 
 | Endpoint | Result |
 |---|---|
@@ -68,7 +70,7 @@ ffmpeg **7.1.5** (Debian trixie).
 - Space README frontmatter: `title`, `emoji`, `colorFrom/To`, `sdk: gradio`, `sdk_version`, `app_file`, `python_version`, `pinned`.
 - Free CPU tier: 2 vCPU / 16 GB RAM, **ephemeral disk**, sleeps after inactivity → keep-alive needed; a `/healthz` endpoint + external cron is the documented pattern.
 - `packages.txt` installs apt packages (`ffmpeg`) at build time.
-- **Build-time internet is available; runtime outbound network is enabled for Gradio Spaces** — required for SoundCloud/Shazam.
+- **Build-time internet is available; runtime outbound network is enabled for Gradio Spaces** — required for provider_beta/Shazam.
 - Client IPs arrive via `X-Forwarded-For` (plus `X-Real-IP`); the right-most untrusted entry must be parsed, not the left (anti-spoofing).
 - The Space listens on **7860** by default (`app_port`).
 - Secrets via *Settings → Variables and secrets* (mapped to env vars).
@@ -99,7 +101,7 @@ ffmpeg **7.1.5** (Debian trixie).
 
 - **LRCLIB** `https://lrclib.net/api/search?track_name=&artist_name=` → 200, no key, returns `plainLyrics`, `syncedLyrics` (LRC), `duration`, `instrumental`. Etiquette: descriptive `User-Agent`, cache aggressively, do not hammer.
 - **mutagen 1.48.1** reads `USLT` (unsynced) and `SYLT` (synced) frames. Implemented against a **ranged read of the first ~512 KB** of the cached MP3 (never the whole file).
-- Title cleaning (`(Official Video)`, `feat.`, `[Free Download]`, emojis) is required — SoundCloud titles are noisy.
+- Title cleaning (`(Official Video)`, `feat.`, `[Free Download]`, emojis) is required — provider_beta titles are noisy.
 
 ---
 
@@ -143,7 +145,7 @@ ffmpeg **7.1.5** (Debian trixie).
 
 ## 9. Web platform APIs (support notes)
 
-- **Media Session API**: Chrome/Edge/Safari support `metadata`, `play/pause/next/previous/seekto` handlers; artwork needs ≥ 96/128/192/256/384/512 px variants (SoundCloud `t500x500`/`crop` variants cover this).
+- **Media Session API**: Chrome/Edge/Safari support `metadata`, `play/pause/next/previous/seekto` handlers; artwork needs ≥ 96/128/192/256/384/512 px variants (provider_beta `t500x500`/`crop` variants cover this).
 - **MediaRecorder**: Chrome/Firefox → `audio/webm;codecs=opus`; **Safari 17+ → `audio/mp4`**, `isTypeSupported` must be probed in that order or Safari returns an empty blob. Firefox on some Linux builds does not support `audio/webm`.
 - **`<audio>` + Range on iOS Safari**: Safari requires `Accept-Ranges: bytes`, correct `206` + `Content-Range`, and **refuses** streams without a known `Content-Length`. Serving an unbounded chunked response breaks seeking — the grow-file design returns a length-unknown but `Accept-Ranges` stream only while transcoding, then exact lengths. A `Content-Length` of the *final* size is advertised once complete.
 - **`getUserMedia`** requires a secure context (HTTPS or localhost) — documented in `DEPLOY.md`.
@@ -165,7 +167,7 @@ ffmpeg **7.1.5** (Debian trixie).
 
 - **Spotify web**: persistent left rail + bottom bar, right "Now playing" pane; art-first 2:2 cards; queue as a sibling of the player, not a modal.
 - **Apple Music web**: full-screen now-playing overlay on mobile that inherits the artwork's colour; strong typographic hierarchy (title > artist > meta).
-- **SoundCloud**: the waveform as a navigation affordance; comments as timestamped social objects.
+- **provider_beta**: the waveform as a navigation affordance; comments as timestamped social objects.
 - **YouTube Music**: the mini-player → full-player expansion with a downward dismiss gesture; an explicit "Up next" list that is editable in place.
 
 ---
