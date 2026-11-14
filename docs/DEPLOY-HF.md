@@ -17,6 +17,8 @@ The Git snapshot is a full force replacement, including its history. Files maint
 
 `app.py` is the SDK entrypoint. It uses the pinned, third-party `nodejs-wheel` runtime, installs `package-lock.json` dependencies with `npm ci` on first startup, and supervises the Node child process. The npm install cache is keyed by lockfile content and Node version.
 
+The `spaces` Python package is intentionally unpinned: the hosted builder injects its own runtime version (the reported build uses `spaces==0.51.3`). Do not add a competing exact pin to `requirements.txt`; pip resolves both inputs together. Gradio and Pydantic remain pinned to the SDK-compatible versions.
+
 Node owns public port 7860 and handles all `/api/*` and `/media/*` requests directly. `/` redirects to `/studio/`. Only the studio routes are forwarded to the local Gradio service on loopback port 7862. Both processes stop together. Do not configure a second service on either port.
 
 Gradio starts through its standard `Blocks.launch()` path with SSR disabled. There is no custom startup-report patch and no dummy GPU function. The real `spaces.GPU` function performs a windowed spectral analysis of uploaded audio with PyTorch CUDA. The UI reports peak frequency, spectral centroid and level. Inputs are limited to 24 MB uploads, 8–48 kHz sample rates and the first 30 seconds. GPU work is queued one job at a time. Temporary Gradio files are periodically deleted; they are not added to the music catalog.
