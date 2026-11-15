@@ -8,8 +8,8 @@ MP3 validation. Only the two upstreams are replaced:
 
 * a generated catalogue stands in for the sources (96 tracks, 16 artists, every
   genre the app knows, plus a second "discovery" catalogue and playlists);
-* every track is a short synthesized MP3, so playback, seeking, the end of a track
-  and the queue all behave exactly as they do with real files.
+* every track, from either source, is a short synthesized MP3, so playback, seeking, the
+  end of a track and the queue all behave exactly as they do with real files.
 
 The 90-day status history is back-filled with a plausible record (a rough patch in
 search, one outage in discovery) so the status page has something to show.
@@ -53,7 +53,6 @@ from src.services.audio import AudioCache  # noqa: E402
 from src.services.catalog.catalog import Catalog  # noqa: E402
 from src.services.catalog.directory import TrackDirectory  # noqa: E402
 from src.services.catalog.recommend import Recommender  # noqa: E402
-from src.services.discovery import encode_cursor  # noqa: E402
 from src.services.status_store import COMPONENTS, StatusStore  # noqa: E402
 
 from .fakes import FakeDiscoveryClient, FakePrimary, dtrack, row  # noqa: E402
@@ -266,6 +265,24 @@ class DemoDiscovery(FakeDiscoveryClient):
         raise NotFound("Artist not found.")
 
 
+class DemoCatalog(Catalog):
+    """The real catalogue, except that a discovery track plays from the same generated audio.
+
+    The real route remuxes a streaming playlist with ffmpeg, which needs the network; that
+    route is covered by the unit tests. Without this, every track from the second source
+    (charts, "more like this", what autoplay continues with) answers 502 here, and a demo
+    in which half of the catalogue cannot be played is no demo."""
+
+    async def _ensure_discovery_audio(self, audio: AudioCache, cache_id: str, discovery_id: str) -> Any:
+        seed = zlib.crc32(discovery_id.encode()) % 100_000
+
+        @contextlib.asynccontextmanager
+        async def open_stream(start: int = 0) -> AsyncIterator[Any]:
+            yield _Stream(tone_mp3(seed, 45))
+
+        return await audio.ensure_direct(cache_id, open_stream, 45_000)
+
+
 class DemoLyrics:
     LINES = ["Lights are low across the city", "A slow song on the radio", "Nobody's counting the hours", "We could stay here until morning",
              "Carry me home, carry me slow", "Every window warm and gold", "Hold the chorus one more time", "Let the quiet sing along",
@@ -334,7 +351,7 @@ def build_app() -> FastAPI:
     db = Database(":memory:")
     directory = TrackDirectory(db)
     primary, discovery = DemoPrimary(), DemoDiscovery()
-    catalog = Catalog(cfg, discovery=discovery, primary=primary, directory=directory)  # type: ignore[arg-type]
+    catalog = DemoCatalog(cfg, discovery=discovery, primary=primary, directory=directory)  # type: ignore[arg-type]
     accounts = AccountService(db, cfg)
     # Cover art: no network here, so every cover is the generated placeholder, unique per track.
     artwork = ArtworkService(

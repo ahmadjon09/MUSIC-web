@@ -26,7 +26,7 @@ recording from discovery.
 from __future__ import annotations
 
 import asyncio
-from collections import deque
+from collections import Counter, deque
 import base64
 import dataclasses
 import json
@@ -62,6 +62,10 @@ log = logging.getLogger("auralis.catalog")
 #: How long search waits for the primary source before answering from discovery alone.
 PRIMARY_BUDGET = 7.0
 POOL_MAX = 240
+#: A related list shorter than this is topped up (see ``Catalog._top_up``): "more like this"
+#: must feel endless, and a track whose artist has six songs and no twin in the discovery
+#: catalogue would otherwise offer six.
+MIN_DEPTH = 60
 _SOFT_ERRORS = (AppError, httpx.HTTPError, asyncio.TimeoutError)
 _LEGACY_SKIP_PRIMARY = 10**6
 
@@ -113,6 +117,12 @@ def diversify(items: list[dict[str, Any]], max_run: int = 3) -> list[dict[str, A
                         break
         out.append(pending.pop(pick))
     return out
+
+
+def _common_genres(tracks: list[dict[str, Any]], count: int = 2) -> list[str]:
+    """The genre labels most often seen on these tracks (primary rows carry none)."""
+    seen = Counter(str(t["genre"]) for t in tracks if t.get("genre"))
+    return [genre for genre, _n in seen.most_common(count)]
 
 
 def blend(ranked: list[dict[str, Any]], share: float = 0.3) -> list[dict[str, Any]]:
@@ -484,7 +494,75 @@ class Catalog:
                 if previous is None or relevance > previous[0]:
                     scored[key] = (relevance, item)
         ranked = [item for _score, item in sorted(scored.values(), key=lambda pair: pair[0], reverse=True)]
-        return diversify(blend(ranked)[:POOL_MAX])
+        pool = diversify(blend(ranked)[:POOL_MAX])
+        return await self._top_up(
+            pool,
+            exclude_ids={track_id},
+            exclude_keys={own_key},
+            genres=[base.get("genre"), *_common_genres(pool)],
+        )
+
+    async def _top_up(
+        self,
+        pool: list[dict[str, Any]],
+        *,
+        exclude_ids: set[str],
+        exclude_keys: set[str],
+        genres: list[str | None],
+        target: int = MIN_DEPTH,
+    ) -> list[dict[str, Any]]:
+        """Pad a thin pool with the seed's genre pages, then the chart.
+
+        What is real stays first and keeps its order; what is added is only ever appended,
+        so a good list is not diluted and a thin one is not left to end after six tracks.
+        Duplicates, the seed itself (``exclude_*``) and unplayable tracks are skipped, and
+        every step fails softly: a source that is down just adds nothing. A pool that is
+        already deep costs no extra upstream calls.
+        """
+        if len(pool) >= target:
+            return pool
+        out = list(pool)
+        have_ids = {str(t["id"]) for t in out} | exclude_ids
+        have_keys = {_track_key(t) for t in out} | exclude_keys
+
+        def take(rows: list[dict[str, Any]]) -> None:
+            for track in rows:
+                key = _track_key(track)
+                if str(track["id"]) in have_ids or key in have_keys or not track.get("playable", True):
+                    continue
+                out.append(track)
+                have_ids.add(str(track["id"]))
+                have_keys.add(key)
+
+        slugs: list[str] = []
+        for genre in genres:
+            slug = genre_slug_for(genre)
+            if slug and slug not in slugs:
+                slugs.append(slug)
+        for slug in slugs[:2]:
+            cursor: str | None = None
+            for _ in range(3):
+                if len(out) >= target:
+                    break
+                try:
+                    rows, cursor = await self.genre(slug, limit=30, cursor=cursor)
+                except _SOFT_ERRORS:
+                    break
+                take(rows)
+                if cursor is None:
+                    break
+        cursor = None
+        for _ in range(4):
+            if len(out) >= target:
+                break
+            try:
+                rows, cursor = await self.chart(limit=30, cursor=cursor)
+            except _SOFT_ERRORS:
+                break
+            take(rows)
+            if cursor is None:
+                break
+        return diversify(out)[:POOL_MAX]
 
     async def _discovery_related_pages(self, discovery_id: str, pages: int = 3) -> list[dict[str, Any]]:
         async def one(offset: int) -> list[dict[str, Any]]:
@@ -620,7 +698,13 @@ class Catalog:
                     if key not in best or score > best[key][0]:
                         best[key] = (score, track)
             ranked = [t for _s, t in sorted(best.values(), key=lambda pair: pair[0], reverse=True)]
-            return diversify(blend(ranked)[:POOL_MAX])
+            pool = diversify(blend(ranked)[:POOL_MAX])
+            return await self._top_up(
+                pool,
+                exclude_ids=member_ids,
+                exclude_keys=member_keys,
+                genres=[playlist.get("genre"), *_common_genres(members)],
+            )
 
         pool = await self.cached("playlist_related", playlist_id, self.settings.related_cache_ttl_seconds, run, keep=12 * 3600)
         page = pool[offset : offset + limit]

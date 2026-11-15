@@ -667,6 +667,18 @@ class TestOriginPatterns:
         assert origin_allowed(cfg, "https://ahmadjon09-fd33d.hf.space", None) is True
         assert origin_allowed(cfg, "https://evil.example", None) is False
 
+    def test_shipped_defaults_cover_the_web_apps_own_dev_and_preview_ports(self) -> None:
+        # `npm run dev` (5173) and `npm run preview` (4173) talk to a real API through their
+        # proxy; the browser's Origin is the dev server's. Left out, a developer gets a
+        # 403 on every call but the session, which looks exactly like an auth bug.
+        from src.core.config import DEFAULT_ALLOWED_ORIGINS
+
+        cfg = settings(allowed_origins=DEFAULT_ALLOWED_ORIGINS, environment="production")
+        for origin in ("http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173"):
+            assert origin_allowed(cfg, origin, None) is True, origin
+        # a different local port is still refused in production: the list is exact
+        assert origin_allowed(cfg, "http://localhost:5199", None) is False
+
 
 class TestCorsAgreesWithOriginGate:
     """CORS and the origin gate must never disagree — that is the 200/403 split."""

@@ -19,20 +19,16 @@ import urllib.request
 from typing import Any
 
 from ..core.config import Settings, get_settings
+from ..core.libraries import EXTRACTOR_PACKAGE, extractor_version
 from ..core.logging import safe_reason
 
 log = logging.getLogger("auralis.maintenance")
 
-PYPI_URL = "https://pypi.org/pypi/yt-dlp/json"
+PYPI_URL = f"https://pypi.org/pypi/{EXTRACTOR_PACKAGE}/json"
 
 
 def current_version() -> str:
-    try:
-        import yt_dlp
-
-        return yt_dlp.version.__version__
-    except Exception:  # noqa: BLE001
-        return "unknown"
+    return extractor_version()
 
 
 def _latest_version(timeout: float = 10.0) -> str | None:
@@ -50,7 +46,7 @@ def _install(version: str) -> bool:
 
     result = subprocess.run(
         [sys.executable, "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
-         "--quiet", f"yt-dlp=={version}"],
+         "--quiet", f"{EXTRACTOR_PACKAGE}=={version}"],
         capture_output=True,
         timeout=180,
     )

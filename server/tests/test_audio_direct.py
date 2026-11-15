@@ -162,3 +162,86 @@ class TestEnsureDirect:
         entry = await cache.ensure_direct("p0000000000000012", opener(trickle))  # type: ignore[arg-type]
         gate.set()
         assert entry.total_bytes == len(MP3)  # exact lengths for Range while it is still arriving
+
+
+# --------------------------------------------------------------------------- #
+# a download that finishes while someone is listening to its first bytes
+# --------------------------------------------------------------------------- #
+class TestFinishingUnderAReader:
+    """The first play of a track nobody has heard yet is the common case, and it is the one
+    where the download can finish in the middle of the first read. The route fixes the
+    response's Content-Length from the size it saw; a body that ends short breaks the
+    connection and the browser's player waits on it forever."""
+
+    def _entry(self, cache: AudioCache, track_id: str, body: bytes = MP3) -> audio_module.AudioEntry:
+        part, final = cache._paths(track_id)
+        with open(part, "wb") as handle:
+            handle.write(body)
+        entry = audio_module.AudioEntry(track_id=track_id, part_path=part, final_path=final, state="transcoding", kind="direct")
+        cache._entries[track_id] = entry
+        return entry
+
+    @staticmethod
+    def _finish(entry: audio_module.AudioEntry, size: int) -> None:
+        """What `_run_download` does at the end: rename, then the size, then the state."""
+        os.replace(entry.part_path, entry.final_path)
+        entry.total_bytes = size
+        entry.state = "ready"
+
+    async def test_a_download_finishing_during_the_first_read_still_delivers_every_promised_byte(
+        self, cache: AudioCache, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        entry = self._entry(cache, "race1")
+        promised = entry.current_size()  # what the route puts in Content-Length
+        real = audio_module._read_at
+        reads: list[str] = []
+
+        def racing(path: str, offset: int, length: int) -> bytes:
+            reads.append(path)
+            if len(reads) == 1:
+                self._finish(entry, promised)  # the download completes under this very read…
+                return b""  # …and a read of the vanished .part file comes back empty
+            return real(path, offset, length)
+
+        monkeypatch.setattr(audio_module, "_read_at", racing)
+        body = b"".join([chunk async for chunk in cache.stream_range("race1", 0, promised - 1)])
+        assert body == MP3, "the body must be as long as the Content-Length that was promised"
+        assert reads[0].endswith(".part") and reads[-1].endswith(".mp3"), "it looked again, at the new name"
+
+    async def test_an_open_ended_window_is_not_cut_short_either(self, cache: AudioCache, monkeypatch: pytest.MonkeyPatch) -> None:
+        entry = self._entry(cache, "race2")
+        real = audio_module._read_at
+        first = True
+
+        def racing(path: str, offset: int, length: int) -> bytes:
+            nonlocal first
+            if first:
+                first = False
+                self._finish(entry, len(MP3))
+                return b""
+            return real(path, offset, length)
+
+        monkeypatch.setattr(audio_module, "_read_at", racing)
+        assert b"".join([chunk async for chunk in cache.stream_range("race2", 0, None)]) == MP3
+
+    def test_between_the_rename_and_ready_the_entry_still_knows_its_size_and_where_the_bytes_are(self, cache: AudioCache) -> None:
+        entry = self._entry(cache, "gap")
+        os.replace(entry.part_path, entry.final_path)  # renamed, not yet marked ready
+        assert entry.state == "transcoding"
+        assert entry.current_size() == len(MP3), "not 0: a 0 here makes a stream look finished, or a request look overloaded"
+        assert entry.read_path == entry.final_path
+
+    def test_while_the_download_is_still_running_nothing_changes(self, cache: AudioCache) -> None:
+        entry = self._entry(cache, "running")
+        assert entry.read_path == entry.part_path and entry.current_size() == len(MP3)
+
+    async def test_a_file_that_truly_cannot_be_read_ends_the_stream_instead_of_spinning(
+        self, cache: AudioCache, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        entry = self._entry(cache, "broken")
+        self._finish(entry, len(MP3))
+        monkeypatch.setattr(audio_module, "_read_at", lambda *_args: b"")
+        monkeypatch.setattr(audio_module, "FRONTIER_POLL", 0.0005)
+        started = asyncio.get_running_loop().time()
+        body = b"".join([chunk async for chunk in cache.stream_range("broken", 0, None)])
+        assert body == b"" and asyncio.get_running_loop().time() - started < 3

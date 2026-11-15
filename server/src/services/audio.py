@@ -50,6 +50,8 @@ log = logging.getLogger("auralis.audio")
 
 CHUNK = 64 * 1024
 FRONTIER_POLL = 0.02
+#: Empty reads tolerated at an offset inside the file before a stream gives up (see ``stream_range``).
+MAX_EMPTY_READS = 40
 #: A direct download is refused above this size (an hour-long mix, or not audio at all).
 MAX_DIRECT_BYTES = 90 * 1024 * 1024
 #: Bytes that must be on disk (and look like audio) before a download is announced.
@@ -86,15 +88,23 @@ class AudioEntry:
 
     @property
     def read_path(self) -> str:
-        return self.final_path if self.state == "ready" else self.part_path
+        if self.state == "ready":
+            return self.final_path
+        # A finished download is renamed from .part to .mp3 a moment before the entry says
+        # "ready". In that gap the bytes are in the final file and nowhere else.
+        if not os.path.exists(self.part_path) and os.path.exists(self.final_path):
+            return self.final_path
+        return self.part_path
 
     def current_size(self) -> int:
         if self.state == "ready":
             return self.total_bytes
-        try:
-            return os.path.getsize(self.part_path)
-        except OSError:
-            return 0
+        for path in (self.part_path, self.final_path):  # the final file, in the rename gap
+            try:
+                return os.path.getsize(path)
+            except OSError:
+                continue
+        return 0
 
 
 class AudioCache:
@@ -451,6 +461,7 @@ class AudioCache:
 
         entry.listeners += 1
         offset = start
+        empty_reads = 0
         wait_deadline = time.monotonic() + max(self.settings.stream_wait_seconds, 25.0)
         try:
             while True:
@@ -468,10 +479,18 @@ class AudioCache:
                 length = min(CHUNK, high - offset)
                 chunk = await asyncio.to_thread(_read_at, entry.read_path, offset, length)
                 if not chunk:
-                    if entry.state == "ready":
+                    # `offset < size`, so the file has bytes here: an empty read is not the end.
+                    # The usual cause is a download finishing right now, its .part file renamed
+                    # to the final name under this very read. The response has already promised
+                    # these bytes (its Content-Length was fixed from the size we saw), so ending
+                    # here would hand the browser a truncated body and leave the player stuck
+                    # loading. Look again, a bounded number of times.
+                    empty_reads += 1
+                    if empty_reads > MAX_EMPTY_READS:
                         return
                     await asyncio.sleep(FRONTIER_POLL)
                     continue
+                empty_reads = 0
                 yield chunk
                 offset += len(chunk)
                 if end is not None and offset > end:

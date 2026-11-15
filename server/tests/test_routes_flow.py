@@ -24,8 +24,9 @@ from src.services.catalog.ids import is_primary_track  # noqa: E402
 
 from .conftest import PNG, Stack  # noqa: E402
 from .fakes import dtrack, row  # noqa: E402
+from .needles import NAMES  # noqa: E402
 
-LEAKS = ("soundcloud", "sndcdn", "dydki", "deezer", "itunes", "shazam", "lrclib", "example.test", "mp3?", ".mp3")
+LEAKS = (*NAMES, "example.test", "mp3?", ".mp3")
 
 
 def assert_clean(response: httpx.Response) -> None:

@@ -14,6 +14,7 @@ from src.core.db import Database  # noqa: E402
 from src.core.errors import NotFound, UpstreamError  # noqa: E402
 from src.services.catalog import catalog as catalog_module  # noqa: E402
 from src.services.catalog.catalog import (  # noqa: E402
+    MIN_DEPTH,
     Catalog,
     decode_search_cursor,
     blend,
@@ -218,6 +219,92 @@ class TestRelatedDepth:
         assert len(collected) > 100
         assert not {"100", "101"} & set(ids(collected))
         assert len(set(ids(collected))) == len(collected)
+
+    async def _everything(self, catalog: Catalog, track_id: str) -> list[dict]:
+        collected: list[dict] = []
+        cursor: str | None = None
+        for _ in range(20):
+            items, cursor = await catalog.related(track_id, limit=24, cursor=cursor)
+            collected.extend(items)
+            if cursor is None:
+                break
+        return collected
+
+    async def test_a_thin_pool_is_topped_up_from_the_genre_and_then_the_chart(self) -> None:
+        catalog, _primary, discovery, _ = make_catalog()
+        discovery.tracks["100"] = dtrack("100", "Seed Artist", "Seed Song", genre="Electronic")
+        discovery.related_data["100"] = [dtrack(str(2000 + i), f"Rel {i}", f"Rel Song {i}") for i in range(5)]
+        discovery.search_data["electronic music"] = [dtrack(str(3000 + i), f"Gen {i}", f"Genre Song {i}") for i in range(20)]
+        discovery.chart = [dtrack(str(4000 + i), f"Chart {i}", f"Chart Song {i}") for i in range(80)]
+
+        pool = await self._everything(catalog, "100")
+        found = ids(pool)
+        assert len(pool) >= MIN_DEPTH
+        assert len(set(found)) == len(found) and "100" not in found
+        # the real related tracks lead, then the genre, then the chart: three blocks, in that order
+        where = lambda prefix: [found.index(i) for i in found if i.startswith(prefix)]  # noqa: E731
+        assert sorted(where("2")) == list(range(5))
+        assert max(where("2")) < min(where("3")) and max(where("3")) < min(where("4"))
+        assert len(where("3")) == 20  # the whole genre page was taken before the chart was touched
+
+    async def test_a_primary_track_with_no_twin_in_discovery_still_gets_a_deep_list(self) -> None:
+        # What the demo exposed: an artist with six songs and no counterpart elsewhere used to
+        # have a "related" list of six, and the page had nothing to load as you scrolled.
+        catalog, primary, discovery, _ = make_catalog()
+        primary.set("seed artist", [row("Seed Artist", f"Own Song {i}", i) for i in range(6)])
+        discovery.chart = [dtrack(str(4000 + i), f"Chart {i}", f"Chart Song {i}") for i in range(80)]
+        listed, _c, _t = await catalog.search_tracks("seed artist", limit=10)
+        seed = next(t for t in listed if is_primary_track(t["id"]))
+
+        pool = await self._everything(catalog, seed["id"])
+        assert len(pool) >= MIN_DEPTH
+        assert seed["id"] not in ids(pool)
+        own = [i for i, t in enumerate(pool) if is_primary_track(t["id"])]
+        assert len(own) == 5 and max(own) < 10, "the artist's own tracks lead the list"
+        run = 1
+        for previous, current in zip(pool, pool[1:]):  # and the usual variety rule still holds
+            run = run + 1 if previous["artist"]["id"] == current["artist"]["id"] else 1
+            assert run <= 3
+        assert len(set(ids(pool))) == len(pool)
+
+    async def test_a_deep_pool_is_not_padded_and_costs_no_extra_calls(self) -> None:
+        catalog, _primary, discovery = seeded_related()
+        pool = await self._everything(catalog, "100")
+        assert len(pool) >= 150
+        assert not any(kind == "chart" for kind, _args in discovery.calls)
+
+    async def test_a_top_up_that_fails_leaves_the_real_list_as_it_was(self) -> None:
+        catalog, primary, discovery, _ = make_catalog()
+        primary.set("seed artist", [row("Seed Artist", f"Own Song {i}", i) for i in range(6)])
+        listed, _c, _t = await catalog.search_tracks("seed artist", limit=10)
+        seed = next(t for t in listed if is_primary_track(t["id"]))
+        discovery.error = SourceUnavailable("down")  # the chart and the genre pages cannot be read
+        pool = await self._everything(catalog, seed["id"])
+        assert len(pool) == 5 and all(is_primary_track(t["id"]) for t in pool)
+
+    async def test_playlist_related_is_topped_up_too(self) -> None:
+        catalog, _primary, discovery, _ = make_catalog()
+        discovery.tracks["101"] = dtrack("101", "Second Artist", "Second Song", artist_id="56", genre="Jazz")
+        discovery.related_data["101"] = [dtrack(str(5000 + i), f"Other {i}", f"Other Song {i}") for i in range(3)]
+        discovery.search_data["jazz"] = [dtrack(str(6000 + i), f"Jazz {i}", f"Jazz Song {i}") for i in range(15)]
+        discovery.chart = [dtrack(str(7000 + i), f"Chart {i}", f"Chart Song {i}") for i in range(80)]
+        discovery.playlists["78"] = {
+            "id": "78", "title": "Evening", "artist": {"id": "9", "username": "Curator", "permalink": "c", "avatar_url": None, "verified": False},
+            "artwork": None, "track_count": 1, "duration_ms": 1, "created_at": None, "description": "", "genre": None,
+            "likes_count": 0, "reposts_count": 0, "is_album": False, "permalink_url": "", "tracks": [discovery.tracks["101"]],
+        }
+        collected: list[dict] = []
+        cursor: str | None = None
+        for _ in range(20):
+            items, cursor = await catalog.playlist_related("78", limit=24, cursor=cursor)
+            collected.extend(items)
+            if cursor is None:
+                break
+        found = ids(collected)
+        assert len(collected) >= MIN_DEPTH
+        assert "101" not in found and len(set(found)) == len(found)
+        assert found[:3] and all(i.startswith("5") for i in found[:3])  # the playlist's own neighbours lead
+        assert min(found.index(i) for i in found if i.startswith("6")) < min(found.index(i) for i in found if i.startswith("7"))
 
     async def test_playlist_cover_goes_through_our_proxy(self) -> None:
         catalog, _primary, discovery, _ = make_catalog()

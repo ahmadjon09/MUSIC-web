@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Header, Request, Response
 
 from ..core.errors import InvalidRequest, SessionRequired
+from ..core.libraries import extractor_version
 from ..core.logging import metrics
 from ..core.security import client_ip, verify_turnstile
 from ..models.schemas import HealthResponse, Lyrics, SessionResponse, Track
@@ -21,12 +22,7 @@ router = APIRouter()
 
 
 def _engine_version() -> str:
-    try:
-        import yt_dlp
-
-        return yt_dlp.version.__version__
-    except Exception:  # noqa: BLE001
-        return "unknown"
+    return extractor_version()
 
 
 @router.post("/session", response_model=SessionResponse)

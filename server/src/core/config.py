@@ -51,8 +51,11 @@ def env_bool(name: str, default: bool = False) -> bool:
 #: ``ALLOWED_ORIGINS`` is unset, so a forgotten Space variable cannot make the web
 #: client fail every catalogue request with ``forbidden_origin``.
 DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
-    "http://localhost:4321",
-    "http://127.0.0.1:4321",
+    # The web app's dev server (5173) and its production preview (4173).
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
     "https://auralis-client.maxmudov8883.workers.dev",
     "https://ahmadjon09-fd33d.hf.space",
 )

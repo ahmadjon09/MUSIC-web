@@ -21,6 +21,7 @@ os.environ.setdefault("LOG_JSON", "false")
 
 from src.core.config import Settings  # noqa: E402
 from src.core.endpoints import endpoint, redaction_terms  # noqa: E402
+from src.core import libraries  # noqa: E402
 from src.core.errors import UpstreamError  # noqa: E402
 from src.core.logging import HumanFormatter, JsonFormatter, redact, safe_reason  # noqa: E402
 from src.services import discovery as discovery_module  # noqa: E402
@@ -52,7 +53,7 @@ class TestRedaction:
 
     def test_extractor_tags_and_module_paths_are_masked(self) -> None:
         word = sorted(terms(), key=len)[-1]
-        text = f'ERROR: [{word}:search] Unable to download webpage\n  File "yt_dlp/extractor/{word}.py", line 9'
+        text = f'ERROR: [{word}:search] Unable to download webpage\n  File "extractors/{word}.py", line 9'
         out = redact(text)
         assert word not in out.lower() and "Unable to download webpage" in out
 
@@ -119,8 +120,11 @@ class TestExtractorStaysQuiet:
         assert source.count('"logger": _SILENT') >= 2  # the key bootstrap and the stream fallback
 
     def test_a_real_extractor_with_the_silent_logger_prints_nothing(self, capsys: pytest.CaptureFixture[str]) -> None:
-        yt_dlp = pytest.importorskip("yt_dlp")
-        ydl = yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "logger": discovery_module._SILENT, "socket_timeout": 2})
+        try:
+            extractor = libraries.extractor()
+        except ImportError:
+            pytest.skip("the extractor library is not installed")
+        ydl = extractor.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "logger": discovery_module._SILENT, "socket_timeout": 2})
         with pytest.raises(Exception):  # no network here, or a bad address: either way it raises
             ydl.extract_info("http://127.0.0.1:9/nothing", download=False)
         out = capsys.readouterr()

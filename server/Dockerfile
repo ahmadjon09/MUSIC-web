@@ -12,7 +12,7 @@
 # says the same number.
 #
 # ffmpeg and uvloop are the only native dependencies; both are installed here so
-# the runtime matches docs/RESEARCH.md exactly.
+# the runtime matches what CI installs (requirements.txt on Python 3.13).
 
 FROM python:3.13-slim-bookworm AS base
 

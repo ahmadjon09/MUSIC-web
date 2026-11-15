@@ -19,6 +19,7 @@ from typing import Any
 
 from ..core.config import Settings, get_settings
 from ..core.errors import InvalidRequest, UpstreamError
+from ..core.libraries import fingerprint_client
 from ..core.logging import safe_reason
 
 log = logging.getLogger("auralis.recognize")
@@ -102,10 +103,8 @@ class Recognizer:
     # ------------------------------------------------------------------ fingerprint
     async def _fingerprint(self, path: str) -> dict[str, Any] | None:
         def _blocking() -> dict[str, Any] | None:
-            from shazamio import Shazam as FingerprintClient
-
             async def _inner() -> dict[str, Any] | None:
-                client = FingerprintClient()
+                client = fingerprint_client()
                 try:
                     return await client.recognize(path)
                 finally:

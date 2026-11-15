@@ -32,6 +32,7 @@ import httpx
 from ..core.config import Settings, get_settings
 from ..core.endpoints import endpoint
 from ..core.errors import DrmProtected, NotFound, UpstreamError, UpstreamTimeout
+from ..core.libraries import extractor
 from ..core.logging import safe_reason
 
 log = logging.getLogger("auralis.discovery")
@@ -170,9 +171,7 @@ class DiscoveryClient:
         loop = asyncio.get_running_loop()
 
         def _blocking() -> str | None:
-            import yt_dlp
-
-            ydl = yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "logger": _SILENT})
+            ydl = extractor().YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "logger": _SILENT})
             try:
                 ydl.extract_info(f"{endpoint('DISCOVERY_SEARCH_PREFIX')}auralis", download=False)
             except Exception:  # noqa: BLE001 - the search result itself is irrelevant
@@ -642,8 +641,6 @@ class DiscoveryClient:
         loop = asyncio.get_running_loop()
 
         def _blocking() -> dict[str, Any]:
-            import yt_dlp
-
             opts = {
                 "quiet": True,
                 "no_warnings": True,
@@ -653,7 +650,7 @@ class DiscoveryClient:
                 "logger": _SILENT,
             }
             url = endpoint("DISCOVERY_TRACK_URL").replace("{id}", str(track_id))
-            with yt_dlp.YoutubeDL(opts) as ydl:
+            with extractor().YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=False)
             formats = info.get("formats") or []
             best = None
