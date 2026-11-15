@@ -87,3 +87,24 @@ describe('generated headers', () => {
     expect(file).toMatch(/\/sw\.js\n  Cache-Control: no-cache/);
   });
 });
+
+describe('the build commands a dashboard may run', () => {
+  const scripts = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> }).scripts;
+
+  // Cloudflare's dashboard is set up once, by hand, with either `npm run build` or `npm run build:cf`
+  // and a deploy command that may point at dist/server/wrangler.json. Both names must leave
+  // behind everything that deploy command reads; a build that wrote only dist/client would turn
+  // every production build red with a "config not found" at the last step.
+  it('`npm run build` writes the app and the Worker half, so no other step is needed before deploying', () => {
+    expect(scripts.build).toBe('vite build && node scripts/build-worker.mjs');
+  });
+
+  it('`npm run build:cf` is the same command, not a second one that can drift', () => {
+    expect(scripts['build:cf']).toBe('npm run build');
+  });
+
+  it('the dry-run and the deploy script read the file that build writes', () => {
+    expect(scripts['check:cf']).toContain('-c dist/server/wrangler.json');
+    expect(scripts['deploy:cf']).toContain('-c dist/server/wrangler.json');
+  });
+});

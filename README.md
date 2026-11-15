@@ -56,7 +56,7 @@ the browser then calls its own origin and the Worker (or the dev server) forward
 ## Checks before you push
 
 ```bash
-cd client && npm run typecheck && npm test && npm run build:cf && npm run check:cf
+cd client && npm run typecheck && npm test && npm run build && npm run check:cf
 cd server && python -m pytest tests -q
 python3 scripts/check_anonymity.py --dist client/dist
 ```
@@ -86,7 +86,7 @@ to `main`. The Space mirrors `server/`; it is not a second copy of the truth.
 `.github/workflows/deploy-cloudflare.yml` deploys the app from GitHub Actions once the two
 Cloudflare secrets are set, so a deploy's log and its live check are visible next to the
 code. It is the alternative to Cloudflare's dashboard build, not an addition: see
-[docs/DEPLOY-CF.md](docs/DEPLOY-CF.md#if-every-dashboard-build-fails-instantly).
+[docs/DEPLOY-CF.md](docs/DEPLOY-CF.md#reading-the-cloudflare-check).
 
 ## Layout
 

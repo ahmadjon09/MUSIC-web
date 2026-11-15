@@ -5,11 +5,12 @@
  * (the root wrangler.jsonc, resolved for that folder). That is the layout the
  * deployment instructions have always used, so a dashboard that runs
  *
- *     npm run build:cf
+ *     npm run build          (or npm run build:cf, which is the same command)
  *     npx wrangler deploy -c dist/server/wrangler.json
  *
- * keeps working. Running `npx wrangler deploy` from this folder is equivalent and
- * needs no build step of its own: wrangler bundles worker/index.ts itself.
+ * keeps working. `npm run build` runs this itself, so it does not matter which of the two
+ * build commands a dashboard was set up with. Running `npx wrangler deploy` from this
+ * folder, without -c, is equivalent: wrangler bundles worker/index.ts itself.
  *
  * The deployment variables are validated here, at build time, so a bad value fails
  * the build with a clear message instead of failing every request in production.

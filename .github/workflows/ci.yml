@@ -46,9 +46,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The whole Cloudflare build: the app (dist/client), the Worker and the config the
+      # dashboard's deploy command points at (dist/server). `build:cf` is an alias for it.
       - run: npm run build
-      # The Cloudflare path: static build + Worker bundle + dashboard-compatible config.
-      - run: npm run build:cf
       - name: Validate the Worker bundle (wrangler dry-run)
         run: npm run check:cf
       # Source, docs, workflows and the bundle that ships to browsers: no service names.

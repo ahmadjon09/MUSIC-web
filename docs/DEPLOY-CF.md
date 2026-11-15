@@ -11,15 +11,19 @@ Worker → Settings → Build:
 | Setting | Value |
 | --- | --- |
 | Root directory | `client` |
-| Build command | `npm run build:cf` |
-| Deploy command | `npx wrangler deploy -c dist/server/wrangler.json` |
+| Build command | `npm run build` (`npm run build:cf` is the same command) |
+| Deploy command | `npx wrangler deploy` (`npx wrangler deploy -c dist/server/wrangler.json` is equivalent) |
 | Node | read from `client/.nvmrc` (24); or set `NODE_VERSION=24` (see "Node" below) |
 
-`npm run build:cf` runs `vite build` (the app, into `dist/client`) and then bundles the
-Worker into `dist/server/` together with a `wrangler.json` whose paths are relative to that
-folder. That is the layout these commands have always expected. Running `npx wrangler deploy`
-from `client/` (no `-c`) is equivalent: it reads `client/wrangler.jsonc` and bundles
-`worker/index.ts` itself.
+`npm run build` runs `vite build` (the app, into `dist/client`) and then bundles the Worker
+into `dist/server/` together with a `wrangler.json` whose paths are relative to that folder.
+That one command leaves behind everything either deploy command reads, so it does not matter
+which of the two build commands, or which of the two deploy commands, the dashboard was set
+up with. (A build that wrote only `dist/client` would fail at the last step of every
+production build with "config not found" for the second deploy command; a unit test pins
+that `build` writes both halves and that `build:cf` is an alias, not a second command.)
+`npx wrangler deploy` with no `-c` reads `client/wrangler.jsonc` and bundles
+`worker/index.ts` itself. Both were run, as a dry run, from a clean build.
 
 `npm run deploy:cf` builds and deploys from a terminal; `npm run check:cf` is a dry run
 (CI runs it on every push).
@@ -109,28 +113,35 @@ patch on a build image; `24` always does. The build itself (`vite build` and the
 bundle) runs on any Node that satisfies those ranges, and the unit tests, the browser
 suites and every command in this guide were run on 22.22.3.
 
-## If every dashboard build fails instantly
+## Reading the Cloudflare check
 
 GitHub shows Cloudflare's result for a commit as a check run named
-`Workers Builds: auralis-client`. For this repository, every one of them, on every branch
-from 7 to 14 November, ended in `failure` after **0 seconds**: a dozen branches whose code
-had little in common, including the ones before the app was rebuilt. A build that fails
-before it runs a single command, whatever the code, is not a TypeScript error, a bundling
-error or a missing dependency. It is the link between Cloudflare and GitHub, or the build
-configuration. The log is only in the Cloudflare dashboard (Worker → Deployments → the
-failed build), and nothing in this repository can change what it says. Check, in order:
+`Workers Builds: auralis-client`. What the record of 7 to 14 November shows about it:
 
-1. **The Git connection.** Worker → Settings → Build: is the repository still connected? If
-   not, reconnect it. On GitHub, Settings → Applications → *Cloudflare Workers and Pages* →
-   Configure: the app needs access to this repository.
-2. **The build token.** The same settings page holds the API token the builds run with. A
-   deleted or expired one fails every build at once. Create a new token there.
-3. **The build settings.** The table at the top: root directory `client`, the two commands,
-   and a Worker name in the dashboard that is exactly `auralis-client` (the name in
-   `wrangler.jsonc`; a mismatch fails the deploy step).
+* **Its duration is always 0 s**, for builds that succeeded as much as for those that
+  failed. It says nothing.
+* **A red check on a pull request says nothing about the code.** Six pull requests merged on
+  14 November (#14 to #19) each had a tip commit whose build failed and a merge commit on
+  `main`, with the identical tree (same tree hash), whose build succeeded within minutes. Branch builds of this Worker fail for a reason that is not in the repository.
+* **The build that counts is the one on `main`.** It succeeded for seven commits (PR #14
+  to PR #19) and failed for `9cf3f78`, for `c808292` (which restored that code) and for the
+  merge of PR #20.
+
+So after a merge, look at the check on the merge commit. If it is red there, the log is in
+the Cloudflare dashboard (Worker → Deployments → the failed build) and names the step.
+Reproduce that step locally with the commands in the table above; they are exactly what
+CI runs on a clean machine. If they pass there, check, in order:
+
+1. **Node.** The build reads `client/.nvmrc` (24). If the dashboard sets `NODE_VERSION`,
+   it must be 22.22.2 or later (see "Node").
+2. **The build settings.** Root directory `client`; the commands in the table; a Worker
+   name in the dashboard that is exactly `auralis-client` (the name in `wrangler.jsonc`; a
+   mismatch fails the deploy step).
+3. **The Git connection and the build token.** Worker → Settings → Build. A repository that
+   was disconnected, or a deleted or expired token, fails every build at once.
 4. **Plan limits** on build minutes and concurrent builds (Workers → Plans).
 
-Until that is fixed, deploy from GitHub Actions.
+If you would rather read the log next to the code, deploy from GitHub Actions instead.
 
 ## Deploy from GitHub Actions
 
@@ -152,7 +163,7 @@ the same Worker and would only race each other.
 ## What was run against Cloudflare's own runtime
 
 `wrangler dev --local` runs the Worker and the asset layer on `workerd`, the engine
-Cloudflare runs. Against it (built with `npm run build:cf`):
+Cloudflare runs. Against it (built with `npm run build`):
 
 * `/library`, `/playlist/abc` and `/track/x/deeper/path` answer 200 with the app shell,
   whether asked by `curl`, with `Accept: text/html` or as a browser navigation.

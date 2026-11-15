@@ -77,7 +77,7 @@ jobs:
       # Never ship what the checks would reject.
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build:cf
+      - run: npm run build
       - name: Validate the Worker bundle (wrangler dry-run)
         run: npm run check:cf
       - name: Deploy

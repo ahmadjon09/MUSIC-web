@@ -8,8 +8,8 @@ cd client
 npm ci
 npm run dev          # http://localhost:5173, /api forwarded to API_BASE_INTERNAL (default :7861)
 npm run typecheck && npm test
-npm run build        # dist/client: the static app
-npm run build:cf     # build + dist/server (the Worker and the Cloudflare config)
+npm run build        # dist/client (the app) and dist/server (the Worker and its Cloudflare config)
+npm run build:cf     # the same command, under the name the Cloudflare notes use
 ```
 
 ## Structure

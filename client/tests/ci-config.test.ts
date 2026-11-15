@@ -31,10 +31,11 @@ describe('the CI workflow', () => {
   });
 
   it('builds the client the way Cloudflare does, then dry-runs the Worker', () => {
-    // Each as a whole line: `npm run build` must not be satisfied by `npm run build:cf`.
-    const steps = ['npm ci', 'npm run typecheck', 'npm test', 'npm run build', 'npm run build:cf', 'npm run check:cf'];
+    // Each as a whole line, so `npm run build` is not satisfied by a longer command that starts with it.
+    const steps = ['npm ci', 'npm run typecheck', 'npm test', 'npm run build', 'npm run check:cf'];
     for (const step of steps) expect(ci, step).toMatch(new RegExp(`^\\s*(?:- )?run: ${step.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm')); // `- run:` or a `run:` under a named step
-    expect(ci.indexOf('run: npm run build:cf')).toBeLessThan(ci.indexOf('run: npm run check:cf'));
+    // The dry-run comes straight after a plain `npm run build`: that is what proves one build command is enough.
+    expect(ci.indexOf('run: npm run build\n')).toBeLessThan(ci.indexOf('run: npm run check:cf'));
   });
 
   it('takes its Node version from the one file Cloudflare reads, never from a literal', () => {
@@ -54,7 +55,7 @@ describe('the Cloudflare deploy workflow', () => {
 
   it('runs the same checks as CI before it ships anything', () => {
     const at = (step: string) => deploy.indexOf(step);
-    const steps = ['npm run typecheck', 'npm test', 'npm run build:cf', 'npm run check:cf', 'wrangler deploy -c dist/server/wrangler.json'];
+    const steps = ['npm run typecheck', 'npm test', 'npm run build\n', 'npm run check:cf', 'wrangler deploy -c dist/server/wrangler.json'];
     steps.forEach((step) => expect(at(step), step).toBeGreaterThan(-1));
     expect(steps.map(at)).toEqual([...steps.map(at)].sort((a, b) => a - b)); // in this order
   });

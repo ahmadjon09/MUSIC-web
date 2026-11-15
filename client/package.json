@@ -9,8 +9,8 @@
   },
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build",
-    "build:cf": "vite build && node scripts/build-worker.mjs",
+    "build": "vite build && node scripts/build-worker.mjs",
+    "build:cf": "npm run build",
     "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "vitest run",
