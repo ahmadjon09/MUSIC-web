@@ -1,162 +1,181 @@
-# DEPLOY — Cloudflare (client)
+# Deploy: Cloudflare (the app)
 
-`@astrojs/cloudflare` v14 **Workers** uchun mo'ljallangan (Pages emas).
-Repo tayyor: build ham, `wrangler deploy --dry-run` ham tekshirilgan.
-Deploy natijasi **bitta** Worker: `auralis-client`. Boshqa Worker, Pages loyihasi
-yoki preview Worker kerak emas — sababi quyida.
+One Worker named `auralis-client`: the static app plus a small Worker that proxies `/api/*`.
+No other Worker, Pages project or preview deployment is needed (see "Keeping it to one" below).
+(An earlier Uzbek version of this guide described the server-rendered client and is replaced.)
 
-## Cloudflare dashboard sozlamalari (Workers Builds)
+## Dashboard settings (Workers Builds)
 
 Worker → Settings → Build:
 
-| Sozlama | Qiymat |
+| Setting | Value |
 | --- | --- |
 | Root directory | `client` |
 | Build command | `npm run build:cf` |
 | Deploy command | `npx wrangler deploy -c dist/server/wrangler.json` |
-| Node version | O'qilishi shart emas: repodagi `client/.nvmrc` (`24`) olinadi; bo'lmasa `NODE_VERSION=24` |
+| Node | read from `client/.nvmrc` (24); or set `NODE_VERSION=24` (see "Node" below) |
 
-## API ulanishi va build-time sozlamalar
+`npm run build:cf` runs `vite build` (the app, into `dist/client`) and then bundles the
+Worker into `dist/server/` together with a `wrangler.json` whose paths are relative to that
+folder. That is the layout these commands have always expected. Running `npx wrangler deploy`
+from `client/` (no `-c`) is equivalent: it reads `client/wrangler.jsonc` and bundles
+`worker/index.ts` itself.
 
-Default Cloudflare build (`client/deployment.mjs`):
+`npm run deploy:cf` builds and deploys from a terminal; `npm run check:cf` is a dry run
+(CI runs it on every push).
 
-- Site: `https://auralis-client.maxmudov8883.workers.dev`
-- Browser: shu origin'dagi `/api/v1/*` proxy
-- Proxy va SSR upstream: `https://ahmadjon09-fd33d.hf.space`
+## What the configuration does
 
-Default qiymatlarni o'zgartirish uchun **build variables** yoki build paytida
-mavjud `.env.production` dan foydalaning. Faqat runtime Worker variable qo'shish
-oldin build qilingan `import.meta.env`/browser bundle'ni yangilamaydi.
+`client/wrangler.jsonc`:
 
-| Build variable | Same-origin proxy uchun qiymat |
+```jsonc
+"assets": {
+  "directory": "./dist/client",
+  "binding": "ASSETS",
+  "not_found_handling": "single-page-application",   // deep links and refreshes get index.html
+  "run_worker_first": ["/api/*"]                      // only the API runs code
+},
+"vars": { "API_ORIGIN": "https://<your-space>.hf.space" }
+```
+
+* **SPA fallback.** Do not add a `_redirects` rule for it. `/* /index.html 200` and per-route
+  rewrites to `/index.html` are reported by Cloudflare as an infinite loop and ignored. A
+  test (`tests/deploy-config.test.ts`) pins the correct setting.
+* **`API_ORIGIN`** is a runtime variable: change it in the dashboard (Settings → Variables)
+  without rebuilding. The build refuses a non-HTTPS value, a local address, or the Worker's own
+  address (a proxy loop), so a bad value fails the deploy instead of every request.
+* **`vite build` generates `dist/client/_headers`:** the Content-Security-Policy (with the hash
+  of the one inline script, computed from the real HTML), security headers, `no-cache` for the
+  shell, the service worker and the manifest, and `immutable` for fingerprinted files.
+* The browser calls its own origin, so there is no CORS. To call the API directly instead,
+  set the build variable `PUBLIC_API_BASE=https://<api-host>`; the CSP then allows that origin
+  and a preconnect hint is added. The API's `ALLOWED_ORIGINS` must list the site.
+
+## Build variables (optional)
+
+| Variable | Effect |
 | --- | --- |
-| `PUBLIC_SITE_URL` | `https://auralis-client.maxmudov8883.workers.dev` |
-| `API_BASE_INTERNAL` | `https://ahmadjon09-fd33d.hf.space` |
-| `PUBLIC_API_BASE` | Bo'sh yoki umuman berilmagan |
-| `ENABLE_API_PROXY` | Default avtomatik; `false` qilib qo'ymang |
-| `PUBLIC_TURNSTILE_SITE_KEY` | Backend Turnstile talab qilgandagina mos public site key |
+| `API_BASE_INTERNAL` | becomes `API_ORIGIN` in the generated config |
+| `PUBLIC_API_BASE` | browsers call this origin directly (default: empty, same origin) |
+| `PUBLIC_TURNSTILE_SITE_KEY` | enables the challenge widget and widens the CSP to Cloudflare's challenge origin |
 
-Cloudflare build local/HTTP API URL, protokolsiz site URL yoki Worker'ning o'ziga
-qaytadigan API URL bilan davom etmaydi: noto'g'ri sozlama build vaqtida aniqlanadi.
-`client/.env.example` lokal muhit uchun; undagi localhost qiymatlarini production'ga
-ko'chirmang. Manzillar o'zgarganda qayta **build va deploy** qiling.
-
-HF Space → Settings → Variables:
+## On the API (Hugging Face Space → Settings → Variables)
 
 ```text
-ALLOWED_ORIGINS=https://auralis-client.maxmudov8883.workers.dev
+ALLOWED_ORIGINS=https://auralis-client.<account>.workers.dev
 ENFORCE_ORIGIN=true
 ```
 
-Oldingi kerakli origin'lar bo'lsa vergul orqali saqlang. `ALLOWED_ORIGINS` sahifa
-path'i emas, to'liq `https://` origin bo'lishi kerak. Backend qayta ishga tushganda
-sozlama o'qiladi. `SESSION_SECRET` server secret'ida qoladi; uni client'ga ko'chirmang.
+List every origin the site is served from (comma-separated, full `https://` origins, no
+paths). The Worker sends the site's own origin as `Origin` on calls that have none.
 
-Muqobil direct-to-Space rejim uchun `PUBLIC_API_BASE` ni HF origin'iga qo'ying va
-qayta build qiling; CORS preflight uchun HF allow-list baribir zarur.
+## Caching: what to expect
 
-### 403 diagnostikasi
+* Pages, scripts and icons are static assets: no Worker time, cached by Cloudflare.
+* The Worker's edge cache only stores anything on a **custom domain**; on `*.workers.dev`
+  the Cache API silently stores nothing and the Worker is a transparent proxy. Browsers,
+  the service worker and the API's own caches still apply. Attach a custom domain to turn
+  the edge cache on; no code change is needed.
+* Account data, sign-in, tickets, streams and anything with an `X-Auth-Token` are never cached.
 
-- `/api/v1/healthz` da `error code: 1003`: Cloudflare fetch noto'g'ri upstream'ga,
-  jumladan eski `127.0.0.1:7861` fallback'iga ketayotganini tekshiring. Ushbu fix
-  Cloudflare build default'ini HF Space'ga o'zgartiradi.
-- JSON `error.code=forbidden_origin`: HF `ALLOWED_ORIGINS` ni tekshiring. SSR endi
-  `PUBLIC_SITE_URL` asosidagi `Origin` header'ini ham yuboradi.
-- `session` da HTTP 400 va Turnstile xabari: backend/client challenge sozlamalari
-  mos emas. Bu origin/1003 xatosidan alohida; himoyani shunchaki o'chirmang.
-- HTML/text Cloudflare 403: Network → Response hamda Worker loglarini ko'ring;
-  WAF yoki platform darajasidagi bloklanish ham bo'lishi mumkin.
-
-Deploy'dan keyingi tekshiruv:
+## Check a deploy
 
 ```sh
-curl -i https://auralis-client.maxmudov8883.workers.dev/api/v1/healthz
-curl -i https://auralis-client.maxmudov8883.workers.dev/api/v1/session \
-  -H 'Origin: https://auralis-client.maxmudov8883.workers.dev' \
-  -H 'Content-Type: application/json' --data '{}'
+curl -i https://<site>/api/v1/healthz
+curl -i https://<site>/library -H 'Accept: text/html'        # 200, index.html (deep link)
+curl -i https://<site>/manifest.webmanifest                   # application/manifest+json
+curl -sI https://<site>/api/v1/healthz | grep -iE '^(server|via|link|x-proxied)'   # must print nothing
 ```
 
-Health `status=ok`, Turnstile o'chirilgan backend'da session HTTP 200 kutiladi.
-Token javobini yoki secret'larni public issue/chat'ga joylamang.
+Health `status: ok`, a deep link answering 200 with the app shell, and no infrastructure
+headers in the last command.
 
-## Worker sonini kamaytirish
+## When something is wrong
 
-Cloudflare'da Worker'lar soni o'z-o'zidan ko'payadi: har bir preview URL, har bir
-sinov deploy'i va har bir eski loyiha nomi akkauntda alohida script qoldiradi.
-Bu repo uchun to'g'ri holat — **bitta** Worker.
+| Symptom | Look at |
+| --- | --- |
+| `error code: 1003` or a 5xx from `/api/*` | `API_ORIGIN` points at the wrong place, or the Space is asleep (the first call wakes it). |
+| JSON `forbidden_origin` | the Space's `ALLOWED_ORIGINS` does not list this site. |
+| Session call answers 400 with a challenge message | the API requires Turnstile but the client was built without a site key. |
+| Deploy log says "Infinite loop detected in this rule" | a `_redirects` file with an SPA rewrite crept back in; remove it. |
+| A tab shows a blank page right after a deploy | an old tab asked for a script that no longer exists; the app reloads once by itself to pick up the new build. |
 
-`client/wrangler.jsonc` da shu narsa qulflangan:
+## Node
 
-| Sozlama | Qiymat | Nega |
-| --- | --- | --- |
-| `name` | `auralis-client` | bitta nom, bitta Worker |
-| `preview_urls` | `false` | har upload uchun alohida preview Worker/URL yaratilmaydi |
-| `workers_dev` | `true` | sayt bitta `*.workers.dev` manzilida; qo'shimcha route shart emas |
-| `placement` | `smart` | isolate API turgan joyga yaqinlashadi — SSR kutish vaqti qisqaradi |
-| `observability.head_sampling_rate` | `0.1` | log hajmi emas, Worker soni emas; shovqinni kamaytiradi |
+`client/.nvmrc` says `24` and `package.json` says `>=22.22.2`. Both come from the
+dependencies, not from taste: `react-router` 8.5 asks for Node 22.22 or later, and `jsdom` 31
+(the unit tests) for 22.22.2, 24.15 or later. A bare `22` is not guaranteed to reach that
+patch on a build image; `24` always does. The build itself (`vite build` and the Worker
+bundle) runs on any Node that satisfies those ranges, and the unit tests, the browser
+suites and every command in this guide were run on 22.22.3.
 
-Lokal sinov endi akkauntga tegmaydi:
+## If every dashboard build fails instantly
 
-```bash
-cd client
-npm run preview:cf       # build:cf + wrangler dev --local
-```
+GitHub shows Cloudflare's result for a commit as a check run named
+`Workers Builds: auralis-client`. For this repository, every one of them, on every branch
+from 7 to 14 November, ended in `failure` after **0 seconds**: a dozen branches whose code
+had little in common, including the ones before the app was rebuilt. A build that fails
+before it runs a single command, whatever the code, is not a TypeScript error, a bundling
+error or a missing dependency. It is the link between Cloudflare and GitHub, or the build
+configuration. The log is only in the Cloudflare dashboard (Worker → Deployments → the
+failed build), and nothing in this repository can change what it says. Check, in order:
 
-Eski/keraksiz Worker'lar allaqachon yig'ilgan bo'lsa:
+1. **The Git connection.** Worker → Settings → Build: is the repository still connected? If
+   not, reconnect it. On GitHub, Settings → Applications → *Cloudflare Workers and Pages* →
+   Configure: the app needs access to this repository.
+2. **The build token.** The same settings page holds the API token the builds run with. A
+   deleted or expired one fails every build at once. Create a new token there.
+3. **The build settings.** The table at the top: root directory `client`, the two commands,
+   and a Worker name in the dashboard that is exactly `auralis-client` (the name in
+   `wrangler.jsonc`; a mismatch fails the deploy step).
+4. **Plan limits** on build minutes and concurrent builds (Workers → Plans).
 
-```bash
-# 1. Avval ro'yxatni ko'ring (hech narsa o'chirilmaydi)
-CF_API_TOKEN=... CF_ACCOUNT_ID=... bash scripts/cloudflare_workers_cleanup.sh
+Until that is fixed, deploy from GitHub Actions.
 
-# 2. Faqat kerak bo'lsa, o'chirish
-CF_API_TOKEN=... CF_ACCOUNT_ID=... bash scripts/cloudflare_workers_cleanup.sh --apply
-```
+## Deploy from GitHub Actions
 
-Skript faqat `auralis-` prefiksi bilan boshlanadigan va `KEEP` ro'yxatida
-bo'lmagan Worker'larni o'chiradi. Boshqa loyihalaringizga tegmaydi. `KEEP`
-default: `auralis-client`.
+`.github/workflows/deploy-cloudflare.yml` type-checks, tests, builds, dry-runs and deploys
+the Worker on every push to `main` that touches `client/`, then requests the live site (the
+shell, a deep link, the service worker, the manifest) and fails if any of them does not
+answer 200. It needs two repository secrets and does nothing, with a notice, until they
+exist:
 
-Pages loyihasi ham qolgan bo'lsa, u bu arxitekturada ishlatilmaydi:
+| Secret | Value |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | a token with the *Edit Cloudflare Workers* permission |
+| `CLOUDFLARE_ACCOUNT_ID` | dashboard → Workers & Pages → Account ID |
 
-```bash
-npx wrangler pages project list
-npx wrangler pages project delete <loyiha-nomi>
-```
+Optional repository variables: `PUBLIC_SITE_URL`, `API_BASE_INTERNAL`, `PUBLIC_API_BASE`
+(see "Build variables"). Use this workflow or the dashboard build, not both: they deploy
+the same Worker and would only race each other.
 
-`wrangler deploy` har safar yangi **versiya** yaratadi, yangi Worker emas.
-Cloudflare oxirgi 100 tasini o'zi saqlaydi; ularni qo'lda tozalash shart emas.
+## What was run against Cloudflare's own runtime
 
-## Tezlik: nima uchun sahifalar endi tez ochiladi
+`wrangler dev --local` runs the Worker and the asset layer on `workerd`, the engine
+Cloudflare runs. Against it (built with `npm run build:cf`):
 
-1. **Edge cache** (`client/src/middleware.ts`): ommaviy sahifalar va katalog
-   GET'lari colo ichida saqlanadi. Qoidalar `client/src/lib/cache-policy.ts` da,
-   session/stream/resolve/recognize kabi javoblar hech qachon keshlanmaydi.
-2. **SSR memoisation** (`client/src/lib/server-api.ts`): bitta isolate ichida
-   bir xil so'rov qayta yuborilmaydi.
-3. **Prefetch** — navigatsiya havolalari (`data-astro-prefetch="viewport"`)
-   ko'rinishida oldindan yuklanadi.
-4. **`placement: smart`** — Worker HF Space'ga yaqin joyda ishlaydi.
+* `/library`, `/playlist/abc` and `/track/x/deeper/path` answer 200 with the app shell,
+  whether asked by `curl`, with `Accept: text/html` or as a browser navigation.
+* `/manifest.webmanifest` and `/sw.js` answer 200 with their own content types.
+* `/api/v1/healthz` is proxied through the Worker.
+* The shell carries the Content-Security-Policy with the hash of the one inline script,
+  `Cache-Control: public, max-age=0, must-revalidate`, the permissions policy and
+  `nosniff`. `_headers` parses with no warnings ("Parsed 8 valid header rules").
+* A `_redirects` file containing `/* /index.html 200` was reported as `Infinite loop detected
+  in this rule and has been ignored`, parsed as 0 valid rules, and the deep link still
+  answered 200 through `not_found_handling`.
+* **A missing file also answers 200 with the shell** (`/assets/gone.js` included). That is
+  how the single-page fallback works, and it is why a tab opened before a deploy can ask
+  for a script that no longer exists and be handed HTML. The app catches the failed module
+  load and reloads once to pick up the new build.
 
-## Lokal deploy
+The browser suites (`client/e2e`) can be pointed at this runtime with
+`BASE=http://127.0.0.1:8787`, which is the only way to exercise the Content-Security-Policy:
+`vite preview` does not apply `_headers`.
 
-```bash
-cd client
-npm run deploy:cf        # build:cf + wrangler deploy -c dist/server/wrangler.json
-npm run check:cf         # build:cf + wrangler deploy --dry-run (deploy qilmaydi)
-npm run preview:cf       # build:cf + wrangler dev --local
-```
+## Keeping it to one
 
-## "Build failed" bo'lsa — sabablar (hammasi tuzatilgan)
-
-1. **Node eski** (`>=22.23.4` kerak): Astro darhol to'xtaydi.
-   → `client/.nvmrc` + `package.json engines` pinni qo'shildi.
-2. **`main` noto'g'ri wrangler config'da**: root `wrangler.jsonc` da
-   `main: dist/server/entry.mjs` yozilsa, build hali chiqmagan faylni
-   tekshirib yiqiladi. → Root config minimal qoldi; deploy config'ni
-   adapter `dist/server/wrangler.json` ga generatsiya qiladi.
-3. **SESSION KV**: app Astro session ishlatmaydi, lekin adapter default
-   KV talab qilardi. → `session: false` (astro.config.mjs).
-4. **nodejs_compat yo'q**: generated config'da flag bo'sh edi.
-   → `client/wrangler.jsonc` `compatibility_flags: ["nodejs_compat"]`.
-5. **Pages ga deploy qilishga urinish**: output `dist/_worker.js` emas,
-   `dist/server` + `dist/client`. Pages emas, **Worker** yarating.
+A Worker per branch or experiment is how an account fills with dead scripts.
+`wrangler.jsonc` sets `preview_urls: false` and `workers_dev: true`; test locally with
+`wrangler dev --local`. `scripts/cloudflare_workers_cleanup.sh` removes copies an account
+already accumulated: it only deletes scripts named `auralis-…` other than the one kept.

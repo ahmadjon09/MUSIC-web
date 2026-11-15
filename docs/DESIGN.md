@@ -1,95 +1,64 @@
-# DESIGN — Auralis
+# Design
 
-## 1. Position
+## Position
 
-Most music apps are either black-and-loud or white-and-clean. Auralis is **dusk**: warm-neutral charcoal that reads as paper at night, one confident accent (a deep saffron/amber — the colour of a lamp, not a neon sign), and a second dynamic accent pulled from the current artwork.
+Warm and quiet. Most music apps are either black-and-loud or white-and-clean; Auralis is
+dusk and paper: a charcoal that reads as warm at night, an off-white that reads as paper by
+day, and one confident accent, saffron. The music's own colour (the cover) does the rest.
 
-Deliberate anti-patterns we avoid: purple→blue gradients, glassmorphism blur everywhere, emoji as icons, card shadows on everything, centred hero with gradient mesh.
+Avoided on purpose: purple-to-blue gradients, glass everywhere, shadows on everything,
+emoji as icons, a hero with a gradient headline.
 
-## 2. Foundations
+## Tokens
 
-### Colour
+All in `client/src/styles/tokens.css`, applied by one attribute on `<html>`.
 
-Warm neutrality comes from a hint of red in the chroma, not from grey-blue.
+| Role | Dark | Light |
+| --- | --- | --- |
+| Page | `#12110f` | `#faf7f2` |
+| Surfaces 1–4 | `#191815` `#211f1b` `#2a2722` `#3a362f` | `#ffffff` `#f3efe7` `#e9e3d6` `#d9d1c0` |
+| Text 0 / 1 / 2 | `#f5f0e6` `#c4bdae` `#a39c8d` | `#1c1a16` `#4a453b` `#655f52` |
+| Accent fill / on-accent | `#e8a33d` / `#1a1408` | `#c47a10` / `#1a1408` |
+| Accent as text | `#eab04f` | `#87500a` |
+| Success / warning / danger | `#6fbf8f` `#e8b04a` `#f0776b` | `#176a3b` `#7d5200` `#b3261e` |
 
-| Token | Value | Use |
-|---|---|---|
-| `--surface-0` | `#12110F` | app background (never pure #000) |
-| `--surface-1` | `#191815` | sidebar, player bar |
-| `--surface-2` | `#211F1B` | cards, raised panels |
-| `--surface-3` | `#2A2722` | hover, inputs, overlay |
-| `--surface-4` | `#3A362F` | borders on emphasis, dividers-strong |
-| `--line` | `rgba(255, 244, 224, 0.075)` | hairline borders |
-| `--line-strong` | `rgba(255, 244, 224, 0.14)` | focus/hover borders |
-| `--text-0` | `#F5F0E6` | primary text |
-| `--text-1` | `#B9B2A3` | secondary text |
-| `--text-2` | `#8A8375` | tertiary, meta |
-| `--accent` | `#E8A33D` (saffron) | primary action, links, active |
-| `--accent-ink` | `#1A1408` | text on accent |
-| `--accent-soft` | `rgba(232,163,61,0.12)` | tint fills |
-| `--danger` | `#E0574B` | errors, destructive |
-| `--ok` | `#5FA97E` | healthy status dot |
-| `--dyn` | per-track RGB | extracted from artwork, used for now-playing wash |
+Every text colour is at least 4.5:1 on every surface it can sit on (tested), the accent
+fill and the focus ring are at least 3:1 against the page, and the rendered result passes
+an axe-core audit on every screen.
 
-Contrast: `--text-0` on `surface-0` = 14.6:1; `--text-1` on `surface-0` = 7.1:1; `--accent` on `surface-0` = 8.0:1 — all ≥ 4.5:1. `--accent-ink` on `--accent` = 8.9:1.
+Scale: spacing is Tailwind's 4px scale; radii 8, 12, 16, 24; layers `header 20`, `nav 30`,
+`player 40`, `scrim 60`, `sheet 70`, `fullscreen 80`, `toast 100`.
+Type: the system font stack. Screen titles 28px/700, section titles 20px/700, body 15–16px,
+metadata 12–13px. Inputs are 16px so iOS does not zoom.
 
-### Type
+## Layout
 
-One family: **Instrument Sans** (OFL, variable, self-hosted) — a grotesque with slightly humanist terminals that holds up at 12 px and 64 px.
+* **Phone** (under 768px): one column, a bottom tab bar (Home, Search, Listen, Library,
+  Profile), the mini player docked above it. `100dvh`; safe-area insets pad the tab bar, the
+  headers and every sheet; the bars step aside while a text field has the keyboard.
+* **Tablet** (768px and up): an icon rail on the left and the player as a bar across the bottom.
+* **Desktop** (1280px and up): the rail becomes a sidebar with your playlists.
+* The document never scrolls; `<main>` does, so the player and sheets are never fighting
+  the browser's own scrolling or pull-to-refresh.
 
-| Token | Size / line | Tracking | Use |
-|---|---|---|---|
-| `--fs-xs` | 12 / 16 | +0.01em | labels, meta |
-| `--fs-sm` | 14 / 20 | 0 | body-small, table rows |
-| `--fs-base` | 16 / 24 | 0 | body |
-| `--fs-lg` | 20 / 28 | -0.005em | card titles |
-| `--fs-xl` | 28 / 34 | -0.015em | section heads |
-| `--fs-2xl` | 40 / 44 | -0.02em | page titles |
-| `--fs-3xl` | 64 / 64 | -0.03em | hero / now-playing title |
+## Touch
 
-Tabular numerals (`font-variant-numeric: tabular-nums`) on every time, count, and duration. Numbers are formatted by one helper: `1.2K`, `3.4M`, `1.1B`.
+Every control is at least 44×44px (measured in every layout by the browser suite), with
+the visible glyph often smaller. Rows are 64px tall so lists can be virtualised without a
+layout shift. Sheets and the full-screen player swipe down; the mini player swipes up; most
+screens pull down to refresh; a scrubber is draggable and fully keyboard operable.
+Chrome has no text selection and no tap highlight; lyrics, descriptions and legal text
+keep selection.
 
-### Space, radius, elevation
+## Motion
 
-- 4 px base grid; steps 4/8/12/16/24/32/48/64/96.
-- Radii: `--r-sm 8`, `--r-md 12`, `--r-lg 16`, `--r-full 999`.
-- Elevation is **layered surfaces + hairlines**, not shadows. Only two shadows exist: the mini-player lift and the full-screen player.
+Only `transform` and `opacity` move, so the compositor does the work. Sheets rise in
+320ms, dialogs fade and scale in 220ms, pages fade up 6px in 220ms. `prefers-reduced-motion`
+collapses everything to nothing. Skeletons use a moving sheen on a pseudo-element, and
+every image sits in a fixed square, so nothing shifts when it arrives.
 
-### Motion
+## Copy
 
-- Duration 150 ms (micro) / 220 ms (enter) / 320 ms (full-player).
-- Easing `cubic-bezier(0.22, 0.61, 0.36, 1)` (ease-out-quint-ish).
-- Like: 240 ms spring `cubic-bezier(.2,1.6,.4,1)` scaling to 1.18 then 1.
-- Mini → full player: 320 ms background crossfade + 320 ms translateY with radius morph 12 → 0.
-- All of the above collapse to opacity-only 1 ms under `prefers-reduced-motion: reduce`.
-
-## 3. Iconography
-
-**Auralis Icon Set v2** — 48 icons drawn on a 24 px grid, 1.8 px stroke, round caps and joins, static currentColor. Inline SVG `<symbol>` sprite in the layout (one HTTP request, zero icon-font risk). Every icon is paired with a text label or an `aria-label`. Transport glyphs (play/pause/prev/next, heart-filled) are filled for legibility at 12–16 px; everything else stays outline. Active nav icons sit in an `accent-soft` pill (sidebar + mobile tabs); pressed icons scale to 0.92, liked hearts pop with the spring easing.
-
-## 4. Components
-
-| Component | Spec |
-|---|---|
-| Track card | square art, 12 px radius, play FAB 44 px that rises 8 px + fades in on hover/focus-within; title 2-line clamp; artist 1-line; meta row with plays + duration in tabular numerals |
-| Track row | 56 px tall, index / art 40 px / title+artist / genre / plays / duration / like; hover reveals play index swap |
-| Player bar | 88 px desktop, 64 px mobile; three zones: now-playing (art + title marquee on hover + like + expand), transport (shuffle, prev, play 44 px filled, next, repeat), right (lyrics, queue, volume, speed). Progress: 4 px track, 8 px on hover, buffered range in `--surface-4`, played in `--accent`, thumb appears on hover |
-| Sidebar | 248 px, logo lockup, nav (Home, Search, Charts, Library, Recognize), divider, "Your playlists" list, footer with legal links + API status dot |
-| Now-playing panel | 320 px right rail, artwork 1:1 with dynamic accent wash, queue list drag-reorderable |
-| Full-screen player (mobile) | 100dvh panel, art 78vw, swipe-down dismiss with velocity, lyrics toggle, queue sheet |
-| Skeletons | exact geometry of the real elements, shimmer 1.4 s linear infinite, `aria-busy` |
-| Toast | bottom-centre above player, 320 ms in, max 3 stacked, action button |
-| Empty states | 1 illustration (SVG line art), a sentence, one action |
-| Status page (server) | dark sheet, wordmark, "In deployment", live dot, version + yt-dlp version + uptime in a mono grid |
-
-## 5. Page composition
-
-- **Home**: greeting by local hour ("Good evening"), 3 shelf rows (Trending now / By genre / New & noteworthy) + recently played & likes shelves from local storage.
-- **Track**: two-column at ≥1024 (art + actions | title, stats, description, tags), lyrics panel below, related shelf.
-- **Artist**: banner 3:1 with gradient scrim, avatar overlapping -64 px, verified badge, action cluster, top tracks table, all tracks with pagination.
-- **Search**: sticky search field, tab bar, virtualised results at >60 rows.
-- **Library**: three sections in tabs — Liked, Playlists, History; export/import menu.
-
-## 6. Accessibility
-
-Focus ring: `2px solid var(--accent)` with `2px` offset, never removed. Player is fully keyboard-operable; sliders use `role="slider"` with real `aria-valuenow/min/max/text`. Track changes announce via a polite live region. Skip-link to main. Contrast verified for every pair in §2. Touch targets ≥ 44 px. `prefers-contrast: more` raises `--text-1` to `--text-0` and borders to `--line-strong`.
+Short and plain. Errors say what happened to the listener, not to the system ("The music
+service is waking up"), always with a way to try again, and never show a code, an address
+or a stack. Offline is a state with its own wording, not an error.

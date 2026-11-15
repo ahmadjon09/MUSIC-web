@@ -1,7 +1,9 @@
-# DEPLOY — Hugging Face Space (server only)
+# DEPLOY — Hugging Face Space (faqat server)
 
-Faqat `server/` deploy qilinadi. `client/` alohida (Cloudflare) qoladi va
-Space'ga `PUBLIC_API_BASE=https://<space-host>` bilan ulanadi.
+Faqat `server/` deploy qilinadi. Ilova (`client/`) alohida, Cloudflare'da turadi va API'ga
+ikki yo'lning biri bilan ulanadi: Worker'ning `/api` proksisi (standart) yoki
+`PUBLIC_API_BASE=https://<space-host>` (brauzer to'g'ridan-to'g'ri Space'ga boradi).
+Ikkalasi ham [DEPLOY-CF.md](DEPLOY-CF.md) da yozilgan.
 
 ## 1. Space yaratish (bir marta)
 
@@ -12,6 +14,12 @@ Space'ga `PUBLIC_API_BASE=https://<space-host>` bilan ulanadi.
 3. `server/README.md` dagi frontmatter (`sdk: gradio`, `sdk_version`,
    `app_file: app.py`) aynan shu Space uchun yozilgan — o'zgartirmang.
 4. Space build bo'lgach: **Space → Settings → Hardware → ZeroGPU** ni tanlang.
+5. **Doimiy xotira (tavsiya etiladi).** Hisoblar, tinglash tarixi, yoqtirishlar,
+   qidiruvlar va 90 kunlik holat yozuvlari bitta SQLite faylida saqlanadi.
+   **Space → Settings → Persistent storage** ni yoqing: u `/data` ga ulanadi va server
+   uni o'zi topadi (`DATA_DIR` berilmagan bo'lsa, `/data` yozish mumkin bo'lganda shu
+   papka olinadi). Yoqmasangiz ham hammasi ishlaydi, lekin Space qayta ishga
+   tushganda hisoblar, tarix va holat yozuvlari **o'chib ketadi**.
 
 ## 2. GitHub sozlamalari (bir marta)
 
@@ -24,8 +32,16 @@ Repo → **Settings → Secrets and variables → Actions**:
 | Variable (ixtiyoriy) | `HF_SPACE_HOST` | Custom domain bo'lsa; aks holda `<username>-auralis-api.hf.space` |
 
 Space'ning o'zida (**Space → Settings → Variables and secrets**) server
-secretlarini kiriting: kamida `SESSION_SECRET`, kerak bo'lsa
-`ALLOWED_ORIGINS` (client domeni), `TURNSTILE_SECRET`.
+sozlamalarini kiriting:
+
+| Nom | Kerakmi | Ma'nosi |
+| --- | --- | --- |
+| `SESSION_SECRET` | **ha** | sessiya tokenlari va oqim havolalarini imzolash kaliti |
+| `ALLOWED_ORIGINS` | kerak bo'lsa | ilova domeni (vergul bilan, `https://*.workers.dev` kabi yulduzcha mumkin) |
+| `TURNSTILE_SECRET` | ixtiyoriy | sessiya berishda Cloudflare Turnstile tekshiruvi |
+| `DATA_DIR` | ixtiyoriy | ma'lumotlar papkasi (standart: `/data`, bo'lmasa foydalanuvchi papkasi) |
+| `DATABASE_PATH` | ixtiyoriy | bazaning to'liq yo'li; berilsa `DATA_DIR` e'tiborsiz qoladi |
+| `EXTRACTOR_AUTOUPDATE_HOURS` | ixtiyoriy | oqim ekstraktorini fonda yangilash oralig'i (standart: 8) |
 
 ## 3. Deploy
 
@@ -42,11 +58,15 @@ secretlarini kiriting: kamida `SESSION_SECRET`, kerak bo'lsa
   HF_TOKEN=hf_xxx HF_SPACE_ID=<username>/auralis-api bash scripts/deploy_hf.sh
   ```
 
+`tests/` va `Dockerfile` Space'ga yuborilmaydi (Space ularni o'qimaydi), shuning uchun
+`server/tests/demo_server.py` (interfeys va brauzer testlari uchun to'ldirilgan API)
+production'ga tushmaydi.
+
 ## 4. Tekshirish
 
 ```bash
 curl https://<username>-auralis-api.hf.space/api/v1/healthz
-# {"status":"ok","version":"1.0.0", ...}
+# {"status":"ok","version":"1.0.0","engine_version":"…","upstream":{"catalogue":{"available":true, …}}, …}
 ```
 
 Muammo bo'lsa: Space sahifasi → **Logs** (build/runtime). Eng ko'p uchraydigani:
@@ -60,15 +80,15 @@ trek yo'q"), shuning uchun birinchi qadam — qaysi biri ekanini aniqlash.
 
 **A) `session` 200, qolgan hammasi 403 `forbidden_origin`.**
 Server ishlayapti, lekin so'rov yuborgan sayt `ALLOWED_ORIGINS` ro'yxatida yo'q.
-Endi kodda himoya qilingan:
+Kodda quyidagilar bor:
 
 - `ALLOWED_ORIGINS` bo'sh qolsa ham sukut qiymati repo'dagi ikki domenni
   (`auralis-client.maxmudov8883.workers.dev` va `ahmadjon09-fd33d.hf.space`)
   qamrab oladi (`src/core/config.py`: `DEFAULT_ALLOWED_ORIGINS`).
-- CORS va origin tekshiruvi **bitta** `OriginPolicy` dan o'qiydi — ilgari ikki
-  joyda ikki xil hisoblanardi va aynan shu "200 / 403" bo'linishini berardi.
-- Har bir rad javobi `data.error.origin` va `hint` maydonlarini qaytaradi, logda
-  esa `auralis.origin` "origin rejected" yozuvi bo'ladi.
+- CORS va origin tekshiruvi **bitta** `OriginPolicy` dan o'qiydi, shuning uchun
+  ikkalasi hech qachon bir-biriga zid chiqmaydi.
+- Har bir rad javobi `error.origin` va `error.hint` maydonlarini qaytaradi, logda
+  esa "origin rejected" yozuvi bo'ladi.
 - Startup logida `allowed_origins` ro'yxati ko'rinadi; faqat localhost bo'lsa
   alohida WARNING chiqadi.
 
@@ -82,23 +102,26 @@ ALLOWED_ORIGINS=https://*.workers.dev,https://ahmadjon09-fd33d.hf.space
 `*` faqat subdomen uchun; `https://evil-workers.dev` kabi o'xshash domenlar
 o'tmaydi va `*` sxemani almashtirmaydi.
 
-**B) Hamma endpoint 502 `upstream_error`, katalog bo'sh.**
-Demak SoundCloud'ga `client_id` olinmayapti (odatda yt-dlp eskirgan). Tekshirish:
+**B) Katalog bo'sh, qidiruv va chartlar hech narsa qaytarmayapti.**
+Demak katalog manbalaridan biri (yoki ikkalasi) javob bermayapti. Ilova buni
+foydalanuvchiga ko'rsatmaydi: qidiruv bo'sh natija beradi, chart zaxira ro'yxatga
+tushadi. Operator uchun holat shu yerda:
 
 ```bash
 curl https://<space>/api/v1/healthz
-# "upstream":{"soundcloud":{"last_error":"yt-dlp could not obtain a SoundCloud client_id", ...}}
+# "upstream":{"catalogue":{"available":false,"last_error":"unavailable","last_ok_age_s":…, …}}
 ```
 
-`/healthz` endi oxirgi upstream natijasini ko'rsatadi (`degraded` bo'ladi), va
-to'liq tekshiruv uchun sessiya bilan:
+`/healthz` ataylab faqat holat va qisqa kod beradi: manba nomi, manzil yoki istisno
+matni hech qachon javobga chiqmaydi. Aniq sabab (qisqa kod bilan) Space'ning
+**Logs** bo'limida; u yerda ham manzillar yashiriladi. To'liq tekshiruv uchun sessiya
+bilan:
 
 ```bash
 curl https://<space>/api/v1/diagnostics/catalog -H "X-Session-Token: <token>"
 ```
 
-u `client_id` / `charts` / `search` yo'llarining har biri uchun `ok`, `items`,
-`error` qaytaradi. `YtDlpKeeper` fon rejimida yt-dlp'ni yangilab qayta urinadi;
-qo'lda hal qilish uchun Space'ni **Restart** qiling (yoki `YTDLP_AUTOUPDATE_HOURS`
-ni kichraytiring). Chart endpointi vaqtincha bo'sh qaytsa, `/charts` endi
-qidiruvdan yig'ilgan ro'yxatga tushadi — bosh sahifa bo'sh qolmaydi.
+U har bir yo'l (`discovery_key`, `discovery_chart`, `discovery_search`,
+`primary_search`) uchun `ok`, `items`, `ms` va xato bo'lsa `code` qaytaradi.
+Ekstraktor fonda o'zi yangilanadi (`EXTRACTOR_AUTOUPDATE_HOURS`); qo'lda hal qilish
+uchun Space'ni **Restart** qiling yoki shu qiymatni kichraytiring.

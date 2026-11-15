@@ -1,102 +1,128 @@
 # Auralis
 
-A music player for the public SoundCloud catalogue. No account, no uploads, no
-download buttons. Search, press play, keep browsing — the audio doesn't stop when
-you navigate.
+A fast, installable music player. Search millions of tracks, hold your phone up to a
+song to find out what it is, build playlists, and sign in with just an email and a
+password to keep your library in step across devices. No ads, no download buttons, and
+the music keeps playing while you move around the app.
 
-Two deployables live here, and they deploy separately:
+It is a single-page app that behaves like a native one on a phone: a bottom tab bar, a
+mini player that opens into a full-screen player with a swipe, sheets that close with
+the Back button, lock-screen controls, light and dark themes, and an offline shell.
 
 | Folder | What it is | Runs on |
 | --- | --- | --- |
-| `client/` | Astro 7 SSR site + React islands | one Cloudflare Worker |
-| `server/` | FastAPI + Gradio status page | one Hugging Face Space |
+| `client/` | Vite + React single-page app, plus a small Worker that proxies `/api` | one Cloudflare Worker (static assets + Worker) |
+| `server/` | FastAPI: catalogue, playback, accounts, artwork, status | one Hugging Face Space |
 
 ```
-browser ──► Worker (SSR pages, /api proxy, edge cache) ──► FastAPI on HF Space
-                                                             ├── api-v2.soundcloud.com (metadata)
-                                                             ├── yt-dlp (HLS manifest)
-                                                             └── ffmpeg (MP3, cached on disk)
+browser ──► Cloudflare ──► static app (HTML, JS, icons, service worker): no code runs
+              │
+              └─ /api/* ──► Worker ──► FastAPI (Space)
+                                        ├── primary source ─┐
+                                        ├── discovery        ├─► merged, ranked, cached
+                                        ├── SQLite: accounts, history, status
+                                        └── audio cache (direct files, bridged streams)
 ```
+
+How the pieces fit: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The client in depth:
+[docs/CLIENT.md](docs/CLIENT.md). The HTTP API: [docs/API.md](docs/API.md). Why things
+are the way they are: [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Run it locally
 
-Two processes. The API first, because the site renders against it.
+You need Node 22+ and Python 3.11+. Two processes: the API, then the app.
 
 ```bash
-# 1. API on :7861 (WARNING: needs ffmpeg on PATH)
+# 1. An API with real music to play, no internet needed (generated catalogue and audio)
 cd server
 python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt
-python app.py
+pip install -r requirements-dev.txt lameenc
+PORT=7861 python -m tests.demo_server
 
-# 2. Site on :4321, with /api proxied to :7861
+# 2. The app on :5173, with /api forwarded to :7861
 cd client
 npm ci
 npm run dev
 ```
 
-`client/.env.example` is the reference for every variable the site reads. The
-empty `PUBLIC_API_BASE` is the important one: with it empty the browser calls
-`/api/v1/...` on the site's own origin and the Worker proxies, so audio streaming
-and Range requests keep working through one port.
+The demo server runs the real routers, database, accounts, catalogue merge and audio
+cache; only the upstream sources are replaced (see `server/tests/demo_server.py`). To run
+the real thing instead, `pip install -r requirements.txt` and `python app.py` (it needs
+`ffmpeg` on the path for streams that are not plain files).
 
-Checks before you push:
+`client/.env.example` lists every variable the app reads. Leave `PUBLIC_API_BASE` empty:
+the browser then calls its own origin and the Worker (or the dev server) forwards `/api`.
+
+## Checks before you push
 
 ```bash
-cd client && npm test && npx tsc --noEmit && npm run build:cf && npm run check:cf
-cd server && python -m pytest tests/ -q
+cd client && npm run typecheck && npm test && npm run build:cf && npm run check:cf
+cd server && python -m pytest tests -q
+python3 scripts/check_anonymity.py --dist client/dist
 ```
+
+Real-browser checks (Back button on every modal, layout at six widths in both themes,
+accessibility audit, PWA and offline, the main flows, and what a session is shown) live in
+`client/e2e/`. One command starts the demo API and the preview, runs them and stops both
+(it needs a Chrome, or uses the Chromium bundled in the package):
+
+```bash
+cd client/e2e && npm ci && cd .. && npm run build
+node e2e/run.mjs                 # every suite
+node e2e/run.mjs back-button     # one
+```
+
+CI runs all of the above on every pull request, one job per browser suite
+(`.github/workflows/ci.yml`). More in [docs/CLIENT.md](docs/CLIENT.md#testing).
 
 ## Deploy
 
-Cloudflare (site): [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). One Worker.
-Hugging Face (API): [docs/DEPLOY-HF.md](docs/DEPLOY-HF.md). One Space.
+* The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). One Worker.
+* The API, on Hugging Face: [docs/DEPLOY-HF.md](docs/DEPLOY-HF.md). One Space.
 
-`.github/workflows/deploy-huggingface.yml` force-syncs `server/` to the Space on
-every push to `main`. The Space is a mirror of `server/`, not a second copy of the truth — that's why
-the sync force-pushes.
+`.github/workflows/deploy-huggingface.yml` syncs `server/` to the Space on every push
+to `main`. The Space mirrors `server/`; it is not a second copy of the truth.
+
+`.github/workflows/deploy-cloudflare.yml` deploys the app from GitHub Actions once the two
+Cloudflare secrets are set, so a deploy's log and its live check are visible next to the
+code. It is the alternative to Cloudflare's dashboard build, not an addition: see
+[docs/DEPLOY-CF.md](docs/DEPLOY-CF.md#if-every-dashboard-build-fails-instantly).
 
 ## Layout
 
 ```
-client/src/pages        server-rendered routes (track, artist, genre, charts, search, library)
-client/src/islands      React islands: player, queue, lyrics, infinite lists, "Picked for you"
-client/src/lib          api client, server api, cache policy, genre mapping, pagination
-client/src/middleware   edge cache for public pages and catalogue reads
-server/src/api          FastAPI routers (catalog, media, system)
-server/src/services     SoundCloud client, ffmpeg cache, lyrics, recognition
-docs/                   decisions, deploy guides, research notes
-.claude/skills/unslop   the writing skill used for this repo's prose (see docs/UNSLOP.md)
+client/src/app          shell, router, navigation, scroll restoration
+client/src/modals       modal-route system: URL codec, history structuring, shared shell, every sheet
+client/src/pages        one file per screen, each its own chunk
+client/src/player       mini player, desktop bar, scrubber, transport controls
+client/src/audio        the one audio engine, listening meter, lock-screen bridge
+client/src/stores       player, library, account, toasts, preferences (zustand)
+client/src/data         cached reads, paging, what is kept for the next launch
+client/src/ui           buttons, cards, lists, fields, toasts, pull to refresh
+client/worker           the /api proxy and its cache policy
+client/e2e              real-browser tests
+server/src/api          FastAPI routers
+server/src/services     catalogue merge, recommendations, accounts, artwork, audio, status, lyrics, recognition
+docs/                   architecture, API, decisions, design, deploy guides
+scripts/                anonymity check and its shared word list, Cloudflare clean-up
 ```
-
-## Things that were fixed on purpose
-
-* **Pages opened slowly.** Every navigation ran a fresh SSR pass and four or five
-  upstream calls; when the Space was cold that was seconds per click. Public
-  pages and catalogue reads now go through an edge cache (`src/middleware.ts`),
-  SSR reads are memoised per isolate, and the links people actually click are
-  prefetched on viewport.
-* **Playback carried the old position into a new track.** The audio element kept
-  a pending `loadedmetadata` handler and its old playhead across a track change.
-  Track changes are now a hard reset (`src/lib/player.ts`).
-* **The song list ended.** Charts, genre, artist and search pages paginate with
-  the cursor API and keep loading while you scroll
-  (`src/islands/InfiniteTrackList.tsx`).
-* **"Picked for you".** Built from the local library — likes and history — and
-  ranked server-side (`/api/v1/recommendations`).
-* **Too many Workers.** Preview URLs are off, local preview runs `--local`, and
-  `scripts/cloudflare_workers_cleanup.sh` removes duplicates you already have.
-  Details in [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md).
 
 ## Writing conventions
 
-Prose in this repo is written with [unslop](https://github.com/MohamedAbdallah-14/unslop).
-The skill is vendored at `.claude/skills/unslop/`; `docs/UNSLOP.md` says how to run
-it and when not to.
+Prose in this repo goes through [unslop](https://github.com/MohamedAbdallah-14/unslop).
+The skill is vendored at `.claude/skills/unslop/`; `docs/UNSLOP.md` says how to run it
+and when not to.
+
+## Names of services
+
+The services behind the catalogue, artwork, lyrics and recognition are never named in
+the product: not in the UI, the page source, the API responses or headers, the logs, or
+these docs. `scripts/check_anonymity.py` enforces it in CI. The one place that may name
+the two libraries the server depends on is `server/src/core/libraries.py`.
 
 ## Legal
 
-Auralis streams audio that artists publish publicly on SoundCloud. Nothing is
-stored permanently, every track page links back to the original upload, and the
-stream is for personal listening. Takedowns go through the DMCA page; rights
-holders can block a track or an artist with `server/blocklist.json`.
+Auralis streams audio that is published publicly. Nothing is kept permanently beyond a
+temporary playback cache, and streams are for personal listening. Takedown requests go
+through the copyright page in the app; rights holders can block a track or an artist
+with `server/blocklist.json`.
