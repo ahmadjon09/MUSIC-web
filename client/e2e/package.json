@@ -4,10 +4,12 @@
   "type": "module",
   "description": "Real-browser checks for the Auralis web app. Kept apart from the app so building and deploying it never downloads a browser.",
   "scripts": {
-    "test": "node --test --test-concurrency=1 --test-timeout=120000 ./*.test.mjs"
+    "test": "node run.mjs",
+    "test:suites": "node --test --test-concurrency=1 --test-timeout=2400000 ./*.test.mjs"
   },
   "dependencies": {
     "@sparticuz/chromium": "153.0.0",
+    "axe-core": "^4.14.0",
     "puppeteer-core": "25.17.0"
   }
 }

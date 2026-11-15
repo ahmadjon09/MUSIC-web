@@ -15,15 +15,19 @@ export const VIEWPORTS = {
 const SYSTEM = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean);
 
 /**
- * A Chrome to drive: the one named by CHROME_PATH, a system Chrome (CI runners have
- * one), or, in a bare sandbox, the Chromium bundled in @sparticuz/chromium.
+ * A Chrome to drive: the one named by CHROME_PATH, a system Chrome (CI runners have one), or,
+ * in a bare sandbox, the Chromium bundled in @sparticuz/chromium.
+ *
+ * The two are launched differently. A full Chrome has its own headless mode (`headless: true`).
+ * The bundled build *is* a headless shell, and asking a full Chrome for `'shell'` fails outright
+ * (Chrome 132 and later no longer contain the old headless mode), so the mode follows the binary.
  */
 async function findChrome() {
   const system = SYSTEM.find((path) => existsSync(path));
-  if (system) return { executablePath: system, args: [] };
+  if (system) return { executablePath: system, args: [], headless: true };
   process.env.AWS_EXECUTION_ENV ||= 'AWS_Lambda_nodejs22.x'; // makes the bundled package unpack its libraries
   const { default: chromium } = await import('@sparticuz/chromium');
-  return { executablePath: await chromium.executablePath(), args: chromium.args };
+  return { executablePath: await chromium.executablePath(), args: chromium.args, headless: 'shell' };
 }
 
 export async function launch(viewport = VIEWPORTS['390x844']) {
@@ -31,14 +35,23 @@ export async function launch(viewport = VIEWPORTS['390x844']) {
   const browser = await puppeteer.launch({
     executablePath: chrome.executablePath,
     args: [...chrome.args, '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
-    headless: 'shell',
+    headless: chrome.headless,
     defaultViewport: viewport,
   });
   return browser;
 }
 
+/**
+ * A fresh page on a wiped origin: storage, caches, tokens and service workers left by an
+ * earlier test are cleared first, so every test starts as a first-time visitor. (A separate
+ * browser context would do the same, but the bundled Chromium runs single-process, which
+ * cannot make one.)
+ */
 export async function newPage(browser, { theme = 'dark', viewport } = {}) {
   const page = await browser.newPage();
+  const cdp = await page.createCDPSession();
+  await cdp.send('Storage.clearDataForOrigin', { origin: new URL(BASE).origin, storageTypes: 'all' }).catch(() => undefined);
+  await cdp.detach().catch(() => undefined);
   if (viewport) await page.setViewport(viewport);
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'no-preference' }]);
   const problems = [];

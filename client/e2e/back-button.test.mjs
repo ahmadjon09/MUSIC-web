@@ -7,9 +7,10 @@
  * in history. Refresh and shared links bring the same screen back.
  */
 import assert from 'node:assert/strict';
-import { after, before, describe, it } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { after, before, describe, it } from './test.mjs';
 import { launch, newPage, VIEWPORTS } from './launch.mjs';
-import { back, centre, forward, sleep, settle, startPlaying, state, swipeDown, visit, waitModals, BASE } from './helpers.mjs';
+import { back, centre, fixtures, forward, seed, sleep, settle, startPlaying, state, swipeDown, visit, waitModals, BASE } from './helpers.mjs';
 
 let browser;
 before(async () => (browser = await launch(VIEWPORTS['390x844'])));
@@ -34,36 +35,58 @@ const clickText = async (page, selector, text) => {
 
 /** Each modal: where it lives, what the listener taps to open it, and what it is called. */
 const MODALS = [
-  { name: 'full-screen player', label: 'Now playing', path: '/', play: true, trigger: 'button[aria-label^="Open player"]', open: (p) => click(p, 'button[aria-label^="Open player"]') },
-  { name: 'queue', label: 'Play queue', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label="Queue"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label="Queue"]`) },
-  { name: 'lyrics', label: 'Lyrics', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label="Lyrics"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label="Lyrics"]`) },
-  { name: 'playback speed', label: 'Playback speed', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label^="Playback speed"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label^="Playback speed"]`) },
-  { name: 'cover viewer', label: 'Cover', path: '/', play: true, opener: 'player', trigger: 'button[aria-label="View cover full size"]', open: (p) => click(p, 'button[aria-label="View cover full size"]') },
-  { name: 'track options', label: 'Track options', path: '/search?q=lofi', trigger: 'button[aria-label^="More options for"]', open: (p) => click(p, 'button[aria-label^="More options for"]') },
-  { name: 'add to playlist', label: 'Add to playlist', path: '/search?q=lofi', trigger: 'button[aria-label^="More options for"]', open: async (p) => { await click(p, 'button[aria-label^="More options for"]'); await waitModals(p, 1); await clickText(p, `${dialog('Track options')} [role=menuitem]`, 'Add to a playlist'); } },
-  { name: 'share', label: 'Share', path: '/search?q=lofi', trigger: 'button[aria-label^="More options for"]', open: async (p) => { await click(p, 'button[aria-label^="More options for"]'); await waitModals(p, 1); await clickText(p, `${dialog('Track options')} [role=menuitem]`, 'Share'); } },
-  { name: 'new playlist', label: 'New playlist', path: '/library', trigger: 'button[aria-label="New playlist"]', open: (p) => click(p, 'button[aria-label="New playlist"]') },
-  { name: 'search overlay', label: 'Search', path: '/', trigger: 'button[aria-label="Search"]', open: (p) => click(p, 'main button[aria-label="Search"]') },
-  { name: 'sign in', label: 'Account', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Sign in') },
-  { name: 'appearance', label: 'Appearance', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Appearance') },
-  { name: 'install', label: 'Install the app', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Install the app') },
+  { kind: 'player', name: 'full-screen player', label: 'Now playing', path: '/', play: true, trigger: '[data-testid="open-player"]', open: (p) => click(p, '[data-testid="open-player"]') },
+  { kind: 'queue', name: 'queue', label: 'Play queue', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label="Queue"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label="Queue"]`) },
+  { kind: 'lyrics', name: 'lyrics', label: 'Lyrics', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label="Lyrics"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label="Lyrics"]`) },
+  { kind: 'speed', name: 'playback speed', label: 'Playback speed', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label^="Playback speed"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label^="Playback speed"]`) },
+  { kind: 'image', name: 'cover viewer', label: 'Cover', path: '/', play: true, opener: 'player', trigger: 'button[aria-label="View cover full size"]', open: (p) => click(p, 'button[aria-label="View cover full size"]') },
+  { kind: 'track', name: 'track options', label: 'Track options', path: '/search?q=lofi', trigger: 'button[aria-label^="More options for"]', open: (p) => click(p, 'button[aria-label^="More options for"]') },
+  { kind: 'add', name: 'add to playlist', label: 'Add to playlist', path: '/search?q=lofi', trigger: 'button[aria-label^="More options for"]', open: async (p) => { await click(p, 'button[aria-label^="More options for"]'); await waitModals(p, 1); await clickText(p, `${dialog('Track options')} [role=menuitem]`, 'Add to a playlist'); } },
+  { kind: 'share', name: 'share', label: 'Share', path: '/search?q=lofi', trigger: 'button[aria-label^="More options for"]', open: async (p) => { await click(p, 'button[aria-label^="More options for"]'); await waitModals(p, 1); await clickText(p, `${dialog('Track options')} [role=menuitem]`, 'Share'); } },
+  { kind: 'new-playlist', name: 'new playlist', label: 'New playlist', path: '/library', trigger: 'button[aria-label="New playlist"]', open: (p) => click(p, 'button[aria-label="New playlist"]') },
+  { kind: 'search', name: 'search overlay', label: 'Search', path: '/', trigger: 'button[aria-label="Search"]', open: (p) => click(p, 'main button[aria-label="Search"]') },
+  { kind: 'auth', name: 'sign in', label: 'Account', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Sign in') },
+  { kind: 'theme', name: 'appearance', label: 'Appearance', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Appearance') },
+  { kind: 'install', name: 'install', label: 'Install the app', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Install the app') },
+  // Needs a library with likes and local playlists in it.
+  { kind: 'sort', name: 'sort order', label: 'Sort order', path: '/library?tab=likes', seeded: true, trigger: 'button[aria-label=\"Sort likes\"]', open: (p) => click(p, 'button[aria-label=\"Sort likes\"]') },
+  { kind: 'rename', name: 'rename playlist', label: 'Rename playlist', path: '/playlist/pl_demo', seeded: true, trigger: 'button[aria-label=\"Rename playlist\"]', open: (p) => click(p, 'button[aria-label=\"Rename playlist\"]') },
+  { kind: 'confirm', name: 'confirm: delete a playlist', label: 'Confirm', path: '/playlist/pl_demo', seeded: true, trigger: 'button[aria-label=\"Delete playlist\"]', open: (p) => click(p, 'button[aria-label=\"Delete playlist\"]') },
+  { kind: 'confirm', name: 'confirm: remove the library from this device', label: 'Confirm', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Remove library from this device') },
 ];
+
+/** Every kind the app defines, read from the source of truth, so a new modal cannot ship untested. */
+const DEFINED_KINDS = (() => {
+  const source = readFileSync(new URL('../src/modals/codec.ts', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('const SPECS = {'), source.indexOf('export type ModalKind'));
+  return [...body.matchAll(/^ {2}'?([a-z][a-z-]*)'?: \{/gm)].map((m) => m[1]);
+})();
 
 async function arrange(page, spec) {
   if (spec.play) await startPlaying(page);
   await visit(page, spec.path);
   if (spec.play) await page.waitForSelector('[role="group"][aria-label="Now playing"]', { timeout: 8000 }).catch(() => undefined);
   if (spec.opener === 'player') {
-    await click(page, 'button[aria-label^="Open player"]');
+    await click(page, '[data-testid="open-player"]');
     await waitModals(page, 1);
   }
 }
 
 describe('every modal is a history entry', () => {
+  it('covers every kind of modal the app defines', () => {
+    assert.ok(DEFINED_KINDS.length >= 16, `could not read the modal kinds from codec.ts (${DEFINED_KINDS.join(', ')})`);
+    const tested = new Set(MODALS.map((m) => m.kind));
+    const missing = DEFINED_KINDS.filter((kind) => !tested.has(kind));
+    assert.deepEqual(missing, [], `modal kinds with no Back-button test: ${missing.join(', ')}`);
+    const unknown = [...tested].filter((kind) => !DEFINED_KINDS.includes(kind));
+    assert.deepEqual(unknown, [], `tests for modal kinds that no longer exist: ${unknown.join(', ')}`);
+  });
+
   for (const spec of MODALS) {
     it(`${spec.name}: Back closes it, stays on the page, and never leaves the app`, async () => {
       const { page, problems, done } = await fresh();
       try {
+        if (spec.seeded) await seed(page, await fixtures(), { queue: false });
         if (spec.play) {
           // The player needs something playing; come back to the starting page by a normal in-app visit.
           await startPlaying(page);
@@ -73,7 +96,7 @@ describe('every modal is a history entry', () => {
           await visit(page, spec.path);
         }
         if (spec.opener === 'player') {
-          await click(page, 'button[aria-label^="Open player"]');
+          await click(page, '[data-testid="open-player"]');
           await waitModals(page, 1);
         }
         const before = await state(page);
@@ -228,7 +251,7 @@ describe('every way of closing leaves history clean', () => {
       await visit(page, '/');
       await page.waitForSelector('[role="group"][aria-label="Now playing"]');
       const before = await state(page);
-      await click(page, 'button[aria-label^="Open player"]');
+      await click(page, '[data-testid="open-player"]');
       await waitModals(page, 1);
       const handle = await centre(page, `${dialog('Now playing')} header`);
       await swipeDown(page, handle.x + 60, handle.y, 420);
@@ -246,7 +269,7 @@ describe('stacked modals close one at a time, in reverse order', () => {
       await startPlaying(page);
       await visit(page, '/');
       const start = await state(page);
-      await click(page, 'button[aria-label^="Open player"]');
+      await click(page, '[data-testid="open-player"]');
       await waitModals(page, 1);
       await click(page, `${dialog('Now playing')} button[aria-label="Queue"]`);
       await waitModals(page, 2);
@@ -270,7 +293,7 @@ describe('stacked modals close one at a time, in reverse order', () => {
     try {
       await startPlaying(page);
       await visit(page, '/');
-      await click(page, 'button[aria-label^="Open player"]');
+      await click(page, '[data-testid="open-player"]');
       await waitModals(page, 1);
       await click(page, `${dialog('Now playing')} button[aria-label^="Playback speed"]`);
       await waitModals(page, 2);
@@ -470,7 +493,7 @@ describe('state survives moving around', () => {
     const { page, done } = await fresh();
     try {
       await visit(page, '/charts');
-      await page.waitForSelector('button[aria-label^="Play "]');
+      await page.waitForSelector('[data-testid="play-row"]');
       await page.evaluate(() => (document.getElementById('main').scrollTop = 520));
       await sleep(250);
       const scrolled = await page.evaluate(() => document.getElementById('main').scrollTop);
@@ -510,7 +533,7 @@ describe('state survives moving around', () => {
         await click(page, `nav.tabbar a[href="${tab}"]`);
         await sleep(200);
       }
-      await click(page, 'button[aria-label^="Open player"]');
+      await click(page, '[data-testid="open-player"]');
       await waitModals(page, 1);
       await back(page);
       await sleep(900);
@@ -528,10 +551,10 @@ describe('scrolling while a modal is open', () => {
     const { page, done } = await fresh();
     try {
       await visit(page, '/charts');
-      await page.waitForSelector('button[aria-label^="Play "]');
-      await page.click('button[aria-label^="Play "]'); // queues the whole chart
+      await page.waitForSelector('[data-testid="play-row"]');
+      await page.click('[data-testid="play-row"]'); // queues the whole chart
       await page.waitForSelector('[role="group"][aria-label="Now playing"]');
-      await click(page, 'button[aria-label^="Open player"]');
+      await click(page, '[data-testid="open-player"]');
       await waitModals(page, 1);
       await click(page, `${dialog('Now playing')} button[aria-label="Queue"]`);
       await waitModals(page, 2);
