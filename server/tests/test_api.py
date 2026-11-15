@@ -2,7 +2,7 @@
 
 The service singletons are replaced with fakes, so these tests assert routing,
 validation, auth, error shapes and the Range/stream contract without touching
-SoundCloud.
+any upstream.
 """
 
 from __future__ import annotations
@@ -21,11 +21,18 @@ os.environ.setdefault("LOG_JSON", "false")
 os.environ.setdefault("AUDIO_CACHE_DIR", "/tmp/auralis-api-test-cache")
 os.environ.setdefault("ENFORCE_ORIGIN", "false")
 
-from src.api import deps, routes_catalog, routes_media, routes_system  # noqa: E402
+from src.api import deps, routes_account, routes_art, routes_catalog, routes_media, routes_system  # noqa: E402
 from src.core.config import Settings  # noqa: E402
+from src.core.db import Database  # noqa: E402
 from src.core.errors import register_error_handlers  # noqa: E402
+from src.services.accounts import AccountService  # noqa: E402
+from src.services.artwork import ArtworkService  # noqa: E402
 from src.services.audio import AudioEntry  # noqa: E402
-from src.services.soundcloud import encode_cursor  # noqa: E402
+from src.services.catalog.catalog import Catalog, encode_search_cursor  # noqa: E402
+from src.services.catalog.directory import TrackDirectory  # noqa: E402
+from src.services.catalog.recommend import Recommender  # noqa: E402
+from src.services.status_store import StatusStore  # noqa: E402
+from src.services.discovery import encode_cursor  # noqa: E402
 
 
 def fake_track(track_id: str = "111", **overrides: Any) -> dict[str, Any]:
@@ -46,7 +53,7 @@ def fake_track(track_id: str = "111", **overrides: Any) -> dict[str, Any]:
         "display_date": None,
         "description": "",
         "tags": [],
-        "permalink_url": "https://soundcloud.com/tester/track",
+        "permalink_url": "",
         "license": "all-rights-reserved",
         "label": None,
         "isrc": None,
@@ -57,7 +64,7 @@ def fake_track(track_id: str = "111", **overrides: Any) -> dict[str, Any]:
     return {**base, **overrides}
 
 
-class FakeSoundCloud:
+class FakeDiscovery:
     def __init__(self) -> None:
         self.track = fake_track()
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
@@ -75,7 +82,7 @@ class FakeSoundCloud:
                     "banner_url": None, "bio": "hi", "followers_count": 10, "followings_count": 2,
                     "track_count": 3, "playlist_count": 0, "likes_count": 1, "reposts_count": 0,
                     "verified": True, "city": None, "country_code": None,
-                    "created_at": "2020-01-01T00:00:00Z", "permalink_url": "https://soundcloud.com/tester",
+                    "created_at": "2020-01-01T00:00:00Z", "permalink_url": "",
                 }
             ],
             None,
@@ -209,7 +216,6 @@ class FakeRecognizer:
                 "artist": "Identified Artist",
                 "cover_url": "https://example/c.jpg",
                 "background_url": None,
-                "shazam_url": "https://shazam/track",
                 "key": "123",
                 "album": "Album",
                 "released": "2020",
@@ -226,22 +232,29 @@ def client() -> TestClient:
         enforce_origin=False,
         require_session=True,
         audio_cache_dir="/tmp/auralis-api-test-cache",
+        data_dir="/tmp/auralis-api-test-data",
         stream_token_ttl_seconds=600,
         rate_recognize=100,
         rate_search=1000,
         rate_stream=1000,
         rate_ip=10000,
         rate_session=10000,
+        rate_auth=1000,
+        auth_lockout_failures=4,
     )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     register_error_handlers(app)
-    app.include_router(routes_system.router, prefix="/api/v1")
-    app.include_router(routes_catalog.router, prefix="/api/v1")
-    app.include_router(routes_media.router, prefix="/api/v1")
+    for router in (routes_system, routes_catalog, routes_media, routes_art, routes_account):
+        app.include_router(router.router, prefix="/api/v1")
 
+    db = Database(":memory:")
+    directory = TrackDirectory(db)
+    discovery = FakeDiscovery()
+    catalog = Catalog(cfg, discovery=discovery, primary=None, directory=directory)  # type: ignore[arg-type]
+    accounts = AccountService(db, cfg)
     services = deps.Services(
         settings=cfg,
-        soundcloud=FakeSoundCloud(),  # type: ignore[arg-type]
+        discovery=discovery,  # type: ignore[arg-type]
         audio=FakeAudio(),  # type: ignore[arg-type]
         lyrics=FakeLyrics(),  # type: ignore[arg-type]
         recognizer=FakeRecognizer(),  # type: ignore[arg-type]
@@ -254,6 +267,14 @@ def client() -> TestClient:
         byte_budget=deps.ByteBudget(10**9),
         stream_concurrency=deps.ConcurrencyGuard(8),
         started_at=time.time(),
+        db=db,
+        directory=directory,
+        catalog=catalog,
+        recommender=Recommender(catalog, accounts),
+        artwork=ArtworkService(cfg, directory, root="/tmp/auralis-api-test-art", guard=None),
+        accounts=accounts,
+        auth_limiter=deps.TokenBucketLimiter(1000),
+        status=StatusStore(db, cfg),
     )
     app.state.services = services
     return TestClient(app)
@@ -277,7 +298,7 @@ class TestSessionAndHealth:
         assert response.status_code == 200
         body = response.json()
         assert body["status"] in ("ok", "degraded")
-        assert "ytdlp_version" in body
+        assert "engine_version" in body
 
     def test_metrics_requires_token(self, client: TestClient) -> None:
         assert client.get("/api/v1/internal/metrics").status_code == 401
@@ -302,7 +323,7 @@ class TestCatalog:
         body = response.json()
         assert len(body["items"]) == 3
         assert body["items"][0]["id"] == "1000"
-        assert body["next_cursor"] == encode_cursor(3)
+        assert body["next_cursor"] == encode_search_cursor(0, 3)
 
     def test_search_validation(self, client: TestClient, auth: dict[str, str]) -> None:
         assert client.get("/api/v1/search?q=lofi&type=bogus", headers=auth).status_code == 400
@@ -452,7 +473,7 @@ class TestDiagnostics:
 
     def test_health_reports_upstream_state(self, client: TestClient) -> None:
         body = client.get("/api/v1/healthz").json()
-        assert "soundcloud" in body["upstream"]
+        assert "catalogue" in body["upstream"]
 
     def test_catalog_diagnostics_reports_each_upstream_path(
         self, client: TestClient, auth: dict[str, str]
@@ -460,7 +481,7 @@ class TestDiagnostics:
         response = client.get("/api/v1/diagnostics/catalog", headers=auth)
         assert response.status_code == 200
         body = response.json()
-        assert set(body["checks"]) == {"client_id", "charts", "search"}
+        assert set(body["checks"]) == {"discovery_key", "discovery_chart", "discovery_search"}
         assert all("ok" in check for check in body["checks"].values())
         assert isinstance(body["verdict"], str)
 
@@ -468,16 +489,19 @@ class TestDiagnostics:
         self, client: TestClient, auth: dict[str, str]
     ) -> None:
         services = client.app.state.services
-        soundcloud = services.soundcloud
+        discovery = services.discovery
 
         async def broken(*_args: Any, **_kwargs: Any):
             raise RuntimeError("upstream exploded")
 
-        soundcloud.chart_trending = broken  # type: ignore[assignment]
+        discovery.chart_trending = broken  # type: ignore[assignment]
         try:
             body = client.get("/api/v1/diagnostics/catalog", headers=auth).json()
         finally:
-            del soundcloud.chart_trending
+            del discovery.chart_trending
         assert body["ok"] is False
-        assert body["checks"]["charts"]["ok"] is False
-        assert "upstream exploded" in body["checks"]["charts"]["error"]
+        assert body["checks"]["discovery_chart"]["ok"] is False
+        # A failed probe reports a short code; the exception text (which can carry
+        # upstream addresses) never leaves the process.
+        assert body["checks"]["discovery_chart"]["code"] == "failed"
+        assert "upstream exploded" not in str(body)

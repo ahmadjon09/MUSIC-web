@@ -28,9 +28,9 @@ from typing import Any, AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import ORJSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
-from src.api import routes_catalog, routes_media, routes_system
+from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_system
 from src.core.config import get_settings
 from src.core.cors import CorsMiddleware
 from src.core.errors import register_error_handlers
@@ -43,7 +43,9 @@ from src.core.process_control import (
     quiesce_queue,
     verify_bound,
 )
-from src.services.maintenance import YtDlpKeeper
+from src.services.maintenance import ExtractorKeeper
+from src.services.probes import build_probes
+from src.services.status_store import ProbeRunner
 
 settings = get_settings()
 configure_logging(json_output=settings.log_json)
@@ -65,21 +67,43 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     services = Services.create(get_settings())
     application.state.services = services
 
-    keeper = YtDlpKeeper(services.settings)
+    keeper = ExtractorKeeper(services.settings)
     application.state.keeper = keeper
     keeper.start()
 
-    # Warm the SoundCloud client_id in the background: the first yt-dlp bootstrap
-    # costs ~2 s and should not land on a user's first search.
+    # Warm the catalogue in the background: the first key bootstrap costs ~2 s and
+    # the first chart and listing fetches should not land on a user's first search.
     async def _warm() -> None:
         try:
-            await services.soundcloud.client_id()
-            await services.soundcloud.chart_trending(limit=10)
-            log.info("upstream warmed")
+            await services.discovery.client_id()
+            await services.discovery.chart_trending(limit=10)
+            if services.catalog is not None:
+                await services.catalog.chart(limit=20)
+            log.info("catalogue warmed")
         except Exception as exc:  # noqa: BLE001 - warm-up is best effort
-            log.info("upstream warm-up skipped", extra={"extra_fields": {"err": str(exc)[:120]}})
+            log.info("catalogue warm-up skipped", extra={"extra_fields": {"why": type(exc).__name__}})
 
     application.state.warm_task = asyncio.create_task(_warm())
+
+    # Uptime monitoring runs inside the process, so a restart leaves a hole in the
+    # samples; ``StatusStore.book_gap`` decides how that hole is booked.
+    if services.settings.status_enabled and services.status is not None:
+        port = int(os.environ.get("PORT", services.settings.port))
+        services.probes = ProbeRunner(services.status, build_probes(services, port))
+        services.probes.start()
+
+    async def _housekeeping() -> None:
+        while True:
+            await asyncio.sleep(3600)
+            try:
+                if services.accounts is not None:
+                    await services.accounts.prune()
+                if services.artwork is not None:
+                    await asyncio.to_thread(services.artwork.prune)
+            except Exception:  # noqa: BLE001
+                log.exception("housekeeping failed")
+
+    application.state.housekeeping_task = asyncio.create_task(_housekeeping())
 
     # Gradio's queue polls every 1 ms even with nothing queued (~5 % of a core).
     # This shell has no queued events, so the loops are parked once the mount has
@@ -129,10 +153,19 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        application.state.housekeeping_task.cancel()
+        if services.probes is not None:
+            await services.probes.stop()
         await keeper.stop()
         await services.audio.shutdown()
-        await services.soundcloud.close()
+        await services.discovery.close()
+        if services.primary is not None:
+            await services.primary.close()
+        if services.artwork is not None:
+            await services.artwork.close()
         await services.lyrics.close()
+        if services.db is not None:
+            services.db.close()
 
 
 def create_app() -> FastAPI:
@@ -142,7 +175,7 @@ def create_app() -> FastAPI:
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        default_response_class=ORJSONResponse,
+        default_response_class=JSONResponse,
         lifespan=lifespan,
     )
 
@@ -158,6 +191,8 @@ def create_app() -> FastAPI:
     app.include_router(routes_system.router, prefix="/api/v1", tags=["system"])
     app.include_router(routes_catalog.router, prefix="/api/v1", tags=["catalog"])
     app.include_router(routes_media.router, prefix="/api/v1", tags=["media"])
+    app.include_router(routes_art.router, prefix="/api/v1", tags=["art"])
+    app.include_router(routes_account.router, prefix="/api/v1", tags=["account"])
 
     @app.get("/robots.txt", include_in_schema=False)
     async def robots() -> PlainTextResponse:
@@ -229,6 +264,7 @@ if __name__ == "__main__":
     # leftover process from an earlier run), move up rather than contending, and
     # point Gradio's config at the port actually bound.
     port = pick_port(int(os.environ.get("PORT", settings.port)))
+    os.environ["PORT"] = str(port)  # the status probes call this port back
     if _GRADIO_BLOCKS is not None:
         normalize_advertised_port(_GRADIO_BLOCKS, port)
     # ZeroGPU: Blocks.launch() is never called in this process (uvicorn

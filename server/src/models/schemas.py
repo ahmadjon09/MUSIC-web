@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ArtistRef(BaseModel):
@@ -145,7 +145,6 @@ class RecognitionResult(BaseModel):
     artist: str | None = None
     cover_url: str | None = None
     background_url: str | None = None
-    shazam_url: str | None = None
     key: str | None = None
     album: str | None = None
     released: str | None = None
@@ -153,17 +152,94 @@ class RecognitionResult(BaseModel):
 
 
 class RecognitionResponse(BaseModel):
+    """A recognised clip: the identified song, the best playable match for it, and
+    at least five more relevant tracks to show beneath it."""
+
     matched: bool
     elapsed_ms: int = 0
     result: RecognitionResult | None = None
-    soundcloud_matches: list[Track] = Field(default_factory=list)
+    primary: Track | None = None
+    matches: list[Track] = Field(default_factory=list)
 
 
 class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
     environment: str
-    ytdlp_version: str
+    engine_version: str
     uptime_seconds: float
     audio_cache: dict[str, object]
     upstream: dict[str, object] = Field(default_factory=dict)
+
+
+class PasswordConfirm(BaseModel):
+    """Re-enter the password to do something that cannot be undone (delete the account)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(min_length=1, max_length=256)
+
+
+class Credentials(BaseModel):
+    """Email and password: the only way in. No phone number, no social sign-in.
+
+    Unknown fields are rejected rather than ignored, so nothing else can be
+    smuggled into an account (a ``phone`` or ``provider`` key is a 400)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=128)
+
+
+class AccountUser(BaseModel):
+    id: str
+    email: str
+    display_name: str
+    avatar_url: str
+    created_at: int
+
+
+class AuthResponse(BaseModel):
+    token: str
+    expires_at: int
+    user: AccountUser
+
+
+class LibraryStats(BaseModel):
+    plays: int = 0
+    listened_minutes: int = 0
+    likes: int = 0
+
+
+class LibraryEntry(BaseModel):
+    id: str
+    at: int
+    listened_ms: int = 0
+
+
+class SearchTerm(BaseModel):
+    q: str
+    count: int = 1
+
+
+class AccountLibrary(BaseModel):
+    likes: list[LibraryEntry] = Field(default_factory=list)
+    history: list[LibraryEntry] = Field(default_factory=list)
+    searches: list[SearchTerm] = Field(default_factory=list)
+    stats: LibraryStats = Field(default_factory=LibraryStats)
+
+
+class MeResponse(BaseModel):
+    user: AccountUser
+    library: AccountLibrary
+
+
+class EventBatch(BaseModel):
+    events: list[dict] = Field(default_factory=list, max_length=100)
+
+
+class SyncSnapshot(BaseModel):
+    likes: list[dict] = Field(default_factory=list, max_length=2000)
+    history: list[dict] = Field(default_factory=list, max_length=500)
+    searches: list[str] = Field(default_factory=list, max_length=100)

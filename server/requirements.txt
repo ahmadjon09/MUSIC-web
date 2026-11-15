@@ -1,4 +1,5 @@
-# Auralis server — pinned to the versions verified on 2026-11-07 (docs/RESEARCH.md)
+# Auralis server — exact pins. CI installs exactly these on Python 3.13 and runs the whole
+# suite against them.
 #
 # pydantic is capped by the Space builder, not by taste: Hugging Face installs
 # gradio[oauth,mcp]==<sdk_version> alongside this file, and gradio 6.31.0's
@@ -16,4 +17,5 @@ mutagen==1.48.1
 shazamio==0.9.0
 yt-dlp==2026.10.26
 cachetools==8.0.0
+selectolax==1.0.2
 python-multipart==0.0.20

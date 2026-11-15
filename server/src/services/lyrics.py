@@ -1,8 +1,8 @@
-"""Lyrics pipeline: embedded ID3 first, then LRCLIB, with long-lived caching.
+"""Lyrics pipeline: embedded ID3 first, then an online lyrics library, with long-lived caching.
 
 Order matters — embedded tags are free (we already have the first bytes of the
 audio) and are the only source that can be perfectly in sync with the file being
-streamed. LRCLIB is the fallback, and a negative result is cached too so a track
+streamed. The online library is the fallback, and a negative result is cached too so a track
 without lyrics is not re-queried on every page view.
 """
 
@@ -19,10 +19,11 @@ from typing import Any
 import httpx
 
 from ..core.config import Settings, get_settings
+from ..core.logging import safe_reason
 
 log = logging.getLogger("auralis.lyrics")
 
-# Noise that breaks LRCLIB matching in SoundCloud titles.
+# Noise in upload titles that breaks lyric matching.
 _NOISE_PATTERNS = [
     r"\((?:official|lyrics?|music|hd|hq|audio|video|visuali[sz]er)[^)]*\)",
     r"\[(?:official|lyrics?|music|hd|hq|audio|video|visuali[sz]er|free download|out now)[^\]]*\]",
@@ -52,7 +53,7 @@ class LyricsService:
         if self._client is None or self._client.is_closed:
             self._client = httpx.AsyncClient(
                 timeout=httpx.Timeout(10.0, connect=5.0),
-                headers={"User-Agent": self.settings.lrclib_user_agent, "Accept": "application/json"},
+                headers={"User-Agent": self.settings.lyrics_user_agent, "Accept": "application/json"},
             )
         return self._client
 
@@ -75,7 +76,7 @@ class LyricsService:
 
     @staticmethod
     def split_artist(title: str, artist: str) -> tuple[str, str]:
-        """SoundCloud titles are often "Artist - Title"; recover the real pair."""
+        """Upload titles are often "Artist - Title"; recover the real pair."""
         artist = (artist or "").strip()
         title = (title or "").strip()
         parts = _SEPARATORS.split(title, maxsplit=1)
@@ -106,9 +107,9 @@ class LyricsService:
             result = embedded
         else:
             try:
-                remote = await self._from_lrclib(title=title, artist=artist, duration_ms=duration_ms)
+                remote = await self._from_library(title=title, artist=artist, duration_ms=duration_ms)
             except (httpx.HTTPError, ValueError) as exc:
-                log.warning("lrclib failed", extra={"extra_fields": {"track": track_id, "err": str(exc)[:120]}})
+                log.warning("lyrics lookup failed", extra={"extra_fields": {"track": track_id, "err": safe_reason(exc)}})
                 remote = None
             if remote is not None:
                 result = remote
@@ -168,7 +169,7 @@ class LyricsService:
                     lines.append({"t": round(max(0.0, seconds), 2), "text": str(text).strip()})
         return lines
 
-    async def _from_lrclib(self, *, title: str, artist: str, duration_ms: int) -> dict[str, Any] | None:
+    async def _from_library(self, *, title: str, artist: str, duration_ms: int) -> dict[str, Any] | None:
         guess_artist, guess_title = self.split_artist(title, artist)
         clean_title = self.clean_title(guess_title)
         queries = [
@@ -180,7 +181,7 @@ class LyricsService:
         best_score = -1.0
         for params in queries:
             try:
-                response = await client.get(f"{self.settings.lrclib_base}/api/search", params=params)
+                response = await client.get(f"{self.settings.lyrics_api_base}/api/search", params=params)
                 if response.status_code != 200:
                     continue
                 candidates = response.json()
@@ -196,7 +197,7 @@ class LyricsService:
         if best is None or best_score < 0.45:
             return None
         if best.get("instrumental"):
-            return {"type": "none", "lines": [], "source": "lrclib", "plain": None, "instrumental": True}
+            return {"type": "none", "lines": [], "source": "library", "plain": None, "instrumental": True}
         synced = best.get("syncedLyrics")
         if synced:
             lines = self._parse_lrc(synced)
@@ -204,7 +205,7 @@ class LyricsService:
                 return {
                     "type": "synced",
                     "lines": lines,
-                    "source": "lrclib",
+                    "source": "library",
                     "plain": best.get("plainLyrics"),
                     "instrumental": False,
                 }
@@ -213,7 +214,7 @@ class LyricsService:
             return {
                 "type": "plain",
                 "lines": [{"t": None, "text": line} for line in plain.splitlines() if line.strip()],
-                "source": "lrclib",
+                "source": "library",
                 "plain": plain,
                 "instrumental": False,
             }

@@ -1,0 +1,19 @@
+{
+  "_about": "Names that must not appear in the product, base64-encoded so this file is not itself a mention. Read by scripts/check_anonymity.py and client/e2e/anonymity.test.mjs.",
+  "encoded": [
+    "c291bmRjbG91ZA==",
+    "c25kY2Ru",
+    "ZHlka2k=",
+    "c3VucHJveHk=",
+    "c2hhemFt",
+    "bHJjbGli",
+    "ZGVlemVy",
+    "aXR1bmVz",
+    "eXQtZGxw",
+    "eXRfZGxw",
+    "eXRkbHA=",
+    "bXVzaXhtYXRjaA==",
+    "Z2VuaXVzLmNvbQ==",
+    "YmFuZGNhbXA="
+  ]
+}

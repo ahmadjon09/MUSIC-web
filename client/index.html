@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      viewport-fit=cover lets the app draw under the notch and home indicator (the
+      layout pads itself with env(safe-area-inset-*)); interactive-widget keeps the
+      on-screen keyboard from covering inputs on Android.
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>Auralis — music, everywhere</title>
+    <meta name="description" content="Stream music, identify songs and keep your library in sync. Installable, fast and free of clutter." />
+    <meta name="application-name" content="Auralis" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#12110f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#faf7f2" media="(prefers-color-scheme: light)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Auralis" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta property="og:title" content="Auralis — music, everywhere" />
+    <meta property="og:description" content="Stream music, identify songs and keep your library in sync." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    %API_PRECONNECT%
+    <script>
+      /* Resolve the theme before the first paint so there is never a flash of the
+         wrong palette. Keep this tiny: it blocks rendering, and the build hashes
+         it into the Content-Security-Policy. The same rule lives in src/theme.ts. */
+      (function () {
+        try {
+          var stored = localStorage.getItem('auralis.theme');
+          var choice = stored === 'light' || stored === 'dark' ? stored : 'system';
+          var dark = matchMedia('(prefers-color-scheme: dark)').matches;
+          var theme = choice === 'system' ? (dark ? 'dark' : 'light') : choice;
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.style.colorScheme = theme;
+          if (choice !== 'system') {
+            var color = theme === 'dark' ? '#12110f' : '#faf7f2';
+            document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) {
+              meta.setAttribute('content', color);
+              meta.removeAttribute('media');
+            });
+          }
+        } catch (error) {}
+      })();
+    </script>
+    <style>
+      /* Splash: what is on screen between the first byte and the first render. */
+      html { background: #12110f; }
+      html[data-theme='light'] { background: #faf7f2; }
+      html, body { margin: 0; height: 100%; }
+      #boot {
+        position: fixed; inset: 0; display: grid; place-items: center;
+        background: inherit; color: #e8a33d;
+      }
+      html[data-theme='light'] #boot { color: #8a5200; }
+      #boot svg { width: 72px; height: 72px; animation: boot-pulse 1.4s ease-in-out infinite; }
+      @keyframes boot-pulse { 0%, 100% { opacity: 0.55; transform: scale(0.96); } 50% { opacity: 1; transform: scale(1); } }
+      @media (prefers-reduced-motion: reduce) { #boot svg { animation: none; } }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="boot" role="status" aria-label="Loading Auralis">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M7 15v3M11.5 11v10M16 7v18M20.5 12v8M25 15v3" />
+          </g>
+        </svg>
+      </div>
+    </div>
+    <noscript>Auralis needs JavaScript to play music. Please enable it and reload.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -21,13 +21,13 @@ The script does one job: rewrite a Markdown file.
 cd .claude/skills/unslop-file
 
 # Look first. --diff writes nothing.
-python3 -m scripts --deterministic --diff ../../docs/PLAN.md
+python3 -m scripts --deterministic --diff ../../../docs/DESIGN.md
 
 # Then write it (a FILE.original.md backup lands next to it).
-python3 -m scripts --deterministic ../../docs/PLAN.md
+python3 -m scripts --deterministic ../../../docs/DESIGN.md
 
 # JSON audit of every rule that fired, per file.
-python3 -m scripts --deterministic --report /tmp/audit.json ../../docs/PLAN.md
+python3 -m scripts --deterministic --report /tmp/audit.json ../../../docs/DESIGN.md
 ```
 
 Modes: `subtle`, `balanced` (default), `full`, plus `--no-structural` and
@@ -40,7 +40,7 @@ both a sentence start and a proper noun. Real examples from this repo:
 
 | Before | Deterministic pass | Why it is wrong |
 | --- | --- | --- |
-| `yt-dlp is slow` | `Yt-dlp is slow` | tool name |
+| `ffmpeg is slow` | `Ffmpeg is slow` | tool name |
 | `ffmpeg **7.1.5**` | `Ffmpeg **7.1.5**` | tool name |
 | `` `Playlist` — id, title`` | `` `Playlist`, id, title`` | field separator, not an em-dash tic |
 

@@ -1,7 +1,7 @@
-"""Shazam-style song recognition.
+"""Song recognition by audio fingerprint.
 
-Browser clip (webm/ogg/mp4) → ffmpeg normalise (mono 44.1 kHz m4a) → ShazamIO →
-map the match back onto SoundCloud so the user can play it immediately.
+Browser clip (webm/ogg/mp4) → ffmpeg normalise (mono 44.1 kHz m4a) → fingerprint
+service → map the match back onto the catalogue so the user can play it at once.
 
 Nothing is stored: the upload lives in a temp directory for the duration of the
 request and both the raw and normalised files are removed in ``finally``.
@@ -19,6 +19,8 @@ from typing import Any
 
 from ..core.config import Settings, get_settings
 from ..core.errors import InvalidRequest, UpstreamError
+from ..core.libraries import fingerprint_client
+from ..core.logging import safe_reason
 
 log = logging.getLogger("auralis.recognize")
 
@@ -51,7 +53,7 @@ class Recognizer:
                     raise InvalidRequest("That clip is too long. Keep it under 15 seconds.")
 
                 started = time.perf_counter()
-                match = await self._shazam(prepared)
+                match = await self._fingerprint(prepared)
                 elapsed = time.perf_counter() - started
                 if not match:
                     return {"matched": False, "elapsed_ms": int(elapsed * 1000), "result": None}
@@ -98,18 +100,16 @@ class Recognizer:
         except (TypeError, ValueError):
             return 0.0
 
-    # ------------------------------------------------------------------ shazam
-    async def _shazam(self, path: str) -> dict[str, Any] | None:
+    # ------------------------------------------------------------------ fingerprint
+    async def _fingerprint(self, path: str) -> dict[str, Any] | None:
         def _blocking() -> dict[str, Any] | None:
-            from shazamio import Shazam
-
             async def _inner() -> dict[str, Any] | None:
-                shazam = Shazam()
+                client = fingerprint_client()
                 try:
-                    return await shazam.recognize(path)
+                    return await client.recognize(path)
                 finally:
                     with _suppress_all():
-                        await shazam.close() if hasattr(shazam, "close") else None
+                        await client.close() if hasattr(client, "close") else None
 
             return asyncio.run(_inner())
 
@@ -117,8 +117,8 @@ class Recognizer:
             raw = await asyncio.wait_for(asyncio.to_thread(_blocking), timeout=20.0)
         except TimeoutError as exc:
             raise UpstreamError("Recognition timed out. Try again.") from exc
-        except Exception as exc:  # noqa: BLE001 - Shazam raises heterogeneous errors
-            log.warning("shazam error", extra={"extra_fields": {"err": str(exc)[:200]}})
+        except Exception as exc:  # noqa: BLE001 - the client raises heterogeneous errors
+            log.warning("fingerprint error", extra={"extra_fields": {"err": safe_reason(exc)}})
             raise UpstreamError("Recognition is temporarily unavailable.") from exc
         return _shape(raw)
 
@@ -144,7 +144,6 @@ def _shape(raw: dict[str, Any] | None) -> dict[str, Any] | None:
         "artist": track.get("subtitle"),
         "cover_url": images.get("coverart") or images.get("coverarthq"),
         "background_url": images.get("background"),
-        "shazam_url": track.get("url"),
         "key": track.get("key"),
         "album": metadata.get("Album"),
         "released": metadata.get("Released"),

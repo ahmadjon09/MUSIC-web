@@ -10,7 +10,7 @@ The list is a small JSON file so a notice can be actioned by editing one file:
 
     {"tracks": ["123456"], "artists": ["98765"], "reasons": {"123456": "DMCA 2026-11-07"}}
 
-Entries are strings because SoundCloud ids are integers and comparing them as
+Entries are strings because catalogue ids are integers or opaque tokens and comparing them as
 strings keeps the file human-editable. An artist block applies to every track by
 that artist, which is what a repeat-notice pattern needs.
 """

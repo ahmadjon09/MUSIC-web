@@ -25,3 +25,11 @@ export async function listeningSnapshot<T>(key: string, load: () => Promise<T>, 
   pending.set(key, request);
   return request;
 }
+
+/** Forget every snapshot whose key starts with `prefix` (memory and storage). Picks are personal: sign-in and sign-out clear them. */
+export function clearSnapshots(prefix: string): void {
+  for (const key of [...memory.keys()]) if (key.startsWith(prefix)) memory.delete(key);
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) localStorage.removeItem(key);
+  } catch { /* Storage can be unavailable. */ }
+}

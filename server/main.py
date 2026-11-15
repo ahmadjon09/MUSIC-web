@@ -34,6 +34,7 @@ def main() -> None:
     from src.core.zero_gpu import report_zero_gpu_startup
 
     report_zero_gpu_startup()
+    os.environ["PORT"] = str(PORT)  # the status probes call this port back
     uvicorn.run(
         app,
         host="0.0.0.0",

@@ -2,7 +2,7 @@
 
 Why this shape (see docs/DECISIONS.md D1/D2):
 
-SoundCloud only serves HLS fMP4. Browsers other than Safari cannot play it, and
+The discovery catalogue only serves HLS fMP4. Browsers other than Safari cannot play it, and
 seeking inside an HLS stream through ffmpeg costs seconds per seek. So the first
 listener of a track triggers exactly one ffmpeg remux to MP3, written
 sequentially into ``<id>.part``. Readers stream whatever bytes already exist and
@@ -14,6 +14,11 @@ Verified: a partially written MP3 (>= 512 KB) is decodable by ffprobe and by
 browsers, so first-audio-byte does not wait for the full transcode.
 ``-write_xing 0`` keeps the file header-free, so a half-written file never
 advertises a bogus duration.
+
+Direct files (primary-source tracks) skip ffmpeg: ``ensure_direct`` downloads the
+MP3 into the same ``<id>.part`` grow-file, validates the first bytes, and renames
+it to ``<id>.mp3`` when complete. Readers cannot tell the two paths apart, so Range
+serving, eviction and single-flight are shared.
 
 Invariants:
 
@@ -29,10 +34,13 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import shutil
 import time
 from dataclasses import dataclass, field
-from typing import AsyncIterator
+from typing import Any, AsyncIterator, Callable
+
+import httpx
 
 from ..core.config import Settings, get_settings
 from ..core.errors import Overloaded, UpstreamError
@@ -42,6 +50,20 @@ log = logging.getLogger("auralis.audio")
 
 CHUNK = 64 * 1024
 FRONTIER_POLL = 0.02
+#: Empty reads tolerated at an offset inside the file before a stream gives up (see ``stream_range``).
+MAX_EMPTY_READS = 40
+#: A direct download is refused above this size (an hour-long mix, or not audio at all).
+MAX_DIRECT_BYTES = 90 * 1024 * 1024
+#: Bytes that must be on disk (and look like audio) before a download is announced.
+DIRECT_FIRST_BYTES = 4096
+DIRECT_START_TIMEOUT = 20.0
+_MP3_SYNC = re.compile(rb"\xff[\xe0-\xff]")
+_NOT_AUDIO = ("text/", "application/json", "application/xhtml", "application/xml")
+
+
+def looks_like_mp3(head: bytes) -> bool:
+    """An ID3 tag up front, or an MPEG frame-sync pattern within the first 2 KB."""
+    return head[:3] == b"ID3" or _MP3_SYNC.search(head[:2048]) is not None
 
 
 @dataclass
@@ -58,6 +80,7 @@ class AudioEntry:
     listeners: int = 0
     task: asyncio.Task[None] | None = None
     process: asyncio.subprocess.Process | None = None
+    kind: str = "remux"  # remux (ffmpeg) | direct (downloaded as is)
 
     @property
     def ready(self) -> bool:
@@ -65,15 +88,23 @@ class AudioEntry:
 
     @property
     def read_path(self) -> str:
-        return self.final_path if self.state == "ready" else self.part_path
+        if self.state == "ready":
+            return self.final_path
+        # A finished download is renamed from .part to .mp3 a moment before the entry says
+        # "ready". In that gap the bytes are in the final file and nowhere else.
+        if not os.path.exists(self.part_path) and os.path.exists(self.final_path):
+            return self.final_path
+        return self.part_path
 
     def current_size(self) -> int:
         if self.state == "ready":
             return self.total_bytes
-        try:
-            return os.path.getsize(self.part_path)
-        except OSError:
-            return 0
+        for path in (self.part_path, self.final_path):  # the final file, in the rename gap
+            try:
+                return os.path.getsize(path)
+            except OSError:
+                continue
+        return 0
 
 
 class AudioCache:
@@ -83,6 +114,7 @@ class AudioCache:
         os.makedirs(self.root, exist_ok=True)
         self._entries: dict[str, AudioEntry] = {}
         self._transcode_slots = asyncio.Semaphore(self.settings.max_concurrent_transcodes)
+        self._download_slots = asyncio.Semaphore(self.settings.max_concurrent_downloads)
         self._lock = asyncio.Lock()
         self._last_trim = 0.0
         # Play counts outlive the audio files: they decide what survives eviction.
@@ -191,6 +223,137 @@ class AudioCache:
             entry.task = asyncio.create_task(self._run_transcode(entry, hls_url, headers))
             return entry
 
+    async def ensure_direct(
+        self,
+        track_id: str,
+        open_stream: Callable[[int], Any],
+        duration_ms: int = 0,
+    ) -> AudioEntry:
+        """Download a direct audio file into the cache.
+
+        ``open_stream(start)`` returns an async context manager yielding an httpx
+        response. Unlike ``ensure`` this waits for the first bytes: it returns once
+        4 KB of valid audio is on disk, and raises ``UpstreamError`` if the address
+        is dead, blocked, or serves something that is not audio. That early verdict
+        is what lets the caller refresh the address or switch source before the
+        listener has been promised anything. The rest downloads in the background.
+        """
+        entry = self.stat(track_id)
+        if entry is not None and entry.state in ("queued", "transcoding", "ready"):
+            return entry
+        async with self._lock:
+            entry = self._entries.get(track_id)
+            if entry is not None and entry.state in ("queued", "transcoding", "ready"):
+                return entry
+            part_path, final_path = self._paths(track_id)
+            entry = AudioEntry(
+                track_id=track_id, part_path=part_path, final_path=final_path,
+                duration_ms=duration_ms, kind="direct",
+            )
+            self._entries[track_id] = entry
+            self.usage.record_play(track_id)
+            first: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            entry.task = asyncio.create_task(self._run_download(entry, open_stream, first))
+        try:
+            await asyncio.wait_for(asyncio.shield(first), timeout=DIRECT_START_TIMEOUT)
+        except asyncio.TimeoutError:
+            if entry.task is not None:
+                entry.task.cancel()
+            raise UpstreamError("The audio source is not responding.") from None
+        return entry
+
+    async def _run_download(
+        self, entry: AudioEntry, open_stream: Callable[[int], Any], first: "asyncio.Future[None]"
+    ) -> None:
+        acquired = False
+        fd: int | None = None
+        try:
+            try:
+                await asyncio.wait_for(self._download_slots.acquire(), timeout=20.0)
+                acquired = True
+            except (TimeoutError, asyncio.TimeoutError):
+                raise Overloaded(5) from None
+            entry.state = "transcoding"
+            with contextlib.suppress(OSError):
+                os.remove(entry.part_path)
+            async with open_stream(0) as response:
+                if response.status_code not in (200, 206):
+                    raise UpstreamError(f"The audio source answered {response.status_code}.")
+                ctype = response.headers.get("content-type", "").lower()
+                if ctype.startswith(_NOT_AUDIO):
+                    raise UpstreamError("The audio source did not return audio.")
+                declared = int(response.headers.get("content-length") or 0) if response.status_code == 200 else 0
+                if declared > MAX_DIRECT_BYTES:
+                    raise UpstreamError("That file is too large to play.")
+                if declared:
+                    entry.total_bytes = declared  # exact Content-Range while it downloads
+                fd = os.open(entry.part_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                written = 0
+                async for chunk in response.aiter_bytes(CHUNK):
+                    if not chunk:
+                        continue
+                    if written == 0 and not looks_like_mp3(chunk):
+                        raise UpstreamError("The audio source did not return an MP3.")
+                    os.write(fd, chunk)
+                    written += len(chunk)
+                    if written > MAX_DIRECT_BYTES:
+                        raise UpstreamError("That file is too large to play.")
+                    if not first.done() and written >= DIRECT_FIRST_BYTES:
+                        first.set_result(None)
+            os.close(fd)
+            fd = None
+            if written < 2048 or (declared and written < declared):
+                raise UpstreamError("The audio download ended early.")
+            if not first.done():
+                first.set_result(None)
+            _close_reader(entry.part_path)
+            os.replace(entry.part_path, entry.final_path)
+            entry.total_bytes = written
+            entry.state = "ready"
+            log.info(
+                "audio ready",
+                extra={"extra_fields": {
+                    "track": entry.track_id, "bytes": written, "kind": "direct",
+                    "secs": round(time.time() - entry.started_at, 2),
+                }},
+            )
+        except asyncio.CancelledError:
+            entry.state = "error"
+            entry.error = "cancelled"
+            if not first.done():
+                first.cancel()
+            with contextlib.suppress(OSError):
+                os.remove(entry.part_path)
+            raise
+        except (httpx.HTTPError, OSError, asyncio.TimeoutError) as exc:
+            self._fail_download(entry, first, UpstreamError("The audio source could not be reached."), exc)
+        except UpstreamError as exc:
+            self._fail_download(entry, first, exc, exc)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("direct download crashed", extra={"extra_fields": {"track": entry.track_id}})
+            self._fail_download(entry, first, UpstreamError("Audio preparation failed for this track."), exc)
+        finally:
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+            if acquired:
+                self._download_slots.release()
+            if entry.state == "error":
+                self._entries.pop(entry.track_id, None)
+            await self._maybe_trim()
+
+    def _fail_download(self, entry: AudioEntry, first: "asyncio.Future[None]", error: UpstreamError, cause: BaseException) -> None:
+        entry.state = "error"
+        entry.error = type(cause).__name__
+        with contextlib.suppress(OSError):
+            os.remove(entry.part_path)
+        if not first.done():
+            first.set_exception(error)
+        log.warning(
+            "direct audio failed",
+            extra={"extra_fields": {"track": entry.track_id, "why": type(cause).__name__}},
+        )
+
     async def wait_ready(self, track_id: str, timeout: float = 120.0) -> bool:
         entry = self.stat(track_id)
         if entry is None:
@@ -298,6 +461,7 @@ class AudioCache:
 
         entry.listeners += 1
         offset = start
+        empty_reads = 0
         wait_deadline = time.monotonic() + max(self.settings.stream_wait_seconds, 25.0)
         try:
             while True:
@@ -315,10 +479,18 @@ class AudioCache:
                 length = min(CHUNK, high - offset)
                 chunk = await asyncio.to_thread(_read_at, entry.read_path, offset, length)
                 if not chunk:
-                    if entry.state == "ready":
+                    # `offset < size`, so the file has bytes here: an empty read is not the end.
+                    # The usual cause is a download finishing right now, its .part file renamed
+                    # to the final name under this very read. The response has already promised
+                    # these bytes (its Content-Length was fixed from the size we saw), so ending
+                    # here would hand the browser a truncated body and leave the player stuck
+                    # loading. Look again, a bounded number of times.
+                    empty_reads += 1
+                    if empty_reads > MAX_EMPTY_READS:
                         return
                     await asyncio.sleep(FRONTIER_POLL)
                     continue
+                empty_reads = 0
                 yield chunk
                 offset += len(chunk)
                 if end is not None and offset > end:

@@ -4,10 +4,51 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import threading
 import time
+from functools import lru_cache
 from typing import Any
+
+from .endpoints import redaction_terms
+
+# Stops at whitespace and quotes only. Media addresses can contain ")" (a "_(tag).mp3"
+# suffix), so a pattern that ended at ")" would leave the query string behind.
+# Swallowing a trailing bracket along with the address is the safe way to be wrong.
+_URL = re.compile(r"(?:https?|wss?|ftp)://[^\s'\"<>]+", re.IGNORECASE)
+_STATUS = re.compile(r"\b([45]\d\d)\b")
+
+
+@lru_cache(maxsize=1)
+def _terms_pattern() -> "re.Pattern[str] | None":
+    terms = sorted(redaction_terms(), key=len, reverse=True)
+    return re.compile("|".join(re.escape(t) for t in terms), re.IGNORECASE) if terms else None
+
+
+def redact(text: str) -> str:
+    """Remove addresses and source names from text bound for a log.
+
+    Operators keep the shape of the event (what failed, which status code); what
+    they lose is anything that would tell a reader of the container logs where the
+    catalogue comes from. Idempotent, and cheap enough for every record.
+    """
+    if not text:
+        return text
+    text = _URL.sub("<url>", text)
+    pattern = _terms_pattern()
+    return pattern.sub("***", text) if pattern else text
+
+
+def safe_reason(exc: BaseException) -> str:
+    """The exception class plus an HTTP status when its text mentions one.
+
+    Third-party exception messages quote URLs, hosts and site names; this keeps
+    only what is useful for triage (``DownloadError 403``) and drops the rest.
+    """
+    match = _STATUS.search(str(exc))
+    name = type(exc).__name__
+    return f"{name} {match.group(1)}" if match else name
 
 
 class JsonFormatter(logging.Formatter):
@@ -16,12 +57,12 @@ class JsonFormatter(logging.Formatter):
             "ts": round(time.time(), 3),
             "level": record.levelname.lower(),
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact(record.getMessage()),
         }
         for key, value in getattr(record, "extra_fields", {}).items():
-            payload[key] = value
+            payload[key] = redact(value) if isinstance(value, str) else value
         if record.exc_info:
-            payload["exc"] = self.formatException(record.exc_info)
+            payload["exc"] = redact(self.formatException(record.exc_info))
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -29,8 +70,8 @@ class HumanFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         stamp = time.strftime("%H:%M:%S", time.localtime(record.created))
         extras = getattr(record, "extra_fields", {})
-        tail = " ".join(f"{k}={v}" for k, v in extras.items())
-        return f"{stamp} {record.levelname:<5} {record.getMessage()} {tail}".rstrip()
+        tail = redact(" ".join(f"{k}={v}" for k, v in extras.items()))
+        return f"{stamp} {record.levelname:<5} {redact(record.getMessage())} {tail}".rstrip()
 
 
 def configure_logging(json_output: bool = True, level: int = logging.INFO) -> None:

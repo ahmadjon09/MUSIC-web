@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import ORJSONResponse
+from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
@@ -65,6 +65,42 @@ class SessionRequired(AppError):
 class SessionInvalid(AppError):
     status = 401
     code = "session_invalid"
+
+
+class AuthRequired(AppError):
+    """An account call without credentials."""
+
+    status = 401
+    code = "auth_required"
+
+
+class AuthInvalid(AppError):
+    """The account token is unknown, revoked or expired: the client should sign in again."""
+
+    status = 401
+    code = "auth_invalid"
+
+
+class InvalidCredentials(AppError):
+    status = 401
+    code = "invalid_credentials"
+
+
+class EmailTaken(AppError):
+    status = 409
+    code = "email_taken"
+
+
+class AccountLocked(AppError):
+    status = 429
+    code = "account_locked"
+
+    def __init__(self, retry_after: int = 900) -> None:
+        super().__init__(
+            "Too many failed attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
+            detail={"retry_after": retry_after},
+        )
 
 
 class StreamLinkInvalid(AppError):
@@ -129,35 +165,35 @@ def error_payload(code: str, message: str, detail: dict[str, Any] | None = None)
 
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
-    async def _app_error(_: Request, exc: AppError) -> ORJSONResponse:
-        return ORJSONResponse(
+    async def _app_error(_: Request, exc: AppError) -> JSONResponse:
+        return JSONResponse(
             error_payload(exc.code, exc.message, exc.detail),
             status_code=exc.status,
             headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)
-    async def _validation(_: Request, exc: RequestValidationError) -> ORJSONResponse:
+    async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
         first = exc.errors()[0] if exc.errors() else {}
         loc = ".".join(str(p) for p in first.get("loc", ()) if p != "body")
         message = f"Invalid parameter: {loc}" if loc else "Invalid request."
-        return ORJSONResponse(
+        return JSONResponse(
             error_payload("invalid_request", message), status_code=400
         )
 
     @app.exception_handler(StarletteHTTPException)
-    async def _http(_: Request, exc: StarletteHTTPException) -> ORJSONResponse:
+    async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         code = {401: "session_required", 403: "forbidden", 404: "not_found", 405: "method_not_allowed"}.get(
             exc.status_code, "http_error"
         )
         detail = exc.detail if isinstance(exc.detail, str) else None
-        return ORJSONResponse(
+        return JSONResponse(
             error_payload(code, detail or "Request failed."), status_code=exc.status_code
         )
 
     @app.exception_handler(Exception)
-    async def _unhandled(_: Request, __: Exception) -> ORJSONResponse:
+    async def _unhandled(_: Request, __: Exception) -> JSONResponse:
         # Never leak internals; the logger records the traceback server-side.
-        return ORJSONResponse(
+        return JSONResponse(
             error_payload("internal_error", "An unexpected error occurred."), status_code=500
         )

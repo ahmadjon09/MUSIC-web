@@ -1,58 +1,19 @@
+/** One place that decides what every address in the app looks like. */
+
+export const trackPath = (track: { id: string }): string => `/track/${track.id}`;
+export const artistPath = (artist: { id: string }): string => `/artist/${artist.id}`;
+export const playlistPath = (id: string): string => `/playlist/${id}`;
+
+/** Playlists a listener makes live in the browser and are named `pl_…`; the rest come from the catalogue. */
+export const isLocalPlaylist = (id: string): boolean => id.startsWith('pl_');
+
 /**
- * One description of the app's destinations, shared by the desktop rail, the
- * mobile drawer and the mobile tab bar. Duplicating this list is how a nav
- * item ends up highlighted in one place and not the other.
+ * Older links look like `/track/123-some-title`. The id is everything before the
+ * first dash, so those keep working without a redirect table.
  */
-import type { IconName } from '../islands/Icon';
-
-export interface NavItem {
-  href: string;
-  label: string;
-  icon: IconName;
-  /** Short label used where space is tight (tab bar). */
-  short?: string;
-  match: (path: string) => boolean;
-}
-
-export const primaryNav: NavItem[] = [
-  { href: '/', label: 'Home', icon: 'home', match: (p) => p === '/' },
-  { href: '/search', label: 'Search', icon: 'search', match: (p) => p.startsWith('/search') },
-  { href: '/charts', label: 'Charts', icon: 'charts', match: (p) => p.startsWith('/charts') },
-  { href: '/genres', label: 'Genres', icon: 'spark', match: (p) => p.startsWith('/genre') },
-  { href: '/library', label: 'Library', icon: 'library', match: (p) => p.startsWith('/library') },
-  { href: '/recognize', label: 'Recognize', icon: 'mic', match: (p) => p.startsWith('/recognize') },
-];
-
-export const mobileTabs: NavItem[] = [
-  { href: '/', label: 'Home', icon: 'home', match: (p) => p === '/' },
-  { href: '/search', label: 'Search', icon: 'search', match: (p) => p.startsWith('/search') },
-  { href: '/charts', label: 'Charts', icon: 'charts', match: (p) => p.startsWith('/charts') },
-  { href: '/library', label: 'Library', icon: 'library', match: (p) => p.startsWith('/library') },
-  { href: '/recognize', label: 'Recognize', short: 'Listen', icon: 'mic', match: (p) => p.startsWith('/recognize') },
-];
-
-export const legalNav = [
-  { href: '/about', label: 'About' },
-  { href: '/privacy', label: 'Privacy' },
-  { href: '/terms', label: 'Terms' },
-  { href: '/dmca', label: 'DMCA' },
-  { href: '/design', label: 'Design' },
-];
-
-/** Normalise a pathname for matching (strips query, hash, trailing slash). */
-export function normalisePath(current: string): string {
-  const path = current.split('?')[0]?.split('#')[0] ?? '/';
-  return path.length > 1 ? path.replace(/\/+$/, '') : path || '/';
-}
-
-/** `/track/<id>-<slug>` — one place that decides what a track URL looks like. */
-export function trackPath(track: { id: string; title: string }): string {
-  return `/track/${track.id}-${slugify(track.title)}`;
-}
-
-/** `/artist/<id>-<permalink>`, falling back to a placeholder permalink. */
-export function artistPath(artist: { id: string; permalink?: string | null }): string {
-  return `/artist/${artist.id}-${artist.permalink || 'artist'}`;
+export function idFromParam(param: string | undefined): string {
+  const raw = (param ?? '').trim();
+  return raw.split('-')[0] ?? raw;
 }
 
 export function slugify(text: string): string {
@@ -64,3 +25,27 @@ export function slugify(text: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
 }
+
+export interface Destination {
+  to: string;
+  label: string;
+  /** Matches the current pathname, so the right tab is lit on a nested page. */
+  match: (path: string) => boolean;
+}
+
+/** The root destinations: bottom tabs on phones, the rail or sidebar elsewhere. */
+export const TABS: readonly (Destination & { icon: 'home' | 'search' | 'mic' | 'library' | 'user' })[] = [
+  { to: '/', label: 'Home', icon: 'home', match: (p) => p === '/' },
+  { to: '/search', label: 'Search', icon: 'search', match: (p) => p.startsWith('/search') || p.startsWith('/genre') || p === '/charts' },
+  { to: '/recognize', label: 'Listen', icon: 'mic', match: (p) => p.startsWith('/recognize') },
+  { to: '/library', label: 'Library', icon: 'library', match: (p) => p.startsWith('/library') || p.startsWith('/playlist') },
+  { to: '/profile', label: 'Profile', icon: 'user', match: (p) => p.startsWith('/profile') },
+];
+
+export const LEGAL_LINKS: readonly { to: string; label: string }[] = [
+  { to: '/about', label: 'About' },
+  { to: '/privacy', label: 'Privacy' },
+  { to: '/terms', label: 'Terms' },
+  { to: '/dmca', label: 'DMCA' },
+  { to: '/status', label: 'Status' },
+];

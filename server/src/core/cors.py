@@ -35,7 +35,7 @@ class CorsMiddleware:
     reject with 401 and break every non-simple request.
     """
 
-    PREFLIGHT_HEADERS = "authorization,content-type,x-session-token,x-turnstile-token"
+    PREFLIGHT_HEADERS = "authorization,content-type,x-session-token,x-turnstile-token,x-auth-token"
     EXPOSE_HEADERS = "content-range,accept-ranges,content-length,retry-after,x-request-id"
 
     def __init__(self, app: ASGIApp, *, settings: Settings) -> None:

@@ -1,124 +1,228 @@
-# DECISIONS — Auralis
+# Decisions
 
-Every deviation from the master prompt, with the reason and the evidence. Nothing here was skipped silently.
+Why things are the way they are, with the evidence where there is some. Newest thinking
+first within each group. An earlier version of this file described the previous
+server-rendered client and a different catalogue layer; those decisions are gone because
+what they described is gone.
 
----
+## The client
 
-## D1 — HLS is the only audio format; the "progressive MP3 first" rule cannot apply
+**Layout is judged by measurement and by eye.** The first audit passed (every screen, six
+widths, both themes) while the tablet player bar showed no track title (its link was 0px
+wide), the home tiles were each a different width, and a tab read "Playl…" with room to
+spare. None of those is an overflow or a small target, and the checker skipped zero-size
+elements, so a control squeezed to nothing passed. Screenshots found them. The helpers now
+flag a labelled control squeezed to nothing, grid items that differ within a column or are
+narrower than their cell, and short labels that are cut off; the player bar is measured at
+seven widths. The cause of the worst one is worth remembering: a grid track with a maximum
+(`minmax(280px, 560px)`) is sized before the `fr` tracks get anything, so it takes its
+maximum at every width and starves its neighbours. Proportional `fr` tracks, with the cap on
+the content, fix it.
 
-**Prompt assumed:** prefer progressive `http_mp3`, fall back to HLS.
-**Reality (measured 2026-11-07):** SoundCloud returns exactly two `hls` transcodings (`aac_96k`, `aac_160k`); no `http_mp3` exists. `api-v2` `media.transcodings` confirms this.
-**Decision:** every play goes through ffmpeg remux to MP3 160k, produced **once** per track into a disk cache.
-**Consequence:** cold-start first byte is dominated by the remux (measured 0.63 s to 64 KB) and warm start is a file read (< 10 ms). Documented numbers in BENCHMARKS.
+**Autoplay off means the music stops at the end of what the listener queued.** The engine
+tops the queue up as soon as few tracks remain, which for the last song of a short list is the
+moment it starts. So by the time a listener finds the switch, similar music is already queued,
+and switching it off only stopped *more* from arriving. The store now records which ids autoplay
+added; switching it off removes the ones not yet played (the track playing and anything the
+listener added themselves stay), and any new queue, or clearing it, forgets them. The list is
+saved with the queue, so it survives a reload. Found by a browser test that turned autoplay off
+and watched the next song play anyway.
 
-## D2 — Redirect-to-CDN rejected
+**Browser tests may not depend on a pristine server, on luck, or on a title.** Four of the
+failures that first looked like bugs were the tests: sign-up used a fixed address, so every run
+after the first collided with itself (addresses are now unique per run, with a `+run` tag that
+leaves the display name alone); "select all, then type" was a triple-click, which selects
+nothing in a password field, so the field held `shortpassword`; the next song was recognised by
+its title, and the demo has two different songs called "Blue Hour"; and a wait that accepted any
+text containing "offline" was satisfied by the "Ready to use offline" toast before the error
+screen existed. The runner starts a fresh demo API every time, and the demo plays both sources.
 
-**Options:** (a) 302 to the signed HLS/CDN URL; (b) proxy.
-**Rejected (a) because:** the URL is an `.m3u8` with an embedded signed policy *(expires, Signature, Key-Pair-Id)*; browsers cannot play HLS natively (only Safari), the CDN rejects requests lacking SoundCloud's UA, CORS is not granted for Web Audio analysis, and the signature is a hotlinkable credential — exactly what §4.4 forbids.
-**Chosen (b):** proxy with a transparent disk-backed cache so the upstream is hit only once per track per boot.
-**Cost:** Space egress, quantified in BENCHMARKS.
+**Two ways to deploy, and what the Cloudflare check can and cannot tell you.** GitHub shows
+Cloudflare's build as a check run. Its duration is 0 s whether it passed or not, and a red one
+on a pull request means nothing: six pull requests (#14 to #19) each had a tip commit that
+failed and a merge commit with the identical tree that passed. Only the build on `main` counts:
+it passed for seven commits (#14 to #19) and failed for `9cf3f78`, for `c808292` (which
+restored that code) and for the merge of #20. So `npm run build` now
+writes everything either documented deploy command reads (`dist/client` and `dist/server`),
+and `build:cf` is an alias that cannot drift, because the dashboard's settings cannot be read
+from here and a build that wrote only half would turn every production build red at its last
+step. `deploy-cloudflare.yml` is the other path: the same checks as CI, the deploy, and a
+request for the live shell, a deep link, the service worker and the manifest, all in a log
+anyone can read. It needs two secrets and does nothing, visibly, without them. Running both
+would only race.
 
-## D3 — Metadata via `api-v2`, not yt-dlp
+**One single-page app, not server-rendered pages.** The product is a player: the
+valuable state (what is playing, the queue, an open sheet, a scroll position) must
+outlive every navigation, and a document-per-page model throws it away and then fights to
+rebuild it. A single page keeps one `<audio>` element alive by construction. The cost is
+no server-rendered HTML for crawlers; a music app behind search and sessions gives that up
+cheaply, and link previews can be added later at the Worker without touching the app.
 
-yt-dlp is slow (0.7–2.3 s) and heavy for list endpoints; `api-v2` returns search/users/playlists/related/charts in 0.2–1.1 s with cursor pagination. yt-dlp is kept **only** where it adds value: resolving the playable manifest, and as the fallback when `api-v2` rotates its client_id.
-**Safety:** the `client_id` is fetched from the site (the same route yt-dlp uses), cached, and invalidated on 401/403.
+**Cloudflare serves the app; the Worker only proxies `/api/*`.** Static files are served by
+Cloudflare's asset layer without running any code, so page views cost no CPU time and no
+subrequests (the Workers limits). `run_worker_first: ["/api/*"]` in `client/wrangler.jsonc`
+is what routes only API calls to the Worker. The API origin is a runtime variable
+(`API_ORIGIN`), so it can change in the dashboard without a rebuild.
 
-## D4 — Genre charts do not exist publicly; genre pages are search-derived
+**Deep links and refresh use `not_found_handling: "single-page-application"`, not
+`_redirects`.** Tried and measured: Cloudflare's asset layer reports
+`/* /index.html 200` (and per-route variants) as an infinite loop and ignores them, with a
+warning on every deploy. The platform setting is the supported mechanism, and
+`tests/deploy-config.test.ts` pins it. Cloudflare Pages does the same by default.
 
-`charts?genre=…` and `genres` both 404. `search/tracks?filter.genre=…` returns empty.
-**Decision:** `/genre/{slug}` pages run a keyword search against curated genre queries (`techno`, `lofi`, `synthwave`, …), re-rank by a server-side score of recency × engagement, and add 2–3 paragraphs of real editorial copy so the page is not thin.
+**The edge cache only works on a custom domain.** The Cache API stores nothing on
+`*.workers.dev` (documented platform behaviour; the earlier server-rendered client's edge
+cache was therefore a silent no-op in production). The Worker keeps the cache layer, which
+turns on with a custom domain and changes nothing otherwise; browsers (`Cache-Control`),
+the service worker and the API's own caches apply either way.
 
-## D5 — DRM tracks are detected and marked unplayable
+**The Worker forwards an allowlist of response headers.** A denylist leaks whatever the
+hosting layer adds next. The allowlist guarantees no internal host name, replica id,
+canonical link or cookie ever reaches a page. Compressed bodies lose their encoding and
+length headers because the runtime has already decoded them.
 
-Major-label uploads raise `This video is DRM protected`. Search results include them.
-**Decision:** the resolve path catches `ExtractorError`/`DownloadError` containing DRM markers, returns `playable: false` with `reason: "drm"`, caches the negative result for 1 h, and the UI disables Play with an explanation ("Unavailable on the web player"). No silent failures, no crash.
+**Modals are history entries, and their state is the address.** `?modal=player&modal=queue`.
+Back closes the topmost, refresh restores, links share, and an invalid value falls back to
+the page. A link that lands on a modal gets a synthesised stack beneath it
+(`structureModalHistory`) so Back never leaves the app with a modal open. Closing a modal
+walks history back instead of pushing; the second of two quick closes is ignored.
+Considered and rejected: modals as component state (Back skips them, refresh loses them)
+and path-based modal routes with a background location (needs `location.state`, which does
+not survive a shared link).
 
-## D6 — Gradio SDK, not Docker
+**Local-first library, mirrored to the account.** Likes, playlists, history and searches
+stay in the browser so they are instant and work offline; for a signed-in listener they
+are mirrored through a retrying outbox, and signing in merges both ways as a union.
+Playlists stay on the device (the account stores plays, likes and searches).
+This replaces the earlier rule that "the library is the account".
 
-**Chosen:** Gradio SDK + `packages.txt` (`ffmpeg`).
-**Why:** identical runtime control for this app's needs (ffmpeg is the only native dependency, apt-installable), far faster builds than a custom image, and the required `/healthz` + FastAPI mount work identically. A Dockerfile is not included because it would add build time with no capability gained. `uvloop`/`httptools` are used when available (they are, on the Space's Linux runtime) and degrade gracefully otherwise.
+**Listening time follows the playhead.** Wall-clock between play and stop would count
+pauses, stalls and seeks. Progress adds only normal-sized steps of the playhead and is
+reported under a stable id, so a tab that dies mid-song still leaves an accurate record and
+nothing is counted twice. Under three seconds and not finished is not a play.
 
-## D7 — Turnstile is optional-by-configuration
+**Continuous playback is the engine's job, and it is opt-out.** When few tracks remain it
+pages the current track's related list, then asks for recommendations seeded from it.
+Autoplay off, or repeat on, switches it off.
 
-The master prompt requires Turnstile. It is implemented on both sides, but **enforcement is conditional**: when `TURNSTILE_SECRET` is unset (local dev, previews, CI) the server issues sessions with `verified: false` and applies the stricter rate-limit bucket. With a secret set, a session is only issued after a successful `siteverify` with `hostname`/`action` checks. This keeps a single codebase working in both environments instead of shipping a broken login wall in dev.
-**Honest limitation:** a determined client can still obtain a session by solving the invisible challenge and then scripting it. §4.4 of the prompt acknowledges this; our defences are deterrence + cost, not proof.
+**The first launch screen is remembered.** The charts, the genre list and the status
+snapshot (first page only, never personal) are saved and shown stale on the next launch, so
+the home screen paints at once and works offline; they refresh behind it.
 
-## D8 — Audio cache lives on ephemeral disk
+**PWA updates wait for consent.** A new service worker never replaces the running one on
+its own: a reload under a playing song is worse than an old version for a few minutes.
+Account data, tickets and streams are never cached by the worker.
 
-HF Spaces have ephemeral storage; the cache dies with the instance. Accepted and documented: a restart costs one remux (~1–5 s for a track) per track. The resolve cache is also in-process. No attempt is made to persist audio off-Space — that would be exactly the unauthorized offline copy §7 forbids.
+**Design tokens, with contrast enforced by test.** Two warm palettes share one saffron
+accent; light uses a deeper fill so an icon-only play button keeps 3:1 against the page.
+`tests/tokens.test.ts` computes WCAG ratios for every text colour on every surface it can
+sit on, and the browser suite audits the rendered pages with axe-core. System font stack:
+the native look, no font request, no layout shift.
 
-## D9 — Local preview uses the Node adapter
+**Real-browser tests, in their own package.** Back-button behaviour, layout and
+accessibility cannot be trusted from jsdom. The suites run a real Chrome against a demo
+API that plays generated audio, and live in `client/e2e` so building and deploying the app
+never downloads a browser. They have caught bugs unit tests could not: a queue that was
+never saved, focus that did not return to its trigger, a scroll lock that froze scrolling
+inside modals, a seek the engine fought, a lock-screen state that never said "playing".
 
-Measured: `astro dev` with the Cloudflare plugin exceeds the 2 GB sandbox limit (OOM kill). Production builds with `@astrojs/cloudflare` and is verified to build. Locally, `client/` runs `@astrojs/node` standalone for the live preview. One config switch (`ADAPTER=cloudflare|node`), no code divergence.
+## The server
 
-## D10 — No service worker, no web workers
+**Two sources, merged, with a silent fall-through.** A primary source yields direct audio
+files; a discovery catalogue supplies charts, related music and metadata. A request goes
+primary → discovery → stale copy → empty answer. A failure, a timeout or a changed page
+layout is logged (redacted) and never shown. The primary source is parsed defensively
+(structured layout first, then a looser pass), with a circuit breaker, rotating User-Agents,
+realistic headers and an optional proxy pool. A share of 0.3 of every related list,
+playlist list and recommendation list is reserved for it so it stays visible.
 
-Kept off entirely as required. The installable PWA manifest is present; without a service worker the app is not offline-capable — accepted trade-off, stated in the manifest-adjacent note and in the Privacy page.
+**A related list never ends after six tracks.** The pool was built only from what the
+sources return for the seed. For a track from an artist with six songs and no counterpart in
+the discovery catalogue that is six tracks, one page, and nothing to load as the listener
+scrolls; the demo showed it for every primary-source track. A pool thinner than 60 is now
+topped up, appended after the real matches and never mixed into them, with the seed's genre
+pages (the seed's own, then the commonest among the matches) and then the chart. Each step
+fails softly, duplicates and the seed are skipped, and a pool that is already deep makes no
+extra calls. Playlists share the code. The ceiling in the demo is its small catalogue.
 
-## D11 — "Everything works against real SoundCloud data" and its limits
+**A stream response is never longer than the bytes that exist, and a finishing download cannot
+shorten it.** The first play of a track nobody has heard is the usual case, and it is where
+the download can finish *during* the first read. Finishing renames `.part` to `.mp3`, then
+records the size, then marks the entry ready; a reader in a worker thread that landed in that
+gap found no file, read nothing, saw the entry turn "ready", took that for the end of the
+file and stopped, after the headers had promised 196,608 bytes. uvicorn logged `Response
+content shorter than Content-Length`, and the browser's player sat loading for good. The entry
+now reports its size and path correctly in the gap, and an empty read at an offset inside the
+known size is retried (bounded) instead of read as the end. Found only because a browser test
+played the first track straight after a server start; a unit test now finishes the download in
+the middle of the first read.
 
-All list/detail/stream/lyrics/recognition paths call real upstreams and were exercised live during the build. Two features are inherently best-effort and are presented as such in the UI:
-- **Synced lyrics** exist only where LRCLIB or the file's ID3 `SYLT` frame provides timings; otherwise plain lyrics, otherwise a designed empty state.
-- **Recognition** depends on Shazam's undocumented service; failures return a retryable `recognition_failed` with no fake result.
+**Opaque ids; every image is re-issued by us.** Track and artist ids are derived hashes
+(`p…`, `q…`); the real addresses live only in the track directory. Playlist covers and
+recognition artwork are signed paths on the API (`/art/u/…`), so the endpoint is not an
+open proxy and the browser never learns where a cover came from.
 
-## D12 — Rate limits are per-process
+**Source secrecy by construction.** Source addresses live in one encoded table
+(`core/endpoints.py`); log and error text is redacted against it; payloads and headers use
+neutral names; the two libraries the server needs are imported in `core/libraries.py` and
+referred to by role elsewhere.
+Three layers check it, all reading one encoded word list (`scripts/forbidden_terms.json`,
+base64 so the list is not itself a mention): `scripts/check_anonymity.py` over every file,
+tracked or not, and over the built bundle (CI runs it, and a server test plants each way a
+name can slip in to prove it notices); the server tests, which read every response body,
+header and log line; and a browser suite that walks a whole session and reads every request,
+header, body, rendered page and saved value, and fails if the app contacts any other origin.
+The first version of the scan went through `git ls-files`, so a file nobody had added yet
+was invisible to it; that is why it walks the directory instead.
+The two library names are allowed in exactly two files (`requirements*.txt`, which pip
+needs, and `core/libraries.py`), and a provider name beside them still fails.
+Known gaps: `assert_public_url` resolves a host and then connects, which leaves a
+DNS-rebinding window; the allow-list of hosts keeps it small. And git history: earlier
+commits still contain names, and removing them means rewriting history, which this repository
+does not do. The working tree and every artefact built from it are clean.
 
-The Space runs one process; counters live in memory. A multi-replica deployment would need Redis — noted in DEPLOY.md rather than silently assumed.
+**Accounts are email and password, nothing else.** scrypt for passwords; 256-bit random
+sign-in tokens of which only a SHA-256 is stored (30 days, eight per account); lockout per
+address; the same error for an unknown address and a wrong password; deleting the account
+needs the password again and cascades. Display name and avatar are derived from the
+email, so the sign-up form is two fields.
+Consequence worth knowing: with no email verification there is no password reset.
 
-## D13 — Legal risk statement
+**The account token is kept in `localStorage`.** The API lives on another origin from the
+app, so an httpOnly cookie would need third-party-cookie behaviour browsers are removing.
+Mitigations: a strict CSP with no third-party script, tokens that are revocable and
+expire, and sign-out that revokes server-side.
 
-The app streams third-party audio through yt-dlp. **This may violate SoundCloud's Terms of Service and copyright law in some jurisdictions.** Mitigations implemented: stream-only (no download affordance anywhere in the UI or API), no persistent audio storage beyond a transient playthrough cache that is TTL-evicted, attribution and a link to the original SoundCloud page on every track and artist view, an instant server-side blocklist for track/artist IDs, and a DMCA page. The owner must make the deployment decision with this in view.
+**History is stored in SQLite under `DATA_DIR`.** WAL mode, versioned migrations, one
+connection discipline. On a Hugging Face Space the directory is `/data` and only survives
+restarts when persistent storage is attached; otherwise it resets, which the deploy guide
+says plainly.
 
-## D14 — Bundled fonts, no runtime CDN
+**Recommendations are computed on the server from stored and supplied signals.** Plays
+count by how much was heard (a skip counts against), with a 14-day half-life; a like
+weighs three times a play; seed-derived tracks outrank genre-derived ones; a listener with
+no history gets the chart. Personal answers are `private, no-store` and vary on the
+account header, so no shared cache can hand one listener another's picks.
 
-Instrument Sans is fetched at build time and self-hosted as a variable WOFF2 subset, avoiding a third-party request and an FOUT. If the licence file cannot be bundled, the fallback stack is documented in `client/src/styles/tokens.css`.
+**Status is real measurement, kept long enough to be honest.** Six components are
+probed on their own intervals. Raw samples are kept 48 hours and daily rollups 90 days.
+A gap of two to ten minutes between samples (a restart) counts as downtime. An incident
+opens after about three minutes of bad checks and closes after two good ones. A day is
+red from 5% down, amber for any outage or 1% degraded, otherwise green.
 
-## D15 — Error model
+**Turnstile is optional by configuration.** With no secret the server issues sessions with
+the stricter rate-limit bucket; with one, a session needs a verified challenge. When a site
+key is built into the client, the CSP is widened to Cloudflare's challenge origin, and only
+then.
 
-Single shape `{error:{code,message}}` with HTTP status as the primary signal; `Retry-After` on 429/503. Codes are stable strings (`session_expired`, `rate_limited`, `track_unavailable`, `drm_protected`, `upstream_timeout`, `not_found`, `invalid_request`, `forbidden_origin`) so the client can react without string matching on messages.
+**Rate limits are per process.** The Space runs one process and the counters are in memory.
+More than one replica would need a shared store.
 
-## D16 — Public pages are edge-cached, session-bound responses never are
+## Legal
 
-The site was slow for a boring reason: every navigation ran a full SSR pass and
-four or five upstream calls against a Space that is slow cold and rate-limited
-warm. `client/src/middleware.ts` now stores public HTML and catalogue GETs in the
-Worker's colo cache, and `client/src/lib/server-api.ts` memoises reads per
-isolate.
-The boundary is drawn in one file, `client/src/lib/cache-policy.ts`: session,
-resolve, stream, prefetch, recognize, metrics and diagnostics are never stored,
-because their bodies either carry a signed value or describe one listener. Pages
-carry no per-user content at all (the library lives in `localStorage`), which is
-what makes caching HTML safe here.
-**Cost:** a chart can be up to 60 s stale. That is the right trade for a list that
-is already "a snapshot rather than a fixed list".
-
-## D17 — One Worker, and preview URLs are off
-
-A Worker per branch, per preview or per experiment is how a Cloudflare account
-fills with dead scripts. `client/wrangler.jsonc` pins a single name, sets
-`preview_urls: false`, and the local preview runs `wrangler dev --local` so testing
-never registers anything in the account. `scripts/cloudflare_workers_cleanup.sh`
-exists for accounts that already accumulated copies; it only deletes scripts
-matching `auralis-` that are not the kept one.
-`placement: smart` is set because the Worker's slowest step is an upstream call,
-not its own CPU.
-
-## D18 — Pagination is the API's job; the client only appends
-
-`/charts` and `/genres/{slug}` used to return a fixed page with no cursor, so
-"infinite scroll" could only have been faked by refetching the same rows.
-Both endpoints now take `cursor`, and `/recommendations` was added for the
-interest-based shelf. The cursor format is unchanged (`base64({"o": offset})`), so
-old clients keep working.
-Client side, `mergeTracks` dedupes by id: SoundCloud does repeat tracks across
-pages, and an offset-only loop would show them twice.
-
-## D19 — Recommendations are computed server-side from client-owned signals
-
-The library is local, so only the browser knows what a listener plays. It sends up
-to four seed track ids, three genre slugs and an exclusion list; the server turns
-that into one ranked list (seed-derived tracks weigh more than genre-derived ones,
-engagement breaks ties) in a single request, memoised for 180 s.
-Two reasons not to do it in the browser: it would be four to six upstream calls
-per home page, and ranking in the client leaks the whole candidate set into the
-page. A listener with no history gets the chart, never an empty shelf.
+The app streams audio that is published publicly through a layer that may conflict with
+the terms of the services it draws from, and with copyright law in some places.
+Mitigations: stream-only (no download affordance in the UI or API), no permanent audio
+storage beyond a temporary playback cache, a blocklist that refuses to resolve or stream a
+blocked track or artist, a copyright page with a notice and counter-notice process, and no
+claim of rights over any of it.

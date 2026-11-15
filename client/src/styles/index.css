@@ -1,0 +1,558 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+/* Only the design tokens exist as colours: reaching for an off-palette Tailwind
+   colour is then a build-time no-op instead of a silent inconsistency. */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  --color-bg: var(--c-bg);
+  --color-surface-1: var(--c-s1);
+  --color-surface-2: var(--c-s2);
+  --color-surface-3: var(--c-s3);
+  --color-surface-4: var(--c-s4);
+  --color-ink-0: var(--c-ink0);
+  --color-ink-1: var(--c-ink1);
+  --color-ink-2: var(--c-ink2);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-accent: var(--c-accent);
+  --color-accent-ink: var(--c-accent-ink);
+  --color-accent-text: var(--c-accent-text);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-danger: var(--c-danger);
+  --color-ok: var(--c-ok);
+  --color-warn: var(--c-warn);
+  --color-scrim: var(--c-scrim);
+  --color-glass: var(--c-glass);
+
+  /* The system stack is the native look on Android (Roboto) and iOS (SF), loads
+     instantly and works offline: no web font to fetch, none to shift the layout. */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-2xl: 32px;
+
+  --shadow-1: var(--sh1);
+  --shadow-2: var(--sh2);
+  --shadow-3: var(--sh3);
+
+  --z-index-header: var(--z-header);
+  --z-index-nav: var(--z-nav);
+  --z-index-player: var(--z-player);
+  --z-index-sheet: var(--z-sheet);
+}
+
+/* Phones on their side, and anything else with little height to spare. */
+@custom-variant short (@media (max-height: 560px) and (orientation: landscape));
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    background: var(--c-bg);
+    /* dvh, not vh: the mobile address bar must never push the player off screen. */
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    height: 100%;
+    background: var(--c-bg);
+    color: var(--c-ink0);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    /* The app scrolls inside <main>; the document never does, so the browser's
+       pull-to-refresh and rubber-banding cannot fight the player or the sheets. */
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #root {
+    height: 100dvh;
+    min-height: 100%;
+  }
+
+  /* No one-word last lines in paragraphs, and headings that break evenly. */
+  p,
+  li {
+    text-wrap: pretty;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  /* Chrome is not text: no selection handles, no callout, no tap flash. Content
+     (lyrics, descriptions, bios) opts back in with .selectable. */
+  button,
+  nav,
+  header,
+  [role='tab'],
+  [role='button'],
+  [role='slider'],
+  [role='menuitem'],
+  .chrome {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .selectable {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  a,
+  img {
+    -webkit-user-drag: none;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+    -webkit-touch-callout: none;
+  }
+  img,
+  svg {
+    display: block;
+    max-width: 100%;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+  button {
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    touch-action: manipulation; /* no double-tap zoom delay */
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  /* One focus style everywhere, only for keyboard and switch users. */
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--c-focus);
+    outline-offset: 2px;
+  }
+
+  input,
+  textarea {
+    /* 16px stops iOS from zooming the page when a field is focused. */
+    font-size: 16px;
+  }
+
+  ::selection {
+    background: var(--c-accent-soft);
+  }
+
+  /* Scrollbars: thin and quiet where they exist at all. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--c-s4) transparent;
+  }
+}
+
+@layer components {
+  /* 44×44px is the minimum comfortable touch target. The visible control can be
+     smaller; this keeps the hit area honest. */
+  .tap {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .scroller {
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-gutter: stable;
+  }
+
+  .hscroll {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .hscroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Loading placeholders. The sheen is a transformed pseudo-element, so it costs the
+     compositor and nothing else (no layout, no repaint of the box itself). */
+  .skeleton {
+    position: relative;
+    overflow: hidden;
+    background: var(--c-s2);
+    border-radius: var(--radius-md);
+  }
+  .skeleton::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.07), transparent);
+    animation: sheen 1.4s ease-in-out infinite;
+  }
+  :root[data-theme='light'] .skeleton::after {
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.7), transparent);
+  }
+
+  .glass {
+    background: var(--c-glass);
+    -webkit-backdrop-filter: saturate(1.4) blur(18px);
+    backdrop-filter: saturate(1.4) blur(18px);
+  }
+}
+
+/* Animations move transform and opacity only, which the compositor can do at 60fps
+   without touching layout. */
+@keyframes sheen {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translate3d(0, 8px, 0);
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes eq {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+}
+
+/* A brief cross-fade when the theme is switched by hand. Never on first paint. */
+html.theme-fade,
+html.theme-fade *,
+html.theme-fade *::before,
+html.theme-fade *::after {
+  transition:
+    background-color 0.28s ease,
+    color 0.28s ease,
+    border-color 0.28s ease,
+    fill 0.28s ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Modals. One shell (ModalRoute) with four presentations, so every sheet, dialog,
+   overlay and full-screen view enters, leaves, dims and traps focus identically.
+   --------------------------------------------------------------------------- */
+/* Only the page behind is frozen. Scrolling areas inside a modal (a long queue, lyrics,
+   suggestions) are .scroller too and must keep working. */
+html.scroll-locked #main {
+  overflow: hidden;
+}
+
+@layer components {
+  .modal {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-sheet);
+    display: grid;
+    /* One column that can shrink below its content. Without this a grid item is as wide as
+       its longest unbreakable line, so a long playlist name pushed a sheet past the screen. */
+    grid-template-columns: minmax(0, 1fr);
+    --kb: 0px;
+  }
+  .modal[data-presentation='fullscreen'] {
+    z-index: var(--z-fullscreen);
+  }
+  .modal-scrim {
+    position: absolute;
+    inset: 0;
+    background: var(--c-scrim);
+    opacity: calc(1 - var(--drag, 0));
+    animation: fade-in 0.2s ease-out;
+    touch-action: none;
+  }
+  .modal[data-state='closing'] .modal-scrim {
+    animation: fade-out 0.2s ease-in forwards;
+  }
+  .modal[data-presentation='fullscreen'] .modal-scrim {
+    display: none;
+  }
+  .modal-panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--c-s1);
+    color: var(--c-ink0);
+    box-shadow: var(--sh3);
+    outline: none;
+    will-change: transform;
+  }
+
+  /* Bottom sheet: the phone default. */
+  .modal[data-presentation='sheet'] {
+    align-items: end;
+  }
+  .modal[data-presentation='sheet'] .modal-panel {
+    border-radius: 24px 24px 0 0;
+    max-height: min(88dvh, calc(100dvh - var(--sat) - 16px));
+    margin-bottom: var(--kb);
+    padding-bottom: var(--sab);
+    animation: sheet-in 0.32s var(--ease-out);
+  }
+  .modal[data-presentation='sheet'][data-size='tall'] .modal-panel {
+    height: min(88dvh, calc(100dvh - var(--sat) - 16px));
+  }
+  .modal[data-presentation='sheet'][data-state='closing'] .modal-panel {
+    animation: sheet-out 0.22s ease-in forwards;
+  }
+
+  /* Dialog: forms and confirmations. */
+  .modal[data-presentation='dialog'] {
+    align-items: center;
+    justify-items: center;
+    padding: calc(var(--sat) + 16px) calc(var(--sar) + 16px) calc(var(--sab) + 16px + var(--kb)) calc(var(--sal) + 16px);
+  }
+  .modal[data-presentation='dialog'] .modal-panel {
+    width: min(420px, 100%);
+    max-height: 100%;
+    border-radius: 20px;
+    animation: pop-in 0.22s var(--ease-out);
+  }
+  .modal[data-presentation='dialog'][data-state='closing'] .modal-panel {
+    animation: pop-out 0.16s ease-in forwards;
+  }
+
+  /* Full screen: the player, lyrics and the image viewer. */
+  .modal[data-presentation='fullscreen'] .modal-panel {
+    position: absolute;
+    inset: 0;
+    border-radius: 0;
+    box-shadow: none;
+    animation: sheet-in 0.36s var(--ease-out);
+  }
+  .modal[data-presentation='fullscreen'][data-state='closing'] .modal-panel {
+    animation: sheet-out 0.24s ease-in forwards;
+  }
+
+  /* Search overlay: full screen on a phone, a palette near the top on a desktop. */
+  .modal[data-presentation='overlay'] .modal-panel {
+    position: absolute;
+    inset: 0;
+    animation: fade-in 0.18s ease-out;
+  }
+  .modal[data-presentation='overlay'][data-state='closing'] .modal-panel {
+    animation: fade-out 0.14s ease-in forwards;
+  }
+
+  /* A panel that was swiped away has already left; do not play the exit again. */
+  .modal[data-dragged] .modal-panel,
+  .modal[data-dragged] .modal-scrim {
+    animation: none;
+  }
+
+  .grabber {
+    flex: none;
+    display: grid;
+    place-items: center;
+    height: 28px;
+    touch-action: none;
+    cursor: grab;
+  }
+  .grabber::before {
+    content: '';
+    width: 40px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--c-s4);
+  }
+
+  @media (min-width: 768px) {
+    /* A sheet is a centred dialog where there is room for one, and does not drag. */
+    .modal[data-presentation='sheet'] {
+      align-items: center;
+      justify-items: center;
+    }
+    .modal[data-presentation='sheet'] .modal-panel {
+      width: min(520px, calc(100vw - 48px));
+      border-radius: 20px;
+      padding-bottom: 0;
+      margin-bottom: 0;
+      animation: pop-in 0.22s var(--ease-out);
+    }
+    .modal[data-presentation='sheet'][data-size='tall'] .modal-panel {
+      height: min(720px, calc(100dvh - 64px));
+    }
+    .modal[data-presentation='sheet'][data-state='closing'] .modal-panel {
+      animation: pop-out 0.16s ease-in forwards;
+    }
+    .modal[data-presentation='sheet'] .grabber {
+      display: none;
+    }
+    .modal[data-presentation='overlay'] {
+      align-items: start;
+      justify-items: center;
+      padding-top: 12vh;
+    }
+    .modal[data-presentation='overlay'] .modal-panel {
+      position: relative;
+      inset: auto;
+      width: min(640px, calc(100vw - 48px));
+      max-height: min(560px, 76dvh);
+      border-radius: 20px;
+    }
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   App shell. A phone gets one column with a tab bar and a docked mini player; a
+   tablet gets an icon rail, a desktop the full sidebar, and the player becomes a
+   bar across the bottom. --pad-bottom is the room the scrolling content leaves for
+   whatever is docked at the bottom, so the last row is never hidden behind it.
+   --------------------------------------------------------------------------- */
+.app {
+  --pad-bottom: calc(var(--tab-h) + var(--sab) + 20px);
+  display: grid;
+  height: 100dvh;
+  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: 'main';
+  padding-left: var(--sal);
+  padding-right: var(--sar);
+}
+.app[data-player='on'] {
+  --pad-bottom: calc(var(--tab-h) + var(--sab) + var(--mini-h) + 28px);
+}
+/* With the on-screen keyboard up there is no room for bars: they get out of the way. */
+.app[data-keyboard='open'] .tabbar,
+.app[data-keyboard='open'] .miniplayer {
+  display: none;
+}
+.app[data-keyboard='open'] {
+  --pad-bottom: 20px;
+}
+@media (min-width: 768px) {
+  .app,
+  .app[data-player='on'] {
+    --pad-bottom: 32px;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'nav main'
+      'player player';
+  }
+}
+@media (min-width: 1280px) {
+  .app,
+  .app[data-player='on'] {
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  }
+}
+
+@keyframes route-progress {
+  0% {
+    transform: scaleX(0.05);
+  }
+  60% {
+    transform: scaleX(0.7);
+  }
+  100% {
+    transform: scaleX(0.92);
+  }
+}
+@keyframes banner-in {
+  from {
+    transform: translate3d(0, -100%, 0);
+  }
+}
+
+.page-enter {
+  animation: page-in 0.22s var(--ease-out);
+}

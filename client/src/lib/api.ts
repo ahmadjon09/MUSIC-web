@@ -1,20 +1,28 @@
 import { listeningSnapshot } from './listening-cache';
+import { absolutizeAssets } from './assets';
 /**
- * API client: one place that knows about sessions, signed stream URLs,
+ * API client: one place that knows about sessions, accounts, signed stream URLs,
  * retries, cancellation and the error envelope.
  *
- * The session token is fetched once and reused; it is refreshed transparently
- * when the server says it expired, so a listener who leaves a tab open all day
- * never sees an error.
+ * Two kinds of credential travel separately:
+ *  - the anonymous *session* token (`X-Session-Token`): every visitor has one, it is
+ *    fetched once and refreshed transparently, so a tab left open all day never
+ *    shows an error;
+ *  - the *account* token (`X-Auth-Token`): only after sign-in, and only on the few
+ *    calls that need it (see `carriesAccountToken`).
  */
 
 import type {
+  AccountEvent,
+  AccountLibrary,
   Artist,
   ArtistList,
+  AuthResponse,
   CatalogDiagnostics,
   Genre,
   Health,
   Lyrics,
+  MeResponse,
   Playlist,
   PlaylistList,
   RecognitionResponse,
@@ -22,7 +30,7 @@ import type {
   StreamTicket,
   Track,
   TrackList,
-  TrackList as _TrackList,
+  UptimeSnapshot,
 } from './types';
 
 /**
@@ -33,7 +41,7 @@ import type {
  * single-origin-demo case. In production this is the Space origin set in
  * PUBLIC_API_BASE and the API answers CORS directly.
  */
-const API_BASE = (import.meta.env.PUBLIC_API_BASE ?? '').replace(/\/$/, '');
+const API_BASE = __API_BASE__.replace(/\/$/, '');
 const TURNSTILE_KEY = (import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '').trim();
 const SESSION_STORAGE = 'auralis.session.v1';
 
@@ -50,9 +58,70 @@ export class ApiError extends Error {
     this.retryAfter = retryAfter;
   }
 
+  /** The anonymous session is missing or expired (refreshable without the listener noticing). */
   get isAuthError(): boolean {
     return this.code === 'session_required' || this.code === 'session_invalid';
   }
+
+  /** The listener's own credentials were refused: a wrong password, a taken address, a lockout. */
+  get isAccountError(): boolean {
+    return ACCOUNT_ERROR_CODES.has(this.code);
+  }
+}
+
+/** 401s and 409s that are about an account, not about the anonymous session. */
+const ACCOUNT_ERROR_CODES = new Set([
+  'auth_required',
+  'auth_invalid',
+  'invalid_credentials',
+  'email_taken',
+  'account_locked',
+]);
+
+/**
+ * A 401 with one of these codes says the *credentials* were refused. It must not
+ * refresh the anonymous session: that fixes nothing, and for a wrong password it
+ * just repeats the failed request.
+ */
+const CREDENTIAL_REFUSALS = new Set(['auth_required', 'auth_invalid', 'invalid_credentials']);
+
+let authToken: string | null = null;
+let authInvalidHandler: (() => void) | null = null;
+
+/** The account token to send with account-scoped calls (null = signed out). */
+export function setAuthToken(token: string | null): void {
+  authToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return authToken;
+}
+
+let accountId: string | null = null;
+
+/** Who is signed in, for the parts that must not mix two people's data (the outbox). */
+export function setAccountId(id: string | null): void {
+  accountId = id;
+}
+
+export function getAccountId(): string | null {
+  return accountId;
+}
+
+/** Called once when the server says the stored account token is no longer valid. */
+export function onAuthInvalid(handler: (() => void) | null): void {
+  authInvalidHandler = handler;
+}
+
+/**
+ * Which calls carry the account token. Everything else is catalogue data that is
+ * the same for every listener, and keeping the header off those calls is what lets
+ * the edge cache keep serving them to signed-in listeners too.
+ */
+const ACCOUNT_PATHS = ['/api/v1/auth/', '/api/v1/me', '/api/v1/recommendations'];
+
+export function carriesAccountToken(path: string): boolean {
+  return ACCOUNT_PATHS.some((prefix) => path.startsWith(prefix));
 }
 
 interface SessionState {
@@ -175,6 +244,8 @@ async function safeJson(response: Response): Promise<{ error?: { code?: string; 
 
 interface RequestOptions {
   signal?: AbortSignal;
+  /** Lets a request outlive the page: used to flush listening events while it closes. */
+  keepalive?: boolean;
   /** Internal: prevents infinite refresh loops. */
   _retried?: boolean;
 }
@@ -187,6 +258,26 @@ export async function apiPost<T>(path: string, body?: unknown, options: RequestO
   return request<T>('POST', path, body, options);
 }
 
+/**
+ * A read that needs no session. The status page uses it: a page that reports on
+ * the API must keep working when the thing it reports on (session issuing
+ * included) is the part that is down.
+ */
+export async function apiPublicGet<T>(path: string, options: { signal?: AbortSignal } = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      headers: { Accept: 'application/json' },
+      signal: options.signal,
+    });
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') throw error;
+    throw new ApiError('The server is unreachable. Check your connection.', 'network_error', 0);
+  }
+  if (!response.ok) throw new ApiError('That request failed.', 'request_failed', response.status);
+  return absolutizeAssets((await response.json()) as T);
+}
+
 async function request<T>(
   method: string,
   path: string,
@@ -195,6 +286,7 @@ async function request<T>(
 ): Promise<T> {
   const { token } = await ensureSession();
   const headers: Record<string, string> = { 'X-Session-Token': token };
+  if (authToken && carriesAccountToken(path)) headers['X-Auth-Token'] = authToken;
   if (body !== undefined && !(body instanceof Blob)) headers['Content-Type'] = 'application/json';
 
   let response: Response;
@@ -204,25 +296,34 @@ async function request<T>(
       headers,
       body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
       signal: options.signal,
+      keepalive: options.keepalive,
     });
   } catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
     throw new ApiError('The server is unreachable. Check your connection.', 'network_error', 0);
   }
 
-  if (response.status === 401 && !options._retried) {
-    storeSession(null);
-    await ensureSession(true);
-    return request<T>(method, path, body, { ...options, _retried: true });
+  if (response.status === 401) {
+    const payload = await safeJson(response);
+    const code = payload?.error?.code ?? '';
+    if (!CREDENTIAL_REFUSALS.has(code) && !options._retried) {
+      // The anonymous session expired: open a new one and repeat the call, once.
+      storeSession(null);
+      await ensureSession(true);
+      return request<T>(method, path, body, { ...options, _retried: true });
+    }
+    if (code === 'auth_invalid') authInvalidHandler?.();
+    throw new ApiError(payload?.error?.message ?? 'Sign in to continue.', code || 'unauthorized', 401);
   }
 
   if (response.status === 429) {
     const payload = await safeJson(response);
+    const retryAfter = Number(response.headers.get('Retry-After') ?? payload?.error?.retry_after ?? 30);
     throw new ApiError(
       payload?.error?.message ?? 'Slow down a moment.',
-      'rate_limited',
+      payload?.error?.code === 'account_locked' ? 'account_locked' : 'rate_limited',
       429,
-      Number(response.headers.get('Retry-After') ?? payload?.error?.retry_after ?? 30),
+      retryAfter,
     );
   }
 
@@ -235,7 +336,7 @@ async function request<T>(
     );
   }
 
-  return (await response.json()) as T;
+  return absolutizeAssets((await response.json()) as T);
 }
 
 /** Absolute URL for a signed, relative stream path. */
@@ -272,32 +373,41 @@ export const api = {
 
   searchTracks: (q: string, cursor?: string | null, limit = 24, signal?: AbortSignal) =>
     apiGet<TrackList>(
-      `/api/v1/search?q=${encodeURIComponent(q)}&type=tracks&limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`,
+      `/api/v1/search?q=${encodeURIComponent(q)}&type=tracks&limit=${limit}${cursorOf(cursor)}`,
       { signal },
     ),
 
   searchArtists: (q: string, cursor?: string | null, limit = 24) =>
     apiGet<ArtistList>(
-      `/api/v1/search?q=${encodeURIComponent(q)}&type=artists&limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`,
+      `/api/v1/search?q=${encodeURIComponent(q)}&type=artists&limit=${limit}${cursorOf(cursor)}`,
     ),
 
   searchPlaylists: (q: string, cursor?: string | null, limit = 24) =>
     apiGet<PlaylistList>(
-      `/api/v1/search?q=${encodeURIComponent(q)}&type=playlists&limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`,
+      `/api/v1/search?q=${encodeURIComponent(q)}&type=playlists&limit=${limit}${cursorOf(cursor)}`,
     ),
 
   suggestions: (q: string, signal?: AbortSignal) =>
     apiGet<{ tracks: Track[]; artists: Artist[] }>(`/api/v1/search/suggest?q=${encodeURIComponent(q)}`, { signal }),
 
-  track: (id: string) => listeningSnapshot(`auralis.track.${id}`, () => apiGet<{ track: Track }>(`/api/v1/tracks/${id}`)),
-  related: (id: string, limit = 12) => apiGet<TrackList>(`/api/v1/tracks/${id}/related?limit=${limit}`),
+  track: (id: string) => listeningSnapshot(`auralis.track.v2.${id}`, () => apiGet<{ track: Track }>(`/api/v1/tracks/${id}`)),
+
+  /** Tracks like this one. Pages through a pool of a couple of hundred; stop at `next_cursor === null`. */
+  related: (id: string, limit = 12, cursor?: string | null, signal?: AbortSignal) =>
+    apiGet<TrackList>(`/api/v1/tracks/${id}/related?limit=${limit}${cursorOf(cursor)}`, { signal }),
   waveform: (id: string) => apiGet<{ peaks: number[] }>(`/api/v1/tracks/${id}/waveform`),
+
+  /** Several tracks by id in one request (a library, a playlist). The server accepts 60. */
+  lookup: (ids: string[]) => apiPost<TrackList>('/api/v1/tracks/lookup', { ids: ids.slice(0, 60) }),
 
   artist: (id: string) => apiGet<Artist>(`/api/v1/artists/${id}`),
   artistTracks: (id: string, cursor?: string | null, limit = 24) =>
-    apiGet<TrackList>(`/api/v1/artists/${id}/tracks?limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`),
+    apiGet<TrackList>(`/api/v1/artists/${id}/tracks?limit=${limit}${cursorOf(cursor)}`),
 
   playlist: (id: string) => apiGet<Playlist>(`/api/v1/playlists/${id}`),
+  /** Music that goes with a playlist, deeper than the playlist itself. */
+  playlistRelated: (id: string, limit = 24, cursor?: string | null) =>
+    apiGet<TrackList>(`/api/v1/playlists/${id}/related?limit=${limit}${cursorOf(cursor)}`),
 
   charts: (limit = 20, cursor?: string | null) =>
     apiGet<TrackList>(`/api/v1/charts?limit=${limit}${cursorOf(cursor)}`),
@@ -309,18 +419,19 @@ export const api = {
   /**
    * Interest-based picks. Seeds are track ids the listener finished, `genres`
    * are the slugs they keep coming back to, `exclude` is everything the library
-   * already knows — the server filters it out so the payload stays small.
+   * already knows. A signed-in listener also brings the history the server stores.
+   * The server filters, ranks and pages (`cursor`) so the payload stays small.
    */
   recommendations: (
-    input: { seeds?: string[]; genres?: string[]; exclude?: string[]; limit?: number },
+    input: { seeds?: string[]; genres?: string[]; exclude?: string[]; limit?: number; cursor?: string | null },
     signal?: AbortSignal,
   ) => {
-    const seeds = (input.seeds ?? []).slice(0, 4).join(',');
+    const seeds = (input.seeds ?? []).slice(0, 6).join(',');
     const genres = (input.genres ?? []).slice(0, 3).join(',');
     const exclude = (input.exclude ?? []).slice(0, 120).join(',');
     const limit = input.limit ?? 24;
     return apiGet<TrackList>(
-      `/api/v1/recommendations?seeds=${encodeURIComponent(seeds)}&genres=${encodeURIComponent(genres)}&exclude=${encodeURIComponent(exclude)}&limit=${limit}`,
+      `/api/v1/recommendations?seeds=${encodeURIComponent(seeds)}&genres=${encodeURIComponent(genres)}&exclude=${encodeURIComponent(exclude)}&limit=${limit}${cursorOf(input.cursor)}`,
       { signal },
     );
   },
@@ -333,8 +444,30 @@ export const api = {
 
   lyrics: (id: string) => apiGet<Lyrics>(`/api/v1/lyrics/${id}`),
 
-  recognize: (blob: Blob) =>
-    apiPost<RecognitionResponse>('/api/v1/recognize', blob, {}),
+  recognize: (blob: Blob) => apiPost<RecognitionResponse>('/api/v1/recognize', blob, {}),
+
+  /** 90 days of uptime, response times and incidents. Public: needs no session. */
+  uptime: (signal?: AbortSignal) => apiPublicGet<UptimeSnapshot>('/api/v1/uptime', { signal }),
+
+  /* ------------------------------------------------------------------ accounts */
+  register: (email: string, password: string) =>
+    apiPost<AuthResponse>('/api/v1/auth/register', { email, password }),
+  login: (email: string, password: string) =>
+    apiPost<AuthResponse>('/api/v1/auth/login', { email, password }),
+  logout: () => apiPost<{ ok: boolean }>('/api/v1/auth/logout'),
+  me: () => apiGet<MeResponse>('/api/v1/me'),
+  /** Erase the account and everything stored with it. The password is asked for again. */
+  deleteAccount: (password: string) => apiPost<{ ok: boolean }>('/api/v1/me/delete', { password }),
+  /** Listening history, playback time, likes and searches, up to 100 per call. */
+  sendEvents: (events: AccountEvent[], options: { keepalive?: boolean } = {}) =>
+    apiPost<{ plays: number; likes: number; searches: number; skipped: number }>(
+      '/api/v1/me/events',
+      { events: events.slice(0, 100) },
+      options,
+    ),
+  /** Merge this browser's library into the account (a union; nothing is deleted). */
+  sync: (snapshot: { likes: { id: string; at: number }[]; history: { id: string; at: number }[]; searches: string[] }) =>
+    apiPost<AccountLibrary>('/api/v1/me/sync', snapshot),
 };
 
 export { API_BASE, TURNSTILE_KEY };
