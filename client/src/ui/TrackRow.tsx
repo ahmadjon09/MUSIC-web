@@ -52,7 +52,7 @@ export const TrackRow = memo(function TrackRow({ track, onPlay, rank, trailing }
         type="button"
         onClick={onPlay}
         disabled={!track.playable}
-        aria-label={`${isCurrent && isPlaying ? 'Pause' : 'Play'} ${track.title} by ${track.artist.username}`}
+        data-testid="play-row"
         className="flex h-16 min-w-0 flex-1 items-center gap-3 rounded-md text-left"
       >
         <span className="relative size-12 shrink-0">
@@ -66,6 +66,8 @@ export const TrackRow = memo(function TrackRow({ track, onPlay, rank, trailing }
         <span className="min-w-0">
           <span className={cn('block truncate text-[15px] font-medium leading-snug', isCurrent && 'text-accent-text')}>{track.title}</span>
           <span className="block truncate text-[13px] leading-snug text-ink-1">{track.artist.username}</span>
+          {/* Visible text is the accessible name (so voice control can say it); the action is added after it. */}
+          <span className="sr-only">{isCurrent && isPlaying ? ', pause' : ', play'}</span>
         </span>
       </button>
       <span className="hidden w-12 shrink-0 text-right text-[13px] tabular-nums text-ink-2 sm:block">{formatDuration(track.duration_ms)}</span>

@@ -42,13 +42,14 @@ export function MiniPlayer() {
         }}
         onPointerCancel={() => (start.current = null)}
       >
-        <button type="button" onClick={() => open('player')} aria-label={`Open player: ${track.title} by ${track.artist.username}`} className="flex h-16 min-w-0 flex-1 items-center gap-3 pl-2 text-left">
+        <button type="button" onClick={() => open('player')} data-testid="open-player" className="flex h-16 min-w-0 flex-1 items-center gap-3 pl-2 text-left">
           <Artwork art={track.artwork} seed={track.id} sizes="48px" priority className="size-12 shrink-0" />
           <span className="min-w-0">
             <span className="block truncate text-[14px] font-semibold leading-snug">{track.title}</span>
             <span className={error ? 'block truncate text-[12.5px] leading-snug text-warn' : 'block truncate text-[12.5px] leading-snug text-ink-1'}>
               {error ?? track.artist.username}
             </span>
+            <span className="sr-only">, open player</span>
           </span>
         </button>
         <LikeButton track={track} />

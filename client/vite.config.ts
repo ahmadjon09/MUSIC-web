@@ -26,7 +26,13 @@ export default defineConfig(({ mode }) => {
       __API_BASE__: JSON.stringify(publicApi),
       __APP_VERSION__: JSON.stringify(pkg.version),
     },
-    resolve: { alias: { '@': new URL('./src', import.meta.url).pathname } },
+    resolve: {
+      alias: {
+        '@': new URL('./src', import.meta.url).pathname,
+        // The PWA plugin is off while testing, so the module it generates has to come from somewhere.
+        ...(testing ? { 'virtual:pwa-register': new URL('./tests/stubs/pwa-register.ts', import.meta.url).pathname } : {}),
+      },
+    },
     plugins: [
       react(),
       tailwindcss(),

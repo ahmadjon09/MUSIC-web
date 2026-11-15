@@ -86,6 +86,17 @@
     min-height: 100%;
   }
 
+  /* No one-word last lines in paragraphs, and headings that break evenly. */
+  p,
+  li {
+    text-wrap: pretty;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
   *,
   *::before,
   *::after {
@@ -329,6 +340,9 @@ html.scroll-locked #main {
     inset: 0;
     z-index: var(--z-sheet);
     display: grid;
+    /* One column that can shrink below its content. Without this a grid item is as wide as
+       its longest unbreakable line, so a long playlist name pushed a sheet past the screen. */
+    grid-template-columns: minmax(0, 1fr);
     --kb: 0px;
   }
   .modal[data-presentation='fullscreen'] {
@@ -352,6 +366,7 @@ html.scroll-locked #main {
     position: relative;
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
     background: var(--c-s1);
     color: var(--c-ink0);

@@ -17,7 +17,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
         <div className="mt-5 space-y-5 text-[15.5px] leading-relaxed text-ink-1 [&_h2]:mb-1.5 [&_h2]:text-[18px] [&_h2]:font-bold [&_h2]:text-ink-0 [&_li]:ml-5 [&_li]:list-disc [&_li]:pl-1 [&_a]:font-semibold [&_a]:text-accent-text [&_a]:underline-offset-2 hover:[&_a]:underline">{children}</div>
         <nav aria-label="Legal" className="mt-8 flex flex-wrap gap-x-5 gap-y-1 border-t border-line pt-4 text-[14px]">
           {LINKS.map(([to, label]) => (
-            <Link key={to} to={to} className="inline-flex min-h-11 items-center font-semibold text-ink-1 hover:text-ink-0">
+            <Link key={to} to={to} className="inline-flex min-h-11 min-w-11 items-center justify-center font-semibold text-ink-1 hover:text-ink-0">
               {label}
             </Link>
           ))}

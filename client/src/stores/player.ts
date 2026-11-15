@@ -35,6 +35,12 @@ export interface PlayerState {
   autoplay: boolean;
   /** The engine is fetching more tracks to append. */
   extending: boolean;
+  /**
+   * The ids autoplay appended. They are the listener's queue only until they say otherwise:
+   * turning autoplay off removes the ones not yet played, because "off" means the music stops
+   * at the end of what they queued, however early the engine had already topped it up.
+   */
+  autoIds: string[];
   /** Order in which shuffled indices are played. Empty when shuffle is off. */
   shuffleOrder: number[];
   error: string | null;
@@ -95,6 +101,7 @@ const initial: PlayerState = {
   rate: 1,
   autoplay: true,
   extending: false,
+  autoIds: [],
   shuffleOrder: [],
   error: null,
   originLabel: '',
@@ -202,6 +209,7 @@ export function persistable(state: PlayerState): string {
     shuffle: state.shuffle,
     rate: state.rate,
     autoplay: state.autoplay,
+    auto: state.autoIds,
     originLabel: state.originLabel,
     originHref: state.originHref,
   });
@@ -226,6 +234,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
       const index = startIndex >= 0 ? startIndex : 0;
       set({
         queue: context.queue,
+        autoIds: [],
         index,
         isPlaying: true,
         isBuffering: true,
@@ -265,6 +274,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     const state = get();
     set({
       queue: tracks,
+      autoIds: [], // a new queue is the listener's own; nothing in it came from autoplay
       index,
       isPlaying: true,
       isBuffering: true,
@@ -358,7 +368,23 @@ const rawStore = create<PlayerStore>()((set, get) => ({
   cycleRepeat: () =>
     set((state) => ({ repeat: state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off' })),
   setRate: (rate) => set({ rate }),
-  setAutoplay: (autoplay) => set({ autoplay }),
+  setAutoplay: (autoplay) => {
+    const state = get();
+    if (autoplay || state.autoIds.length === 0) {
+      set({ autoplay });
+      return;
+    }
+    // Off: take out what autoplay queued and has not played yet. Everything after the playhead
+    // that the listener put there themselves stays, and so does the track now playing.
+    const auto = new Set(state.autoIds);
+    const queue = state.queue.filter((track, position) => position <= state.index || !auto.has(track.id));
+    set({
+      autoplay,
+      autoIds: [],
+      queue,
+      shuffleOrder: state.shuffle ? buildShuffleOrder(queue.length, state.index) : [],
+    });
+  },
 
   playIndex: (index) => {
     const state = get();
@@ -393,9 +419,13 @@ const rawStore = create<PlayerStore>()((set, get) => ({
   },
 
   extendQueue: (tracks) => {
-    const result = extendedQueue(get(), tracks);
+    const state = get();
+    const result = extendedQueue(state, tracks);
     if (result.added === 0) return 0;
-    set({ queue: result.queue, index: result.index, shuffleOrder: result.shuffleOrder });
+    const added = result.queue.slice(-result.added).map((track) => track.id);
+    const stillQueued = new Set(result.queue.map((track) => track.id));
+    const autoIds = [...state.autoIds, ...added].filter((id) => stillQueued.has(id));
+    set({ queue: result.queue, index: result.index, shuffleOrder: result.shuffleOrder, autoIds });
     return result.added;
   },
 
@@ -428,7 +458,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
     set({ queue, index });
   },
 
-  clearQueue: () => set({ queue: [], index: 0, isPlaying: false, currentTime: 0, duration: 0, error: null, shuffleOrder: [] }),
+  clearQueue: () => set({ queue: [], autoIds: [], index: 0, isPlaying: false, currentTime: 0, duration: 0, error: null, shuffleOrder: [] }),
 
   setQueue: (tracks) => set({ queue: tracks, index: Math.min(get().index, Math.max(0, tracks.length - 1)) }),
 
@@ -458,6 +488,7 @@ const rawStore = create<PlayerStore>()((set, get) => ({
         shuffle: Boolean(saved.shuffle),
         rate: typeof saved.rate === 'number' && saved.rate >= 0.5 && saved.rate <= 2 ? saved.rate : 1,
         autoplay: saved.autoplay === undefined ? true : Boolean(saved.autoplay),
+        autoIds: queue.length > 0 && Array.isArray((saved as { auto?: unknown }).auto) ? ((saved as { auto: unknown[] }).auto.filter((id) => typeof id === 'string') as string[]) : [],
         originLabel: typeof saved.originLabel === 'string' ? saved.originLabel : '',
         originHref: typeof saved.originHref === 'string' ? saved.originHref : undefined,
       });

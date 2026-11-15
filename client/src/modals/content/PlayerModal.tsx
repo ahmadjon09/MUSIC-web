@@ -1,4 +1,4 @@
-import { ChevronDown, Gauge, ListMusic, ListPlus, Mic2, Share2 } from 'lucide-react';
+import { ChevronDown, Ellipsis, Gauge, ListMusic, ListPlus, Mic2, Share2 } from 'lucide-react';
 import { Link } from 'react-router';
 import { artistPath } from '../../lib/nav';
 import { Artwork } from '../../ui/Artwork';
@@ -34,7 +34,7 @@ export default function PlayerModal() {
   if (!track) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <Header onClose={close} origin="" onQueue={() => open('queue')} />
+        <Header onClose={close} origin="" onMore={null} />
         <EmptyState title="Nothing playing" body="Pick a song and it will show up here." />
       </div>
     );
@@ -48,7 +48,7 @@ export default function PlayerModal() {
       <img src={backdrop} alt="" aria-hidden className="pointer-events-none absolute inset-0 size-full scale-150 object-cover opacity-50 blur-3xl" />
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-b from-bg/20 via-bg/70 to-bg" />
 
-      <Header onClose={close} origin={origin} onQueue={() => open('queue')} />
+      <Header onClose={close} origin={origin} onMore={() => open('track', track.id)} />
 
       <div className="relative flex min-h-0 flex-1 flex-col gap-4 px-6 pb-[calc(var(--sab)+16px)] pl-[calc(1.5rem+var(--sal))] pr-[calc(1.5rem+var(--sar))] md:flex-row md:items-center md:gap-10 md:px-10 short:flex-row short:items-center short:gap-6">
         <div data-drag-handle className="grid min-h-0 flex-1 touch-none place-items-center md:flex-[1.1] short:flex-1" style={{ touchAction: 'none' }}>
@@ -67,7 +67,7 @@ export default function PlayerModal() {
                   event.preventDefault();
                   goTo(artistPath(track.artist));
                 }}
-                className="inline-flex min-h-8 max-w-full items-center truncate text-[16px] text-ink-1 hover:text-ink-0"
+                className="inline-flex min-h-11 max-w-full items-center truncate text-[16px] text-ink-1 hover:text-ink-0"
               >
                 <span className="truncate">{track.artist.username}</span>
               </Link>
@@ -112,7 +112,7 @@ export default function PlayerModal() {
   );
 }
 
-function Header({ onClose, origin, onQueue }: { onClose: () => void; origin: string; onQueue: () => void }) {
+function Header({ onClose, origin, onMore }: { onClose: () => void; origin: string; onMore: (() => void) | null }) {
   return (
     <header
       data-drag-handle
@@ -126,9 +126,13 @@ function Header({ onClose, origin, onQueue }: { onClose: () => void; origin: str
         <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-2">Playing from</p>
         <p className="truncate text-[13px] font-semibold">{origin || 'Auralis'}</p>
       </div>
-      <IconButton label="Queue" onClick={onQueue}>
-        <ListMusic size={22} aria-hidden />
-      </IconButton>
+      {onMore ? (
+        <IconButton label="More options" onClick={onMore}>
+          <Ellipsis size={24} aria-hidden />
+        </IconButton>
+      ) : (
+        <span className="size-11" aria-hidden />
+      )}
     </header>
   );
 }

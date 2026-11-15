@@ -1,6 +1,6 @@
 import { ListMusic, Maximize2, Mic2, Volume2, VolumeX } from 'lucide-react';
 import { Link } from 'react-router';
-import { artistPath, trackPath } from '../lib/nav';
+import { trackPath } from '../lib/nav';
 import { IconButton } from '../ui/Button';
 import { Artwork } from '../ui/Artwork';
 import { LikeButton } from '../ui/LikeButton';
@@ -27,21 +27,23 @@ export function PlayerBar() {
   if (!track) return null;
 
   return (
-    <div role="group" aria-label="Now playing" className="hidden h-[var(--bar-h)] items-center gap-4 border-t border-line bg-surface-1 px-4 md:grid md:grid-cols-[minmax(0,1fr)_minmax(280px,560px)_minmax(0,1fr)]" style={{ paddingBottom: 'var(--sab)' }}>
+    <div role="group" aria-label="Now playing" className="hidden h-[var(--bar-h)] items-center gap-4 border-t border-line bg-surface-1 px-4 md:grid md:grid-cols-[minmax(0,34fr)_minmax(0,38fr)_minmax(0,28fr)]" style={{ paddingBottom: 'var(--sab)' }}>
+      {/*
+        Three columns that share the width in proportion. They used to be 1fr / 280-560px / 1fr,
+        and a track with a maximum is sized before the fractions get anything: the middle took
+        560px at every width and left the title 0px on a tablet. The cap is on the content below.
+      */}
       <div className="flex min-w-0 items-center gap-3">
         <Artwork art={track.artwork} seed={track.id} sizes="56px" className="size-14 shrink-0 rounded-md" />
-        <div className="min-w-0">
-          <Link to={trackPath(track)} className="block truncate text-[14px] font-semibold leading-snug hover:underline">
-            {track.title}
-          </Link>
-          <Link to={artistPath(track.artist)} className="block truncate text-[13px] leading-snug text-ink-1 hover:text-ink-0">
-            {error ?? track.artist.username}
-          </Link>
-        </div>
+        {/* One link for both lines: two stacked text links would each be about 19px tall. */}
+        <Link to={trackPath(track)} className="block min-h-11 min-w-0 rounded-md py-1.5 hover:underline">
+          <span className="block truncate text-[14px] font-semibold leading-snug">{track.title}</span>
+          <span className="block truncate text-[13px] leading-snug text-ink-1">{error ?? track.artist.username}</span>
+        </Link>
         <LikeButton track={track} />
       </div>
 
-      <div className="min-w-0">
+      <div className="mx-auto w-full min-w-0 max-w-[560px]">
         <Transport size="md" />
         <Seek title={track.title} />
       </div>
@@ -53,7 +55,7 @@ export function PlayerBar() {
         <IconButton label="Queue" onClick={() => open('queue')}>
           <ListMusic size={20} aria-hidden />
         </IconButton>
-        <IconButton label={muted || volume === 0 ? 'Unmute' : 'Mute'} onClick={toggleMute}>
+        <IconButton label={muted || volume === 0 ? 'Unmute' : 'Mute'} onClick={toggleMute} className="max-lg:hidden">
           {muted || volume === 0 ? <VolumeX size={20} aria-hidden /> : <Volume2 size={20} aria-hidden />}
         </IconButton>
         <input
@@ -64,7 +66,7 @@ export function PlayerBar() {
           value={muted ? 0 : volume}
           onChange={(event) => setVolume(Number(event.target.value))}
           aria-label="Volume"
-          className="hidden h-11 w-24 cursor-pointer accent-[var(--c-accent)] lg:block"
+          className="hidden h-11 w-24 cursor-pointer accent-[var(--c-accent)] xl:block"
         />
         <IconButton label="Open full-screen player" onClick={() => open('player')}>
           <Maximize2 size={20} aria-hidden />

@@ -196,6 +196,39 @@ describe('switching tracks', () => {
     expect(usePlayer.getState().currentTime).toBe(0);
   });
 
+  it('does not drag the element back to a stale time when something else touches the store mid-seek', async () => {
+    // What a real browser showed: seek the element to 41s (the end of the song); it reports "waiting";
+    // that flips the buffering flag in the store; the store still held the pre-seek 1s, and the
+    // engine, taking that for a request from the progress bar, sought back to it.
+    await playFirst('111');
+    el.currentTime = 1;
+    el.emit('timeupdate');
+    expect(mod.usePlayer.getState().currentTime).toBe(1);
+    el.currentTime = 41; // the element jumps (a seek the store has not heard about yet)
+    mod.usePlayer.getState()._setBuffering(true); // …and an unrelated store update lands first
+    expect(el.currentTime).toBe(41); // it must leave the element where it is
+    el.emit('timeupdate');
+    expect(mod.usePlayer.getState().currentTime).toBe(41);
+  });
+
+  it('still obeys a real seek request from the progress bar', async () => {
+    await playFirst('111');
+    el.currentTime = 10;
+    el.emit('timeupdate');
+    mod.usePlayer.getState().seek(120);
+    expect(el.currentTime).toBe(120);
+    mod.usePlayer.getState().seek(30);
+    expect(el.currentTime).toBe(30);
+  });
+
+  it('Previous after three seconds restarts the song at zero', async () => {
+    await playFirst('111');
+    el.currentTime = 50;
+    el.emit('timeupdate');
+    mod.usePlayer.getState().previous();
+    expect(el.currentTime).toBe(0);
+  });
+
   it('picks up a changed volume without touching the playhead', async () => {
     await playFirst('666');
     mod.usePlayer.getState().setVolume(0.4);
@@ -336,6 +369,21 @@ describe('continuing when the queue runs out', () => {
     expect(mod.usePlayer.getState().isPlaying).toBe(false);
   });
 
+  it('adds nothing when autoplay is switched off while the request is still on its way', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    net.set('GET /api/v1/tracks/111/related', async () => {
+      await gate;
+      return json({ items: more, next_cursor: null });
+    });
+    await playFirst('111');
+    await vi.waitFor(() => expect(mod.usePlayer.getState().extending).toBe(true));
+    mod.usePlayer.getState().setAutoplay(false); // the listener finds the switch while it is fetching
+    release();
+    await vi.waitFor(() => expect(mod.usePlayer.getState().extending).toBe(false));
+    expect(mod.usePlayer.getState().queue.map((t) => t.id)).toEqual(['111']);
+  });
+
   it('does not reach for more while repeat is on', async () => {
     mod.usePlayer.getState().cycleRepeat();
     await playFirst('111');
@@ -411,6 +459,29 @@ describe('the lock screen', () => {
     expect(usePlayer.getState().isPlaying).toBe(false);
     (handlers.get('play') as () => void)();
     expect(usePlayer.getState().isPlaying).toBe(true);
+    delete (navigator as unknown as { mediaSession?: unknown }).mediaSession;
+  });
+
+  it('tells the lock screen it is playing once sound starts, and paused when it is paused', async () => {
+    const session: Record<string, unknown> = { setActionHandler: () => undefined, setPositionState: vi.fn(), metadata: null, playbackState: 'none' };
+    vi.stubGlobal('MediaMetadata', class { constructor(public init: Record<string, unknown>) {} });
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true });
+    vi.resetModules();
+    const fresh = new FakeAudio();
+    (window as unknown as { __auralis_audio__: unknown }).__auralis_audio__ = fresh;
+    delete (window as unknown as { __auralis_engine__?: unknown }).__auralis_engine__;
+    delete (window as unknown as { __auralis_player_store__?: unknown }).__auralis_player_store__;
+    fakeNetwork({ 'GET /api/v1/resolve/111': resolveRoute(), 'GET /api/v1/art/111': () => new Response('x', { headers: { 'content-type': 'image/png' } }) });
+    const { engine } = await import('../src/audio/engine');
+    const { usePlayer } = await import('../src/stores/player');
+    engine.mount();
+    usePlayer.getState().playTrack(makeTrack('111'));
+    await vi.waitFor(() => expect(fresh.currentSrc).toContain('/stream/111'));
+    expect(session.playbackState).toBe('playing'); // at once: the listener just pressed play
+    fresh.emit('playing');
+    expect(session.playbackState).toBe('playing'); // and still, once sound is really coming out
+    usePlayer.getState().pause();
+    expect(session.playbackState).toBe('paused');
     delete (navigator as unknown as { mediaSession?: unknown }).mediaSession;
   });
 

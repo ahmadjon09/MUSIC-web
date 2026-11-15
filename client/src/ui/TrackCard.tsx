@@ -30,6 +30,7 @@ export const TrackCard = memo(function TrackCard({ track, onPlay, priority = fal
         type="button"
         onClick={onPlay}
         disabled={!track.playable}
+        data-testid="play-card"
         aria-label={`${isCurrent && isPlaying ? 'Pause' : 'Play'} ${track.title} by ${track.artist.username}`}
         className="group relative block w-full overflow-hidden rounded-md text-left shadow-1"
       >
@@ -44,7 +45,7 @@ export const TrackCard = memo(function TrackCard({ track, onPlay, priority = fal
           {isCurrent && isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" className="ml-0.5" />}
         </span>
       </button>
-      <Link to={trackPath(track)} className="-mx-1 mt-1 block min-h-11 rounded-md px-1 py-1.5" aria-label={`${track.title} by ${track.artist.username}: open track page`}>
+      <Link to={trackPath(track)} className="-mx-1 mt-1 block min-h-11 rounded-md px-1 py-1.5">
         <span className={cn('block truncate text-[14px] font-medium leading-snug', isCurrent && 'text-accent-text')}>{track.title}</span>
         <span className="block truncate text-[13px] leading-snug text-ink-1">{track.artist.username}</span>
       </Link>

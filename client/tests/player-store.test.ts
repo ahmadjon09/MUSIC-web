@@ -184,6 +184,81 @@ function useDirect() {
   if (store().shuffle) store().toggleShuffle();
 }
 
+describe('autoplay: what it added, and what turning it off takes back', () => {
+  /** A queue the listener made (t0..t2, playing the last) that autoplay then topped up (a0..a3). */
+  function toppedUp() {
+    store().playQueue(many(0, 3), 2);
+    const asAuto = Array.from({ length: 4 }, (_, i) => track(`a${i}`));
+    expect(store().extendQueue(asAuto)).toBe(4);
+  }
+
+  it('remembers which tracks autoplay appended', () => {
+    toppedUp();
+    expect(store().autoIds).toEqual(['a0', 'a1', 'a2', 'a3']);
+    expect(store().queue.map((t) => t.id)).toEqual(['t0', 't1', 't2', 'a0', 'a1', 'a2', 'a3']);
+  });
+
+  it('turning it off takes out what has not been played, and the music then ends where the listener queued it', () => {
+    toppedUp();
+    store().setAutoplay(false);
+    expect(store().queue.map((t) => t.id)).toEqual(['t0', 't1', 't2']);
+    expect(store().index).toBe(2);
+    expect(store().autoIds).toEqual([]);
+    store().next({ auto: true }); // the end of the queue
+    expect(store().isPlaying).toBe(false);
+  });
+
+  it('keeps the track that is playing even if autoplay added it, and anything the listener put after it', () => {
+    toppedUp(); // t0 t1 t2 | a0 a1 a2 a3, playing t2
+    store().addToQueue(track('mine'), 'end'); // t0 t1 t2 a0 a1 a2 a3 mine
+    store().playIndex(3); // the listener taps a0, which autoplay added
+    store().setAutoplay(false);
+    expect(store().queue.map((t) => t.id)).toEqual(['t0', 't1', 't2', 'a0', 'mine']);
+    expect(store().queue[store().index]!.id).toBe('a0');
+  });
+
+  it('keeps what the listener queued themselves', () => {
+    store().playQueue(many(0, 3), 0);
+    store().addToQueue(track('mine'), 'end');
+    store().extendQueue([track('a0'), track('a1')]);
+    store().setAutoplay(false);
+    expect(store().queue.map((t) => t.id)).toEqual(['t0', 't1', 't2', 'mine']);
+  });
+
+  it('turning it back on changes nothing already queued', () => {
+    toppedUp();
+    store().setAutoplay(true);
+    expect(store().queue).toHaveLength(7);
+    expect(store().autoIds).toHaveLength(4);
+  });
+
+  it('a new queue is the listener\'s own: nothing from before counts as autoplay any more', () => {
+    toppedUp();
+    store().playQueue(many(10, 3), 0);
+    expect(store().autoIds).toEqual([]);
+    store().setAutoplay(false);
+    expect(store().queue).toHaveLength(3);
+    store().setAutoplay(true);
+  });
+
+  it('forgets ids that have dropped out of a long queue', () => {
+    store().playQueue(many(0, 300), 299);
+    store().extendQueue(Array.from({ length: 5 }, (_, i) => track(`a${i}`)));
+    expect(store().autoIds.every((id) => store().queue.some((t) => t.id === id))).toBe(true);
+  });
+
+  it('survives a reload: the saved queue says which tracks were autoplay\'s', () => {
+    toppedUp();
+    expect(JSON.parse(persistable(store())).auto).toEqual(['a0', 'a1', 'a2', 'a3']);
+  });
+
+  it('clearing the queue clears the memory of it too', () => {
+    toppedUp();
+    store().clearQueue();
+    expect(store().autoIds).toEqual([]);
+  });
+});
+
 describe('what is saved for the next visit', () => {
   it('writes a window around the playhead, not a whole marathon session', () => {
     useDirect();

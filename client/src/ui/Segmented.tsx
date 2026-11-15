@@ -23,7 +23,7 @@ export function Segmented<T extends string>({ options, value, onChange, label }:
     refs.current[next]?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} className="inline-flex max-w-full rounded-full bg-surface-2 p-1">
+    <div role="tablist" aria-label={label} className="flex max-w-full overflow-x-auto rounded-full bg-surface-2 p-1 [scrollbar-width:none] sm:inline-flex">
       {options.map((option, i) => {
         const active = option.value === value;
         return (
@@ -37,7 +37,9 @@ export function Segmented<T extends string>({ options, value, onChange, label }:
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => move(event, i)}
             className={cn(
-              'min-h-11 min-w-[72px] flex-1 truncate rounded-full px-4 text-[14px] font-semibold transition-colors',
+              // flex-auto: each tab is as wide as its label and shares what is left. (flex-1 with truncate
+              // collapsed the control to its minimum and cut "Playlists" to "Playl…" with room to spare.)
+              'min-h-11 min-w-[72px] flex-auto whitespace-nowrap rounded-full px-4 text-[14px] font-semibold transition-colors',
               active ? 'bg-accent text-accent-ink' : 'text-ink-1 hover:text-ink-0',
             )}
           >

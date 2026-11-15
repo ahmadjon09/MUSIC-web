@@ -68,6 +68,14 @@ export class AudioEngine {
   /** True between attaching a source and that source reporting metadata. */
   private awaitingFresh = false;
 
+  /**
+   * The last playhead the engine itself wrote into the store. A store time that differs
+   * from it was written by someone else (the progress bar, Previous, a lock-screen seek)
+   * and is a request to move the element; one that matches is only a stale echo and must
+   * never drag the element back.
+   */
+  private lastWritten = 0;
+
   private readonly meter = new ListeningMeter((report) => outbox.push(report));
   private readonly session = new MediaSessionBridge();
   private lastPositionPush = 0;
@@ -122,6 +130,9 @@ export class AudioEngine {
         this.awaitingFresh = false;
         this.switching = false;
         this.state._setBuffering(false);
+        // `play` fires while the new source is still being attached and is ignored above;
+        // by now sound is really coming out, so tell the lock screen.
+        this.session.setPlaying(true);
       });
       audio.addEventListener('loadedmetadata', () => {
         this.awaitingFresh = false;
@@ -139,7 +150,7 @@ export class AudioEngine {
       // playhead.
       audio.addEventListener('timeupdate', () => {
         if (this.switching || this.awaitingFresh) return;
-        this.state._setTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
+        this.writeTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
         this.meter.tick(audio.currentTime);
         this.pushPosition(audio);
       });
@@ -148,7 +159,7 @@ export class AudioEngine {
       });
       audio.addEventListener('durationchange', () => {
         if (this.switching || this.awaitingFresh) return;
-        this.state._setTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
+        this.writeTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
         this.meter.setDuration(audio.duration);
       });
       audio.addEventListener('ended', () => void this.handleEnded());
@@ -192,6 +203,12 @@ export class AudioEngine {
     return usePlayer.getState();
   }
 
+  /** Publish the element's position and remember that it was the engine that did. */
+  private writeTime(position: number, duration: number): void {
+    this.lastWritten = position;
+    this.state._setTime(position, duration);
+  }
+
   /** React to store intents. Compares against the last rendered state. */
   private subscribeToStore(): void {
     this.unsubscribe?.();
@@ -231,6 +248,7 @@ export class AudioEngine {
 
       if (state.isPlaying !== lastIsPlaying) {
         lastIsPlaying = state.isPlaying;
+        this.session.setPlaying(state.isPlaying); // the lock screen follows what the listener asked for, at once
         if (state.isPlaying) {
           if (!trackChanged) void this.el?.play().catch(() => this.state._setBuffering(false));
         } else {
@@ -245,12 +263,14 @@ export class AudioEngine {
         !trackChanged &&
         !this.switching &&
         !this.awaitingFresh &&
+        state.currentTime !== this.lastWritten && // written by the UI, not an echo of the engine's own last update
         Math.abs(state.currentTime - (this.el?.currentTime ?? 0)) > 0.5 &&
         state.isPlaying === lastIsPlaying
       ) {
         // External seek request (progress bar, lyrics line, keyboard).
         if (this.el && state.currentTime !== lastSeekTarget) {
           lastSeekTarget = state.currentTime;
+          this.lastWritten = state.currentTime;
           this.el.currentTime = state.currentTime;
           this.updatePositionState();
         }
@@ -377,7 +397,7 @@ export class AudioEngine {
     audio.load();
     audio.src = url;
     audio.load();
-    this.state._setTime(0, 0);
+    this.writeTime(0, 0);
 
     if (options.startAt > 0) {
       const { token, trackId, startAt } = options;
@@ -386,7 +406,7 @@ export class AudioEngine {
         if (token !== this.loadToken || this.activeTrackId !== trackId) return;
         try {
           audio.currentTime = startAt;
-          this.state._setTime(startAt, Number.isFinite(audio.duration) ? audio.duration : 0);
+          this.writeTime(startAt, Number.isFinite(audio.duration) ? audio.duration : 0);
         } catch {
           /* seeking before metadata settles is not fatal */
         }
@@ -459,6 +479,8 @@ export class AudioEngine {
             const page = await api.related(seed.id, EXTEND_BATCH, cursor);
             if (this.cursors.size > 40) this.cursors.clear(); // a long session must not grow this forever
             this.cursors.set(seed.id, page.next_cursor);
+            // The listener may have switched autoplay off while this was on its way.
+            if (!usePlayer.getState().autoplay) return;
             added += usePlayer.getState().extendQueue(page.items);
             if (!page.next_cursor) break;
           }
@@ -466,6 +488,7 @@ export class AudioEngine {
         if (added === 0) {
           const exclude = usePlayer.getState().queue.slice(-EXCLUDE_LIMIT).map((track) => track.id);
           const picks = await api.recommendations({ seeds: [seed.id], exclude, limit: EXTEND_BATCH });
+          if (!usePlayer.getState().autoplay) return;
           added = usePlayer.getState().extendQueue(picks.items);
         }
         if (added > 0) this.preloadNext();

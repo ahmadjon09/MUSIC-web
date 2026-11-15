@@ -18,7 +18,7 @@ function Row({ track, index, current, playing, upcoming }: { track: Track; index
   return (
     // Rows far off screen are not laid out or painted until they scroll near.
     <li className="flex h-16 items-center gap-1 [contain-intrinsic-size:auto_64px] [content-visibility:auto]">
-      <button type="button" onClick={() => playIndex(index)} aria-label={`Play ${track.title} by ${track.artist.username}`} className="flex h-16 min-w-0 flex-1 items-center gap-3 rounded-md pl-1 text-left">
+      <button type="button" onClick={() => playIndex(index)} data-testid="queue-row" className="flex h-16 min-w-0 flex-1 items-center gap-3 rounded-md pl-1 text-left">
         <span className="relative size-12 shrink-0">
           <Artwork art={track.artwork} seed={track.id} sizes="48px" className="size-12" />
           {current && (
@@ -30,6 +30,7 @@ function Row({ track, index, current, playing, upcoming }: { track: Track; index
         <span className="min-w-0">
           <span className={current ? 'block truncate text-[15px] font-semibold leading-snug text-accent-text' : 'block truncate text-[15px] font-medium leading-snug'}>{track.title}</span>
           <span className="block truncate text-[13px] leading-snug text-ink-1">{track.artist.username}</span>
+          <span className="sr-only">, play</span>
         </span>
       </button>
       {upcoming && index > queueIndex + 1 && (

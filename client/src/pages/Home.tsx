@@ -29,9 +29,10 @@ function greeting(): string {
 function QuickTile({ track, onPlay }: { track: Track; onPlay: () => void }) {
   const isCurrent = usePlayer((s) => s.queue[s.index]?.id === track.id);
   return (
-    <button type="button" onClick={onPlay} aria-label={`Play ${track.title} by ${track.artist.username}`} className="flex h-14 min-w-0 items-center gap-3 overflow-hidden rounded-md bg-surface-2 pr-3 text-left transition-colors hover:bg-surface-3 active:bg-surface-3">
+    <button type="button" onClick={onPlay} data-testid="play-tile" className="flex h-14 w-full min-w-0 items-center gap-3 overflow-hidden rounded-md bg-surface-2 pr-3 text-left transition-colors hover:bg-surface-3 active:bg-surface-3">
       <Artwork art={track.artwork} seed={track.id} sizes="56px" className="size-14 shrink-0 rounded-none" />
       <span className={`line-clamp-2 min-w-0 text-[13.5px] font-semibold leading-tight ${isCurrent ? 'text-accent-text' : ''}`}>{track.title}</span>
+      <span className="sr-only">, play</span>
     </button>
   );
 }
