@@ -68,7 +68,9 @@ export function ModalRoute({ label, presentation, size = 'auto', depth, isTop, c
     return () => document.removeEventListener('keydown', onKey);
   }, [isTop, closing, onClose]);
 
-  const style = { zIndex: (presentation === 'fullscreen' ? 80 : 70) + depth, '--kb': `${keyboard}px` } as CSSProperties;
+  // Stack order, not presentation, decides which modal is on top. A sheet
+  // opened from the fullscreen player must sit above it, not behind it.
+  const style = { zIndex: 80 + depth, '--kb': `${keyboard}px` } as CSSProperties;
 
   return createPortal(
     <div

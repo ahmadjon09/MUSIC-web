@@ -1,5 +1,5 @@
 import { Activity, ChevronRight, Download, FileDown, FileUp, Info, Moon, Repeat, ShieldCheck, Smartphone, Sun, Monitor, Trash2, UserX, type LucideIcon } from 'lucide-react';
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { formatCount } from '../lib/format';
 import { useInstall } from '../lib/install';
@@ -57,6 +57,9 @@ export default function Profile() {
   const autoplay = usePlayer((s) => s.autoplay);
   const install = useInstall();
   const file = useRef<HTMLInputElement>(null);
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const exportLibrary = () => {
     const blob = new Blob([useLibrary.getState().exportJson()], { type: 'application/json' });
@@ -96,6 +99,23 @@ export default function Profile() {
                 <p className="truncate text-[14px] text-ink-1">{user.email}</p>
               </div>
             </div>
+            {editing ? (
+              <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={(event) => {
+                event.preventDefault();
+                if (!name.trim() || saving) return;
+                setSaving(true);
+                void useAccount.getState().updateProfile(name).then(() => {
+                  setEditing(false);
+                  toast.success('Profile updated');
+                }).catch(() => toast.error('Could not update your profile. Try again.')).finally(() => setSaving(false));
+              }}>
+                <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm">Display name
+                  <input autoFocus required maxLength={32} value={name} onChange={(event) => setName(event.target.value)} className="min-h-12 rounded-lg bg-surface-1 px-3 text-base" />
+                </label>
+                <Button type="submit" disabled={saving || !name.trim()}>Save</Button>
+                <Button type="button" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button>
+              </form>
+            ) : <Button variant="secondary" className="mt-4" onClick={() => { setName(user.display_name); setEditing(true); }}>Edit profile</Button>}
             {stats && (
               <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
                 {[
@@ -138,7 +158,7 @@ export default function Profile() {
       <Group title="Preferences">
         <Row icon={ThemeIcon} label="Appearance" hint={themeHint} onClick={() => open('theme')} />
         <Row icon={Repeat} label="Autoplay" hint="Keep playing similar music when the queue ends" trailing={<Switch checked={autoplay} onChange={(on) => usePlayer.getState().setAutoplay(on)} label="Autoplay" />} />
-        {!install.installed && <Row icon={Smartphone} label="Install the app" hint="Full screen, lock-screen controls, works offline" onClick={() => open('install')} />}
+        <Row icon={Smartphone} label={install.installed ? "App installed" : "Install the app"} hint={install.installed ? "Auralis is installed on this device" : "Add Auralis to your home screen"} onClick={() => open('install')} />
       </Group>
 
       <Group title="Your data">

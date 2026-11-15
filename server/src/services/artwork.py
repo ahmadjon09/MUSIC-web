@@ -29,6 +29,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -42,6 +43,8 @@ from .catalog.text import match_score, similarity
 from .discovery import artwork_variants
 
 log = logging.getLogger("auralis.art")
+
+_DEFAULT_TRACK_ART = (Path(__file__).resolve().parents[2] / "assets" / "default-artwork.png").read_bytes()
 
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
 MISS_TTL = 30 * 60
@@ -386,7 +389,7 @@ class ArtworkService:
         entry = await self.directory.track(track_id) if self.directory else None
         if entry is None:
             self.fallbacks += 1
-            return ArtResult(placeholder_svg(track_id), "image/svg+xml", False)
+            return ArtResult(_DEFAULT_TRACK_ART, "image/png", False)
         miss_key = f"t-{track_id}"
         if entry.art_url:
             result = await self._download(self._sized(entry.art_url, size))
@@ -407,7 +410,7 @@ class ArtworkService:
                     return artist
             self._miss(miss_key)
         self.fallbacks += 1
-        return ArtResult(placeholder_svg(f"{entry.artist}|{entry.title}", entry.title or entry.artist), "image/svg+xml", False)
+        return ArtResult(_DEFAULT_TRACK_ART, "image/png", False)
 
     async def _resolve_artist(self, artist_id: str, size: str, *, allow_placeholder: bool = True) -> ArtResult | None:
         entry = await self.directory.artist(artist_id) if self.directory else None

@@ -3,8 +3,11 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { deployment } from './scripts/deployment.mjs';
+import { deployment, WORKER_ORIGIN } from './scripts/deployment.mjs';
 import { staticHeaders } from './scripts/static-headers.ts';
+
+// This callback is serialized into the service worker, where `self` is available.
+declare const self: { location: { origin: string } };
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 const testing = Boolean(process.env.VITEST);
@@ -34,6 +37,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     plugins: [
+      { name: 'auralis-social-image', transformIndexHtml: (html) => html.replaceAll('%SITE_ORIGIN%', env.PUBLIC_SITE_URL?.trim() ? deployment(env, false).site : WORKER_ORIGIN) },
       react(),
       tailwindcss(),
       staticHeaders({ apiOrigin: publicApi, turnstile: Boolean(env.PUBLIC_TURNSTILE_SITE_KEY?.trim()) }),
@@ -47,7 +51,7 @@ export default defineConfig(({ mode }) => {
               injectRegister: false,
               manifest: false,
               // The big install icons are fetched by the OS when installing, not needed offline.
-              includeAssets: ['favicon.svg', 'default-artwork.svg', 'icons/icon-192.png', 'icons/maskable-192.png', 'apple-touch-icon.png'],
+              includeAssets: ['favicon.svg', 'default-artwork.png', 'icons/icon-192.png', 'icons/maskable-192.png', 'apple-touch-icon.png'],
               workbox: {
                 globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
                 navigateFallback: '/index.html',
@@ -56,9 +60,9 @@ export default defineConfig(({ mode }) => {
                 cleanupOutdatedCaches: true,
                 runtimeCaching: [
                   {
-                    // Covers never change under the same address and cost the API a wake-up.
+                    // Revalidate covers: a temporary placeholder can later become a real image.
                     urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/art/'),
-                    handler: 'CacheFirst',
+                    handler: 'StaleWhileRevalidate',
                     options: {
                       cacheName: 'auralis-art-v1',
                       expiration: { maxEntries: 500, maxAgeSeconds: 30 * 24 * 3600 },
@@ -66,17 +70,18 @@ export default defineConfig(({ mode }) => {
                     },
                   },
                   {
-                    // Public catalogue reads: show the last answer at once, refresh behind it.
+                    // Reuse public catalogue reads for five minutes to avoid repeat downloads.
                     // Never account data, tickets or streams, and never a request that
                     // carries the account token: those answers belong to one person.
                     urlPattern: ({ url, request }) =>
                       request.method === 'GET' &&
+                      url.origin === self.location.origin &&
                       !request.headers.has('x-auth-token') &&
                       /^\/api\/v1\/(charts|genres|search|tracks|artists|playlists|uptime)(\/|$)/.test(url.pathname),
-                    handler: 'StaleWhileRevalidate',
+                    handler: 'CacheFirst',
                     options: {
-                      cacheName: 'auralis-catalogue-v1',
-                      expiration: { maxEntries: 250, maxAgeSeconds: 24 * 3600 },
+                      cacheName: 'auralis-catalogue-v2',
+                      expiration: { maxEntries: 250, maxAgeSeconds: 5 * 60 },
                       cacheableResponse: { statuses: [200] },
                     },
                   },

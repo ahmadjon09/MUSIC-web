@@ -88,7 +88,7 @@ export function InstallModal() {
           <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-accent-ink">
             <Smartphone size={22} aria-hidden />
           </span>
-          <p className="text-[15px] leading-relaxed text-ink-1">Install it and Auralis opens like any app, full screen, with controls on your lock screen. It also starts faster and keeps working when the connection drops.</p>
+          <p className="text-[15px] leading-relaxed text-ink-1">Install it and Auralis opens like any app, full screen, with controls on your lock screen. Your saved library stays available offline; streaming requires a connection.</p>
         </div>
         <div className="mt-5">
           {install.installed ? (
@@ -99,9 +99,13 @@ export function InstallModal() {
               block
               icon={<Download size={20} aria-hidden />}
               onClick={async () => {
-                const outcome = await install.prompt();
-                if (outcome === 'accepted') toast.success('Installed');
-                close();
+                try {
+                  const outcome = await install.prompt();
+                  if (outcome === 'accepted') toast.success('Install requested');
+                  if (outcome !== 'unavailable') close();
+                } catch {
+                  toast.error('Could not open the install prompt. Use your browser menu instead.');
+                }
               }}
             >
               Install app

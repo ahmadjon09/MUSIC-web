@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-router/dom';
 import { engine } from '../audio/engine';
 import { preloadModal, COMMON_MODALS } from '../modals/registry';
 import { queryClient } from '../lib/query';
+import { shouldSaveData } from '../lib/data-saver';
 import { installPlayerPersistence } from '../stores/player';
 import { ErrorBoundary } from './ErrorBoundary';
 import { routes, preloadLikelyRoutes } from './routes';
@@ -22,10 +23,12 @@ export function App() {
   useEffect(() => {
     engine.mount();
     const stopSaving = installPlayerPersistence();
-    preloadLikelyRoutes();
-    const warm = () => COMMON_MODALS.forEach(preloadModal);
-    if ('requestIdleCallback' in window) window.requestIdleCallback(warm, { timeout: 5000 });
-    else setTimeout(warm, 3000);
+    if (!shouldSaveData()) {
+      preloadLikelyRoutes();
+      const warm = () => { if (!shouldSaveData()) COMMON_MODALS.forEach(preloadModal); };
+      if ('requestIdleCallback' in window) window.requestIdleCallback(warm, { timeout: 5000 });
+      else setTimeout(warm, 3000);
+    }
     return () => {
       stopSaving();
       engine.unmount();

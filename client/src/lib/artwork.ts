@@ -2,7 +2,7 @@
  * Utilities for track artwork fallback and procedural placeholder generation.
  */
 
-export const DEFAULT_ARTWORK = '/default-artwork.svg';
+export const DEFAULT_ARTWORK = '/default-artwork.png';
 
 const PALETTES: [string, string][] = [
   ['#e8a33d', '#9e6216'],

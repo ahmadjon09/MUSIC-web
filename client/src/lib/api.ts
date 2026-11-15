@@ -15,6 +15,7 @@ import { absolutizeAssets } from './assets';
 import type {
   AccountEvent,
   AccountLibrary,
+  AccountUser,
   Artist,
   ArtistList,
   AuthResponse,
@@ -456,6 +457,7 @@ export const api = {
     apiPost<AuthResponse>('/api/v1/auth/login', { email, password }),
   logout: () => apiPost<{ ok: boolean }>('/api/v1/auth/logout'),
   me: () => apiGet<MeResponse>('/api/v1/me'),
+  updateProfile: (display_name: string) => apiPost<AccountUser>('/api/v1/me/profile', { display_name }),
   /** Erase the account and everything stored with it. The password is asked for again. */
   deleteAccount: (password: string) => apiPost<{ ok: boolean }>('/api/v1/me/delete', { password }),
   /** Listening history, playback time, likes and searches, up to 100 per call. */

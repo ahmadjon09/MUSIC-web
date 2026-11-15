@@ -458,3 +458,11 @@ async def test_concurrent_identical_searches_share_one_request() -> None:
     assert all(len(r) == 3 for r in results)
     assert calls["n"] == 1
     await primary.close()
+
+
+def test_relative_audio_attributes_are_resolved_against_source():
+    listing = parse_listing('<div data-mp3="/audio/example.mp3"><span class="track__artist">Artist</span><span class="track__title">Song</span></div>', "https://music.example")
+    assert len(listing.rows) == 1
+    assert listing.rows[0].mp3_url == "https://music.example/audio/example.mp3"
+    fallback = parse_listing('<li>Artist - Song <a href="/audio/song.mp3">Download</a></li>', "https://music.example")
+    assert fallback.rows[0].mp3_url == "https://music.example/audio/song.mp3"

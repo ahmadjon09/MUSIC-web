@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [back-button, layout, a11y, pwa, flows, anonymity]
+        suite: [back-button, layout, a11y, pwa, flows, anonymity, offline-orientation]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

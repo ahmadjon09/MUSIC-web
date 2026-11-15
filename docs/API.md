@@ -82,6 +82,7 @@ placeholder is short-lived so a later successful lookup can replace it. `ETag`/`
 | --- | --- |
 | `POST /auth/register`, `POST /auth/login` | `{email, password}` and nothing else (extra fields are a `400`) → `{token, expires_at, user{id, email, display_name, avatar_url, created_at}}` |
 | `POST /auth/logout` | |
+| `POST /me/profile` | `{display_name}`: update the signed-in user’s name (1–32 characters, trimmed); returns the updated user |
 | `GET /me` | `{user, library{likes, history, searches, stats{plays, listened_minutes, likes}}}` |
 | `POST /me/events` | `{events ≤ 100}`: `play{client_id, track_id, duration_ms, listened_ms, completed?, context?, at?}`, `like`/`unlike{track_id, at?}`, `search{q}`. A repeated `client_id` updates that play instead of counting a second one. |
 | `POST /me/sync` | `{likes ≤ 2000, history ≤ 500, searches ≤ 100}`: repeat-safe union merge, returns the library |

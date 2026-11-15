@@ -4,6 +4,8 @@ import { ModalRoute } from './ModalRoute';
 import { REGISTRY } from './registry';
 import { useModals } from './useModals';
 import { Spinner } from '../ui/Spinner';
+import { useMediaQuery } from '../ui/hooks';
+import { PHONE_LANDSCAPE } from '../app/PortraitNotice';
 
 /** Long enough for the exit animation (0.22–0.24s) to finish. */
 const LEAVE_MS = 260;
@@ -51,6 +53,7 @@ export function useLeaving(stack: readonly ModalEntry[]): Item[] {
 export function ModalHost() {
   const { stack, close } = useModals();
   const items = useLeaving(stack);
+  const landscape = useMediaQuery(PHONE_LANDSCAPE);
   const topDepth = Math.max(-1, ...items.filter((item) => !item.closing).map((item) => item.depth));
 
   return (
@@ -66,8 +69,8 @@ export function ModalHost() {
             size={def.size}
             dismissible={def.dismissible}
             depth={item.depth}
-            isTop={!item.closing && item.depth === topDepth}
-            covered={!item.closing && item.depth < topDepth}
+            isTop={!landscape && !item.closing && item.depth === topDepth}
+            covered={!item.closing && (landscape || item.depth < topDepth)}
             closing={item.closing}
             onClose={close}
           >

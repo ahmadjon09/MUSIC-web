@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
@@ -88,6 +88,20 @@ def extract_url(value: str | None) -> str | None:
         return None
     url = text[start.start():].split()[0].rstrip(".,;:")
     return url if urlsplit(url).netloc else None
+
+
+def extract_listing_url(value: str | None, origin: str) -> str | None:
+    """Resolve relative media attributes against the source, in addition to absolute URLs."""
+    absolute = extract_url(value)
+    if absolute:
+        return absolute
+    if not value or not origin:
+        return None
+    value = value.strip().strip("<>\"' \t\r\n")
+    if not value or value.startswith(("#", "?")) or re.match(r"^[a-z][a-z0-9+.-]*:", value, re.I):
+        return None
+    resolved = urljoin(origin + "/", value)
+    return resolved if urlsplit(resolved).scheme in ("http", "https") and urlsplit(resolved).netloc else None
 
 
 def normalize_path(href: str | None, origin: str = "") -> str | None:
@@ -166,7 +180,7 @@ def _structured(tree: LexborHTMLParser, origin: str) -> tuple[list[Row], int]:
     rows: list[Row] = []
     weak = 0
     for node in tree.css("[data-mp3]"):
-        mp3 = extract_url(node.attributes.get("data-mp3"))
+        mp3 = extract_listing_url(node.attributes.get("data-mp3"), origin)
         if not mp3:
             continue
         artist_node = _first(node, ".track__artist", 'a[href*="/artist/"]')
@@ -197,7 +211,7 @@ def _structured(tree: LexborHTMLParser, origin: str) -> tuple[list[Row], int]:
         image = None
         img = node.css_first("img")
         if img is not None:
-            image = extract_url(img.attributes.get("data-src") or img.attributes.get("src"))
+            image = extract_listing_url(img.attributes.get("data-src") or img.attributes.get("src"), origin)
         duration = parse_duration(_text(_first(node, ".dur", ".duration", "[class*='dur']")))
         rows.append(
             Row(
@@ -238,7 +252,7 @@ def _attributes(tree: LexborHTMLParser, origin: str) -> list[Row]:
             value = attrs.get(name)
             if not value or ".mp3" not in value.lower():
                 continue
-            url = extract_url(value)
+            url = extract_listing_url(value, origin)
             if not url or url in seen:
                 continue
             seen.add(url)

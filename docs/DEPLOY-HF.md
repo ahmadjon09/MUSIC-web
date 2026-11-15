@@ -19,7 +19,11 @@ Ikkalasi ham [DEPLOY-CF.md](DEPLOY-CF.md) da yozilgan.
    **Space → Settings → Persistent storage** ni yoqing: u `/data` ga ulanadi va server
    uni o'zi topadi (`DATA_DIR` berilmagan bo'lsa, `/data` yozish mumkin bo'lganda shu
    papka olinadi). Yoqmasangiz ham hammasi ishlaydi, lekin Space qayta ishga
-   tushganda hisoblar, tarix va holat yozuvlari **o'chib ketadi**.
+   tushganda hisoblar, tarix va holat yozuvlari **o'chib ketadi**. Kodning o'zi
+   persistent diskni yoqa olmaydi. Space sozlamalarida uni yoqqach, `DATA_DIR`
+   va `DATABASE_PATH` qiymatlari `/data` dan tashqariga ishora qilmasligini
+   tekshiring; keyin ma'lumot yozib, Space restartidan so'ng tekshiring. Diskni
+   yoqish oldin yo'qolgan ma'lumotlarni qaytarmaydi.
 
 ## 2. GitHub sozlamalari (bir marta)
 

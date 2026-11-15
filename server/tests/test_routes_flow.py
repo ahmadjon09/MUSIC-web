@@ -332,10 +332,9 @@ class TestArtwork:
         found = stack.client.get("/api/v1/search?q=nobody&limit=5", headers=stack.headers).json()["items"]
         primary = next(t for t in found if is_primary_track(t["id"]))
         response = stack.client.get(primary["artwork"]["large"], headers=stack.headers)
-        assert response.status_code == 200 and response.headers["content-type"] == "image/svg+xml"
-        assert response.content.startswith(b"<svg") or b"<svg" in response.content[:200]
+        assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+        assert response.content.startswith(b"\x89PNG\r\n\x1a\n")
         assert "max-age=900" in response.headers["cache-control"] and "immutable" not in response.headers["cache-control"]
-        assert "default-src 'none'" in response.headers["content-security-policy"]
 
     def test_artist_images_and_unknown_ids(self, stack: Stack) -> None:
         stack.primary.set("rayhon", [row("Rayhon", "Song", 1)])
@@ -345,7 +344,7 @@ class TestArtwork:
         image = stack.client.get(artist_url, headers=stack.headers)
         assert image.status_code == 200 and image.headers["content-type"] in ("image/svg+xml", "image/png")
         unknown = stack.client.get("/api/v1/art/p" + "0" * 16, headers=stack.headers)
-        assert unknown.status_code == 200 and unknown.headers["content-type"] == "image/svg+xml"  # a cover, never a 404
+        assert unknown.status_code == 200 and unknown.headers["content-type"] == "image/png"  # a cover, never a 404
         assert stack.client.get("/api/v1/art/..%2Fsecret", headers=stack.headers).status_code in (400, 404)
         assert stack.client.get("/api/v1/art/p" + "0" * 16 + "?s=huge", headers=stack.headers).status_code == 400
 
@@ -572,3 +571,19 @@ class TestDeletingAnAccount:
         stack.client.post("/api/v1/me/delete", headers=stack.auth(mine), json={"password": "correct horse battery"})
         me = stack.client.get("/api/v1/me", headers=stack.auth(other))
         assert me.status_code == 200 and me.json()["library"]["stats"]["likes"] == 1
+
+
+class TestProfileEditing:
+    def test_profile_is_private_validated_and_persists(self, stack: Stack) -> None:
+        mine = stack.register()["token"]
+        other = stack.register("grace.hopper@example.com", "another long password")["token"]
+        url = "/api/v1/me/profile"
+        assert stack.client.post(url, headers=stack.headers, json={"display_name": "Ada"}).status_code == 401
+        for body in ({"display_name": "  "}, {"display_name": "x" * 33}, {"display_name": "Ada", "id": "other"}):
+            assert stack.client.post(url, headers=stack.auth(mine), json=body).status_code == 400
+        response = stack.client.post(url, headers=stack.auth(mine), json={"display_name": "  Ada Lovelace  "})
+        assert response.status_code == 200 and response.json()["display_name"] == "Ada Lovelace"
+        assert stack.client.get("/api/v1/me", headers=stack.auth(mine)).json()["user"]["display_name"] == "Ada Lovelace"
+        assert stack.client.get("/api/v1/me", headers=stack.auth(other)).json()["user"]["display_name"] != "Ada Lovelace"
+        login = stack.client.post("/api/v1/auth/login", headers=stack.headers, json={"email": "ada.lovelace@example.com", "password": "correct horse battery"})
+        assert login.json()["user"]["display_name"] == "Ada Lovelace"

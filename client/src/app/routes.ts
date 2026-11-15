@@ -7,6 +7,7 @@
  */
 import type { RouteObject } from 'react-router';
 import { ROUTE_ROOTS } from './route-table';
+import { shouldSaveData } from '../lib/data-saver';
 
 type Loader = () => Promise<{ default: React.ComponentType }>;
 
@@ -69,7 +70,7 @@ export function preloadRoute(path: string): void {
 
 /** After launch, fetch the screens a listener is most likely to visit next, without competing with first paint. */
 export function preloadLikelyRoutes(): void {
-  const run = () => ['search', 'library', 'recognize', 'track', 'profile'].forEach(preloadRoute);
+  const run = () => { if (!shouldSaveData()) ['search', 'library', 'recognize', 'track', 'profile'].forEach(preloadRoute); };
   if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 4000 });
   else setTimeout(run, 2500);
 }

@@ -8,7 +8,7 @@ export function OfflineBanner() {
   return (
     <div role="status" className="flex min-h-9 flex-none items-center justify-center gap-2 bg-surface-3 px-4 pt-[var(--sat)] text-[13px] font-medium text-ink-1" style={{ animation: 'banner-in 0.25s var(--ease-out)' }}>
       <WifiOff size={16} aria-hidden />
-      You&apos;re offline. Your library and saved music still work.
+      You&apos;re offline. Your saved library is available. Streaming requires a connection.
     </div>
   );
 }

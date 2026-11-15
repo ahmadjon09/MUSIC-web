@@ -64,7 +64,10 @@ def _is_loopback_pattern(entry: str) -> bool:
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     from src.api.deps import Services
 
-    services = Services.create(get_settings())
+    settings = get_settings()
+    if os.environ.get("SPACE_ID") and not os.path.ismount("/data"):
+        log.warning("Persistent storage is not mounted at /data. Database changes may be lost on restart; enable Persistent storage in Space settings.")
+    services = Services.create(settings)
     application.state.services = services
 
     keeper = ExtractorKeeper(services.settings)

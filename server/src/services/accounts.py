@@ -269,6 +269,15 @@ class AccountService:
         )
 
     # ------------------------------------------------------------------ credentials
+    async def update_profile(self, user_id: str, display_name: str) -> User:
+        def update(conn: sqlite3.Connection) -> sqlite3.Row:
+            conn.execute("UPDATE users SET display_name = ? WHERE id = ?", (display_name, user_id))
+            return conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+
+        row = await self.db.write(update)
+        self._memo = {digest: memo for digest, memo in self._memo.items() if memo[0].id != user_id}
+        return self._user(row)
+
     async def register(self, email: str, password: str, *, label: str = "") -> tuple[User, str, int]:
         email = normalise_email(email)
         check_password(password, email)

@@ -26,6 +26,7 @@ from ..models.schemas import (
     EventBatch,
     MeResponse,
     PasswordConfirm,
+    ProfileUpdate,
     SyncSnapshot,
 )
 from ..services.accounts import AccountService
@@ -97,6 +98,12 @@ async def delete_me(services: ServicesDep, client: ClientDep, user: UserDep, bod
 async def me(services: ServicesDep, client: ClientDep, user: UserDep) -> MeResponse:
     library = await _accounts(services).library(user.id)
     return MeResponse(user=AccountUser(**user.public()), library=AccountLibrary(**library))
+
+
+@router.post("/me/profile", response_model=AccountUser)
+async def update_profile(services: ServicesDep, client: ClientDep, user: UserDep, body: ProfileUpdate) -> AccountUser:
+    updated = await _accounts(services).update_profile(user.id, body.display_name)
+    return AccountUser(**updated.public())
 
 
 @router.post("/me/events", response_model=dict)

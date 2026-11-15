@@ -56,6 +56,7 @@ async function prompt(): Promise<'accepted' | 'dismissed' | 'unavailable'> {
   if (!deferred) return 'unavailable';
   const event = deferred;
   deferred = null;
+  version += 1;
   emit();
   await event.prompt();
   const { outcome } = await event.userChoice;

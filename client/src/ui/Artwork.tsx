@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { generateArtworkDataUrl } from '../lib/artwork';
+import { DEFAULT_ARTWORK } from '../lib/artwork';
 import { ownImage } from '../lib/sanitize';
 import { cn } from '../lib/cn';
 import type { Artwork as ArtworkSet } from '../lib/types';
@@ -27,7 +27,7 @@ interface ArtworkProps {
  * The API publishes three sizes (120, 300 and 600px); srcset lets the browser pick
  * the one that matches the screen's density instead of always fetching the largest.
  */
-export const Artwork = memo(function Artwork({ art, seed, alt = '', sizes, priority = false, round = false, className }: ArtworkProps) {
+export const Artwork = memo(function Artwork({ art, alt = '', sizes, priority = false, round = false, className }: ArtworkProps) {
   const small = ownImage(art?.small);
   const medium = ownImage(art?.medium);
   const large = ownImage(art?.large);
@@ -47,7 +47,7 @@ export const Artwork = memo(function Artwork({ art, seed, alt = '', sizes, prior
     setLoaded(false);
   }, [primary]);
 
-  const src = failed || !primary ? generateArtworkDataUrl(seed) : primary;
+  const src = failed || !primary ? DEFAULT_ARTWORK : primary;
   const ready = loaded || failed || !primary;
 
   return (

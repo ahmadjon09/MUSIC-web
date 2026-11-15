@@ -172,15 +172,22 @@ export function useDragDismiss(panel: RefObject<HTMLElement | null>, root: RefOb
     if (!el || !options.enabled) return;
     let id = -1;
     let startY = 0;
+    let startX = 0;
     let startAt = 0;
     let dy = 0;
     let dragging = false;
 
     const onDown = (event: PointerEvent) => {
       if (event.pointerType === 'mouse' || !event.isPrimary) return;
-      if (!(event.target as Element | null)?.closest('[data-drag-handle]')) return;
+      const target = event.target as Element | null;
+      if (!target?.closest('[data-drag-handle]')) return;
+      // A tap on a control inside the handle (the player's collapse / more buttons,
+      // the cover button) must reach the control. Tracking it as a drag would let
+      // pointer capture steal the click whenever a finger trembles a few pixels.
+      if (target.closest('button, a, input, textarea, select, [role="slider"], [role="switch"], [role="menuitem"], [contenteditable="true"]')) return;
       id = event.pointerId;
       startY = event.clientY;
+      startX = event.clientX;
       startAt = event.timeStamp;
       dy = 0;
       dragging = false;
@@ -189,7 +196,10 @@ export function useDragDismiss(panel: RefObject<HTMLElement | null>, root: RefOb
       if (event.pointerId !== id) return;
       dy = event.clientY - startY;
       if (!dragging) {
-        if (Math.abs(dy) < 6) return;
+        // Only a mostly-vertical pull is a dismiss: horizontal jitter on a tap
+        // must not turn into a drag (and must not steal the tap's click).
+        const dx = event.clientX - startX;
+        if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(dx)) return;
         dragging = true;
         el.setPointerCapture(id);
         el.style.transition = 'none';

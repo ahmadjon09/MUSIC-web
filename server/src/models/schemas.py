@@ -192,6 +192,11 @@ class Credentials(BaseModel):
     password: str = Field(max_length=128)
 
 
+class ProfileUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    display_name: str = Field(min_length=1, max_length=32)
+
+
 class AccountUser(BaseModel):
     id: str
     email: str

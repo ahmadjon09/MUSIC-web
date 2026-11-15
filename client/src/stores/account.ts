@@ -42,6 +42,7 @@ export interface AccountState {
   /** Sign out. With `wipeDevice` the library on this device goes too. */
   logout: (options?: { wipeDevice?: boolean }) => Promise<void>;
   refresh: () => Promise<void>;
+  updateProfile: (name: string) => Promise<void>;
   /** Erase the account on the server, then sign out here. Needs the password. */
   deleteAccount: (password: string) => Promise<void>;
 }
@@ -225,6 +226,14 @@ export const useAccount = create<AccountState>()((set, get) => {
         throw friendlyAuthError(error);
       }
       leave(); // the account no longer exists, so neither does the token; this device's library stays unless removed separately
+    },
+
+    updateProfile: async (name) => {
+      const user = await api.updateProfile(name.trim());
+      if (get().user?.id !== user.id) return;
+      set({ user });
+      const stored = readStored();
+      if (stored?.user.id === user.id) writeStored({ ...stored, user });
     },
 
     refresh: async () => {

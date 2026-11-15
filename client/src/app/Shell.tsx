@@ -11,6 +11,9 @@ import { ToastHost } from '../ui/ToastHost';
 import { ErrorBoundary } from './ErrorBoundary';
 import { RouteProgress, SideNav, TabBar } from './Navigation';
 import { OfflineBanner } from './OfflineBanner';
+import { OfflinePage } from './OfflinePage';
+import { PHONE_LANDSCAPE, PortraitNotice } from './PortraitNotice';
+import { useMediaQuery, useOnline } from '../ui/hooks';
 import { ScrollManager } from './ScrollManager';
 
 /** A phone's keyboard is up while a text field has focus. The bars step aside so the field keeps its room. */
@@ -64,6 +67,8 @@ export function Shell() {
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const playerOn = usePlayer((state) => state.queue.length > 0);
   const keyboard = useKeyboardOpen();
+  const online = useOnline();
+  const landscape = useMediaQuery(PHONE_LANDSCAPE);
   const { pathname } = useLocation();
   // The page behind a modal is inert. Derived from the address, so it lifts in the very
   // commit that closes the modal: focus can then return to the control that opened it.
@@ -71,7 +76,7 @@ export function Shell() {
 
   return (
     <ScrollerContext.Provider value={scroller}>
-      <div id="app" inert={modalOpen || undefined} className="app bg-bg text-ink-0" data-player={playerOn ? 'on' : 'off'} data-keyboard={keyboard ? 'open' : 'closed'}>
+      <div id="app" inert={modalOpen || landscape || undefined} className="app bg-bg text-ink-0" data-player={playerOn ? 'on' : 'off'} data-keyboard={keyboard ? 'open' : 'closed'}>
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[110] focus:rounded-lg focus:bg-accent focus:px-4 focus:py-3 focus:font-semibold focus:text-accent-ink">
           Skip to content
         </a>
@@ -82,7 +87,7 @@ export function Shell() {
             <ErrorBoundary resetKey={pathname}>
               <Suspense fallback={<PageFallback />}>
                 <div key={pathname} className="page-enter mx-auto w-full max-w-[1200px]">
-                  <Outlet />
+                  {!online && pathname === '/' ? <OfflinePage /> : <Outlet />}
                 </div>
               </Suspense>
             </ErrorBoundary>
@@ -98,6 +103,7 @@ export function Shell() {
       <ScrollManager />
       <ModalHost />
       <ToastHost />
+      <PortraitNotice />
     </ScrollerContext.Provider>
   );
 }
