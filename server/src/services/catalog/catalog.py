@@ -171,6 +171,26 @@ class Catalog:
         self._sign = sign or (lambda url: sign_remote(url, self.settings.session_secret))
         self._caches: dict[str, SwrCache] = {}
         self._bridge = SwrCache(1800, stale=1800, max_items=3000)
+        self.last_primary_status: str = "disabled" if (primary is None or not primary.enabled) else "idle"
+        self.last_discovery_status: str = "idle"
+        self._last_primary_warn: float = 0.0
+
+    def _note_primary_failure(self, code: str) -> None:
+        import time as _time
+
+        self.last_primary_status = code
+        now = _time.monotonic()
+        if now - self._last_primary_warn > 30.0:
+            self._last_primary_warn = now
+            log.warning(
+                "primary catalogue unavailable; falling back to secondary catalogue",
+                extra={"extra_fields": {"reason": code}},
+            )
+
+    def source_header(self) -> str:
+        """Compact neutral source-state token for ``X-Auralis-Source``."""
+        primary_state = "disabled" if (self.primary is None or not self.primary.enabled) else self.last_primary_status
+        return f"primary={primary_state};discovery={self.last_discovery_status}"
 
     # ------------------------------------------------------------------ caching
     def _cache(self, name: str, ttl: float, keep: float = 6 * 3600) -> SwrCache:
@@ -185,28 +205,50 @@ class Catalog:
     # ------------------------------------------------------------------ source wrappers
     async def _primary_rows(self, query: str, *, budget: float | None = None) -> list[Row]:
         if self.primary is None or not self.primary.enabled or not query.strip():
+            if self.primary is None or not self.primary.enabled:
+                self.last_primary_status = "disabled"
             return []
         task = asyncio.ensure_future(self.primary.search(query))
         try:
-            return await asyncio.wait_for(asyncio.shield(task), budget) if budget else await task
+            rows = await asyncio.wait_for(asyncio.shield(task), budget) if budget else await task
+            self.last_primary_status = "ok" if rows else "empty"
+            return rows
         except asyncio.TimeoutError:
             task.add_done_callback(lambda t: t.cancelled() or t.exception())  # keep filling the cache quietly
+            self._note_primary_failure("timeout")
             return []
-        except _SOFT_ERRORS:
+        except _SOFT_ERRORS as exc:
+            code = getattr(exc, "code", None) or type(exc).__name__.lower()
+            self._note_primary_failure(str(code))
             return []
 
-    async def _primary_page(self, path: str | None) -> list[Row]:
+    async def _primary_page(self, path: str | None, *, budget: float | None = None) -> list[Row]:
         if self.primary is None or not self.primary.enabled or not path:
+            if self.primary is None or not self.primary.enabled:
+                self.last_primary_status = "disabled"
             return []
+        task = asyncio.ensure_future(self.primary.page(path))
         try:
-            return await self.primary.page(path)
-        except _SOFT_ERRORS:
+            rows = await asyncio.wait_for(asyncio.shield(task), budget) if budget else await task
+            if rows:
+                self.last_primary_status = "ok"
+            return rows
+        except asyncio.TimeoutError:
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            self._note_primary_failure("timeout")
+            return []
+        except _SOFT_ERRORS as exc:
+            code = getattr(exc, "code", None) or type(exc).__name__.lower()
+            self._note_primary_failure(str(code))
             return []
 
     async def _discovery_search(self, query: str, limit: int, offset: int) -> tuple[list[dict[str, Any]], str | None, int]:
         try:
-            return await self.discovery.search_tracks(query, limit=limit, offset=offset)
-        except _SOFT_ERRORS:
+            items, cursor, total = await self.discovery.search_tracks(query, limit=limit, offset=offset)
+            self.last_discovery_status = "ok" if items else "empty"
+            return items, cursor, total
+        except _SOFT_ERRORS as exc:
+            self.last_discovery_status = getattr(exc, "code", None) or "unavailable"
             return [], None, 0
 
     # ------------------------------------------------------------------ publishing
@@ -727,14 +769,29 @@ class Catalog:
         offset = decode_cursor(cursor)
 
         async def run() -> tuple[list[dict[str, Any]], str | None]:
+            primary_task = (
+                asyncio.ensure_future(self._primary_page("/", budget=PRIMARY_BUDGET))
+                if offset == 0
+                else None
+            )
             try:
                 items, next_cursor = await self.discovery.chart_trending(limit=limit, offset=offset)
-            except _SOFT_ERRORS:
+                self.last_discovery_status = "ok" if items else "empty"
+            except _SOFT_ERRORS as exc:
+                self.last_discovery_status = getattr(exc, "code", None) or "unavailable"
                 items, next_cursor = [], None
             published = await self.publish_discovery_tracks(items)
-            if not published and offset == 0:
-                rows = await self._primary_rows("top hits", budget=PRIMARY_BUDGET)
-                return await self.publish_rows(rows[:limit]), None
+            if primary_task is not None:
+                home_rows = await primary_task
+                if not home_rows and not published:
+                    home_rows = await self._primary_rows("top hits", budget=PRIMARY_BUDGET)
+                if home_rows:
+                    primary_items = await self.publish_rows(home_rows[:limit])
+                    if not published:
+                        return primary_items[:limit], None
+                    have = {_track_key(t) for t in primary_items}
+                    merged = blend(primary_items + [t for t in published if _track_key(t) not in have], share=0.35)
+                    return merged[:limit], next_cursor
             return published, next_cursor
 
         return await self.cached("charts", f"{limit}|{offset}", 300, run)
@@ -745,21 +802,49 @@ class Catalog:
 
         async def run() -> tuple[list[dict[str, Any]], str | None]:
             page = min(limit, 50)
+            primary_task = None
+            if offset == 0 and self.primary is not None and self.primary.enabled:
+                genre_fn = getattr(self.primary, "genre_listing", None)
+                if callable(genre_fn):
+                    primary_task = asyncio.ensure_future(self._primary_genre(slug, genre["query"]))
+                else:
+                    primary_task = asyncio.ensure_future(self._primary_rows(genre["query"], budget=PRIMARY_BUDGET))
+
             raw, _c, _t = await self._discovery_search(genre["query"], page, offset)
             playable = [t for t in raw if t.get("playable", True)]
             playable.sort(key=engagement_score, reverse=True)
             items = await self.publish_discovery_tracks(playable)
-            if len(items) < page // 2 and offset == 0:
-                rows = await self._primary_rows(genre["query"], budget=PRIMARY_BUDGET)
-                have = {_track_key(t) for t in items}
-                extra = [t for t in await self.publish_rows(rows[:page]) if _track_key(t) not in have]
-                items.extend(extra)
+            if primary_task is not None:
+                rows = await primary_task
+                if rows:
+                    have = {_track_key(t) for t in items}
+                    extra = [t for t in await self.publish_rows(rows[:page]) if _track_key(t) not in have]
+                    if items:
+                        items = blend(extra + items, share=0.3)[:page]
+                    else:
+                        items = extra[:page]
             # The offset advances by the requested page size, not by how many rows
             # survived the filter: the upstream index is what the cursor means.
             next_cursor = encode_cursor(offset + page) if len(raw) >= page else None
             return items, next_cursor
 
         return await self.cached("genre", f"{slug}|{limit}|{offset}", 600, run)
+
+    async def _primary_genre(self, slug: str, fallback_query: str) -> list[Row]:
+        if self.primary is None or not self.primary.enabled:
+            return []
+        genre_fn = getattr(self.primary, "genre_listing", None)
+        if callable(genre_fn):
+            try:
+                rows = await asyncio.wait_for(asyncio.shield(asyncio.ensure_future(genre_fn(slug))), PRIMARY_BUDGET)
+                if rows:
+                    self.last_primary_status = "ok"
+                    return rows
+            except asyncio.TimeoutError:
+                self._note_primary_failure("timeout")
+            except _SOFT_ERRORS as exc:
+                self._note_primary_failure(str(getattr(exc, "code", None) or type(exc).__name__.lower()))
+        return await self._primary_rows(fallback_query, budget=PRIMARY_BUDGET)
 
     # ------------------------------------------------------------------ recognition
     async def recognition_matches(

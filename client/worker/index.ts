@@ -72,6 +72,7 @@ const PASS_RESPONSE = new Set([
   'last-modified',
   'retry-after',
   'vary',
+  'x-auralis-source',
   'x-content-type-options',
 ]);
 

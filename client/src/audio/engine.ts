@@ -512,6 +512,7 @@ export class AudioEngine {
   private handleLoadError(error: unknown, trackId: string): void {
     this.state._setBuffering(false);
     if (error instanceof ApiError) {
+      console.warn(`[Auralis] Stream resolve failed for ${trackId} (${error.status} ${error.code}): ${error.message}`);
       if (error.code === 'drm_protected' || error.code === 'track_unavailable' || error.status === 404) {
         this.state._setError("This track isn't available. Skipping…");
         window.setTimeout(() => this.state.next({ auto: true }), 1800);
@@ -533,6 +534,8 @@ export class AudioEngine {
         this.state._setPlaying(false);
         return;
       }
+    } else {
+      console.warn(`[Auralis] Stream load failed for ${trackId}:`, error);
     }
     this.state._setError("Couldn't start this track. Skipping to the next.");
     window.setTimeout(() => this.state.next({ auto: true }), 2200);
@@ -559,6 +562,7 @@ export class AudioEngine {
       });
       return;
     }
+    console.warn(`[Auralis] Audio playback failed for ${this.activeTrackId ?? 'unknown'} (media error code ${audio.error.code}).`);
     this.state._setBuffering(false);
     this.state._setError('Playback failed. Moving to the next track.');
     window.setTimeout(() => this.state.next({ auto: true }), 1500);

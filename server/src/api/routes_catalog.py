@@ -49,6 +49,7 @@ async def search(
     client: ClientDep,
     catalog: CatalogDep,
     user: OptionalUserDep,
+    response: Response,
     q: Annotated[str, Query(min_length=1, max_length=120)],
     type: Annotated[str, Query(pattern="^(tracks|artists|playlists)$")] = "tracks",
     limit: Annotated[int, Query(ge=1, le=50)] = 24,
@@ -62,12 +63,15 @@ async def search(
 
     if type == "artists":
         items, next_cursor, total = await catalog.search_artists(query, limit=limit, cursor=cursor)
+        response.headers["X-Auralis-Source"] = catalog.source_header()
         return ArtistList(items=[Artist(**i) for i in items], next_cursor=next_cursor, total=total)
     if type == "playlists":
         items, next_cursor, total = await catalog.search_playlists(query, limit=limit, cursor=cursor)
+        response.headers["X-Auralis-Source"] = catalog.source_header()
         return PlaylistList(items=[Playlist(**i) for i in items], next_cursor=next_cursor, total=total)
 
     items, next_cursor, total = await catalog.search_tracks(query, limit=limit, cursor=cursor)
+    response.headers["X-Auralis-Source"] = catalog.source_header()
     log.info("search", extra={"extra_fields": {
         "q": query[:40], "n": len(items), "ms": round((time.perf_counter() - started) * 1000, 1)
     }})

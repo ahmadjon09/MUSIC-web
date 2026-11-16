@@ -266,13 +266,29 @@ class TestFetcher:
         await fetcher.aclose()
 
     async def test_challenge_page_is_treated_as_a_block_then_gives_up_quietly(self) -> None:
+        from src.services.catalog.fetcher import SourceBlocked
+
         def handler(_request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, text=page("challenge"))
 
         fetcher = mock_fetcher(handler, retries=1)
-        with pytest.raises(SourceUnavailable):
+        with pytest.raises(SourceBlocked):
             await fetcher.get_html("/")
         assert fetcher.blocked == 2
+        await fetcher.aclose()
+
+    async def test_http_451_is_reported_as_geo_blocked(self) -> None:
+        from src.services.catalog.fetcher import SourceBlocked
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(451, text="Unavailable For Legal Reasons")
+
+        fetcher = mock_fetcher(handler, retries=0)
+        with pytest.raises(SourceBlocked) as exc_info:
+            await fetcher.get_html("/?mp3=test")
+        assert exc_info.value.code == "geo_blocked"
+        assert fetcher.last_error == "geo_blocked"
+        assert fetcher.blocked == 1
         await fetcher.aclose()
 
     async def test_server_errors_are_retried(self) -> None:
@@ -442,6 +458,127 @@ class TestPrimarySource:
         stale: DirTrack = entry
         new_url = await primary.refresh_audio(stale)
         assert new_url is not None and "fresh0001" in new_url
+        await primary.close()
+
+
+    def test_default_primary_source_url_is_configured_and_enabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.core.config import get_settings
+        from src.core.endpoints import endpoint
+
+        monkeypatch.delenv("PRIMARY_SOURCE_URL", raising=False)
+        get_settings.cache_clear()
+        default_url = endpoint("PRIMARY_SOURCE_URL")
+        assert default_url.startswith("https://") and "{query}" in default_url
+        primary = PrimarySource(get_settings())
+        assert primary.enabled is True
+        assert primary.origin.startswith("https://")
+        get_settings.cache_clear()
+
+    def test_restricted_rows_without_duration_or_mp3_are_skipped_while_public_rows_parse(self) -> None:
+        html = """
+        <div id="container"><div class="results">
+          <div class="chkd" data-mp3="https://media7.example.test/file/tok1/public-song.mp3">
+            <h2 class="track__name"><span class="title">
+              <a class="track__artist" href="/artist/100-artist/"><b>Artist One</b></a> -
+              <a class="track__title" href="/song/200-public-song/">Public Song</a>
+            </span></h2>
+            <div class="left-b"><span class="dur">3:24</span></div>
+          </div>
+          <div class="chkd">
+            <h2 class="track__name"><span class="title">
+              <a class="track__artist" href="/artist/100-artist/"><b>Artist One</b></a> -
+              <a class="track__title" href="/song/201-restricted-song/">Restricted No Audio</a>
+            </span></h2>
+          </div>
+          <div class="chkd" data-mp3="https://media7.example.test/file/tok2/no-dur.mp3">
+            <h2 class="track__name"><span class="title">
+              <a class="track__artist" href="/artist/100-artist/"><b>Artist One</b></a> -
+              <a class="track__title" href="/song/202-no-dur/">Missing Duration</a>
+            </span></h2>
+          </div>
+          <div class="chkd" data-mp3="https://media7.example.test/file/tok3/not-an-audio.html">
+            <h2 class="track__name"><span class="title">
+              <a class="track__artist" href="/artist/100-artist/"><b>Artist One</b></a> -
+              <a class="track__title" href="/song/203-bad-ext/">Bad Extension</a>
+            </span></h2>
+            <div class="left-b"><span class="dur">2:10</span></div>
+          </div>
+        </div></div>
+        """
+        listing = parse_listing(html, ORIGIN)
+        assert listing.strategy == "structured"
+        assert len(listing.rows) == 1
+        row = listing.rows[0]
+        assert row.artist == "Artist One"
+        assert row.title == "Public Song"
+        assert row.duration_s == 204
+        assert row.page_path == "/song/200-public-song/"
+
+    def test_single_song_onesongblock_page_parses_hero_and_related_without_duplicates(self) -> None:
+        html = f"""
+        <html><head><link rel="canonical" href="{ORIGIN}/song/555-hero-track/" /></head>
+        <body>
+          <div class="onesongblock">
+            <h3 class="onesongblock-name">
+              <span class="onesongblock-name-artist"><a href="/artist/77-hero/">Hero Artist</a></span> -
+              <span class="onesongblock-name-title">Hero Track</span>
+            </h3>
+            <span class="onesongblock-duration">4:05</span>
+            <div class="onesongblock-btns">
+              <a class="onesongblock-play" data-mp3="https://media7.example.test/file/fresh99/hero-track.mp3">Play</a>
+              <a class="onesongblock-dl" href="https://media7.example.test/file/fresh99/hero-track.mp3">Download</a>
+            </div>
+          </div>
+          <div class="results">
+            <div class="chkd" data-mp3="https://media7.example.test/file/rel1/related.mp3">
+              <span class="title">
+                <a class="track__artist" href="/artist/77-hero/">Hero Artist</a>
+                <a class="track__title" href="/song/556-related/">Related Song</a>
+              </span>
+              <span class="dur">2:50</span>
+            </div>
+          </div>
+        </body></html>
+        """
+        listing = parse_listing(html, ORIGIN)
+        assert len(listing.rows) == 2
+        hero = listing.rows[0]
+        assert hero.page_path == "/song/555-hero-track/"
+        assert hero.artist == "Hero Artist"
+        assert hero.title == "Hero Track"
+        assert hero.duration_s == 245
+        assert "fresh99" in hero.mp3_url
+
+    async def test_audio_address_is_refreshed_from_onesongblock_song_page(self) -> None:
+        from src.services.catalog.directory import DirTrack
+
+        song_html = """
+        <html><head><link rel="canonical" href="https://catalog.example.test/song/48151623/rayhon-sevgi/" /></head>
+        <body>
+          <div class="onesongblock">
+            <h3 class="onesongblock-name">
+              <span class="onesongblock-name-artist">Rayhon</span>
+              <span class="onesongblock-name-title">Sevgi</span>
+            </h3>
+            <span class="onesongblock-duration">3:10</span>
+            <div class="onesongblock-btns">
+              <a class="onesongblock-play" data-mp3="https://media7.example.test/dl/onesong999/rayhon-sevgi.mp3">Play</a>
+            </div>
+          </div>
+        </body></html>
+        """
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/song/"):
+                return httpx.Response(200, text=song_html, headers={"content-type": "text/html; charset=utf-8"})
+            return ok_page()
+
+        primary = make_primary(handler)
+        row = parse_listing(page("listing_structured"), ORIGIN).rows[0]
+        _payload, entry, _artist = primary_track(row)
+        stale: DirTrack = entry
+        new_url = await primary.refresh_audio(stale)
+        assert new_url is not None and "onesong999" in new_url
         await primary.close()
 
 

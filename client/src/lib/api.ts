@@ -258,6 +258,27 @@ export async function apiPost<T>(path: string, body?: unknown, options: RequestO
   return request<T>('POST', path, body, options);
 }
 
+const SOURCE_WARN_COOLDOWN_MS = 60_000;
+let lastSourceWarn = { header: '', at: 0 };
+
+function reportSourceHeader(header: string | null): void {
+  if (!header) return;
+  const states: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const [key, value] = part.split('=').map((s) => s.trim());
+    if (key && value) states[key] = value;
+  }
+  const primary = states.primary;
+  if (!primary || primary === 'ok' || primary === 'empty' || primary === 'idle') return;
+  const now = Date.now();
+  if (lastSourceWarn.header === header && now - lastSourceWarn.at < SOURCE_WARN_COOLDOWN_MS) return;
+  lastSourceWarn = { header, at: now };
+  const discovery = states.discovery ?? 'unknown';
+  console.warn(
+    `[Auralis] Primary audio catalogue is ${primary} (secondary=${discovery}). Check /api/v1/diagnostics/catalog for details.`,
+  );
+}
+
 /**
  * A read that needs no session. The status page uses it: a page that reports on
  * the API must keep working when the thing it reports on (session issuing
@@ -329,13 +350,15 @@ async function request<T>(
 
   if (!response.ok) {
     const payload = await safeJson(response);
-    throw new ApiError(
-      payload?.error?.message ?? 'That request failed.',
-      payload?.error?.code ?? 'request_failed',
-      response.status,
-    );
+    const code = payload?.error?.code ?? 'request_failed';
+    const message = payload?.error?.message ?? 'That request failed.';
+    if (response.status >= 500) {
+      console.warn(`[Auralis] API ${method} ${path} failed (${response.status} ${code}): ${message}`);
+    }
+    throw new ApiError(message, code, response.status);
   }
 
+  reportSourceHeader(response.headers.get('x-auralis-source'));
   return absolutizeAssets((await response.json()) as T);
 }
 
