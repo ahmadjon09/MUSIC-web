@@ -524,6 +524,58 @@ class TestAccountApi:
         response = stack.client.get("/api/v1/search?q=x", headers=stack.auth("expired-or-garbage"))
         assert response.status_code == 200 and response.json()["items"]
 
+    def test_update_profile_display_name_and_avatar_over_http(self, stack: Stack) -> None:
+        reg = stack.register("ada.lovelace@example.com")
+        token = reg["token"]
+        # Prime the auth token memo with a GET /me before updating.
+        initial = stack.client.get("/api/v1/me", headers=stack.auth(token)).json()["user"]
+        assert initial["display_name"] == "ada.lovelace"
+
+        new_seed = "a" * 64
+        updated = stack.client.patch(
+            "/api/v1/me",
+            json={"display_name": "  Ada   Lovelace  ", "avatar_seed": new_seed},
+            headers=stack.auth(token),
+        )
+        assert updated.status_code == 200
+        body = updated.json()
+        assert body["display_name"] == "Ada Lovelace"
+        assert body["avatar_url"] == f"/api/v1/avatar/{new_seed}.svg"
+        assert body["email"] == "ada.lovelace@example.com"
+
+        # Immediately reflected on GET /api/v1/me (memo invalidated/updated).
+        after = stack.client.get("/api/v1/me", headers=stack.auth(token)).json()["user"]
+        assert after["display_name"] == "Ada Lovelace"
+        assert after["avatar_url"] == f"/api/v1/avatar/{new_seed}.svg"
+
+    def test_update_profile_validation_and_auth(self, stack: Stack) -> None:
+        assert stack.client.patch("/api/v1/me", json={"display_name": "Ada"}, headers=stack.headers).status_code == 401
+        token = stack.register("ada@example.com")["token"]
+        assert stack.client.patch("/api/v1/me", json={}, headers=stack.auth(token)).status_code == 400
+        assert stack.client.patch("/api/v1/me", json={"display_name": "   "}, headers=stack.auth(token)).status_code == 400
+        assert stack.client.patch("/api/v1/me", json={"display_name": "x" * 49}, headers=stack.auth(token)).status_code == 400
+        assert stack.client.patch("/api/v1/me", json={"display_name": "Ada\nLovelace"}, headers=stack.auth(token)).status_code == 400
+        assert stack.client.patch("/api/v1/me", json={"avatar_seed": "not-hex"}, headers=stack.auth(token)).status_code == 400
+        assert stack.client.patch("/api/v1/me", json={"email": "other@example.com"}, headers=stack.auth(token)).status_code == 400
+
+    def test_cors_preflight_allows_patch_for_profile_edits(self, stack: Stack) -> None:
+        from fastapi.testclient import TestClient
+        from src.core.config import Settings
+        from src.core.cors import CorsMiddleware
+
+        cfg = Settings(
+            session_secret="cors-test-secret",
+            allowed_origins=("https://auralis.example.test",),
+            enforce_origin=True,
+        )
+        cors_client = TestClient(CorsMiddleware(stack.app, settings=cfg))
+        preflight = cors_client.options(
+            "/api/v1/me",
+            headers={"Origin": "https://auralis.example.test", "Access-Control-Request-Method": "PATCH"},
+        )
+        assert preflight.status_code == 204
+        assert "PATCH" in preflight.headers.get("access-control-allow-methods", "")
+
 
 def test_pid_helper_matches_the_id_shape() -> None:
     assert re.fullmatch(r"p[0-9a-f]{16}", pid(1))

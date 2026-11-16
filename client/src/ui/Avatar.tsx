@@ -8,17 +8,30 @@ import { useAccount } from '../stores/account';
  * account, unique to them. Signed out, a plain person icon. While the image loads, or if it
  * cannot, their initials sit on the accent colour so there is never an empty circle.
  */
-export function Avatar({ size = 24, className }: { size?: number; className?: string }) {
+export function Avatar({
+  size = 24,
+  className,
+  src,
+  name,
+}: {
+  size?: number;
+  className?: string;
+  /** Optional override for previews (e.g. while editing the profile). */
+  src?: string;
+  name?: string;
+}) {
   const user = useAccount((s) => s.user);
-  if (!user) return <CircleUser size={size} aria-hidden className={className} />;
+  const avatarSrc = src ?? user?.avatar_url;
+  const displayName = name ?? user?.display_name;
+  if (!avatarSrc || !displayName) return <CircleUser size={size} aria-hidden className={className} />;
   return (
     <span
       aria-hidden
       className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-accent text-[0.4em] font-bold text-accent-ink', className)}
       style={{ width: size, height: size, fontSize: size }}
     >
-      <span className="absolute inset-0 grid place-items-center">{initialsOf(user.display_name)}</span>
-      <img src={user.avatar_url} alt="" width={size} height={size} className="relative size-full object-cover" onError={(event) => (event.currentTarget.style.display = 'none')} />
+      <span className="absolute inset-0 grid place-items-center">{initialsOf(displayName)}</span>
+      <img key={avatarSrc} src={avatarSrc} alt="" width={size} height={size} className="relative size-full object-cover" onError={(event) => (event.currentTarget.style.display = 'none')} />
     </span>
   );
 }

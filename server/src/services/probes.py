@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
+from ..core.logging import safe_reason
 from .audio import looks_like_mp3
 from .status_store import DEGRADED, DOWN, OK, Probe
 
@@ -61,7 +62,8 @@ def build_probes(services: "Services", port: int) -> dict[str, Probe]:
         try:
             items, _cursor, _total = await services.discovery.search_tracks(PROBE_TERM, limit=3)
             discovery_ok = bool(items)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            log.warning("search probe secondary source failed", extra={"extra_fields": {"err": safe_reason(exc)}})
             discovery_ok = False
         primary_state, _pms, primary_code = await primary_task if primary_task else (DOWN, 0.0, "disabled")
         ms = _ms(started)
@@ -81,10 +83,15 @@ def build_probes(services: "Services", port: int) -> dict[str, Probe]:
                 return False
             async with primary.open_audio(rows[0].mp3_url, 0) as response:
                 if response.status_code not in (200, 206):
+                    log.warning(
+                        "playback probe primary audio rejected",
+                        extra={"extra_fields": {"status": response.status_code}},
+                    )
                     return False
                 async for chunk in response.aiter_bytes(1024):
                     return looks_like_mp3(chunk)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            log.warning("playback probe primary audio failed", extra={"extra_fields": {"err": safe_reason(exc)}})
             return False
         return False
 
@@ -97,7 +104,8 @@ def build_probes(services: "Services", port: int) -> dict[str, Probe]:
                 return False
             resolved = await services.discovery.resolve_stream(str(items[0]["id"]))
             return bool(resolved.get("hls_url"))
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            log.warning("playback probe secondary audio failed", extra={"extra_fields": {"err": safe_reason(exc)}})
             return False
 
     async def playback() -> tuple[str, float, str]:

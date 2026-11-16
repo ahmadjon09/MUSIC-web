@@ -51,6 +51,8 @@ const SPECS = {
   },
   /** Sign in or create an account. */
   auth: { args: [oneOf('login', 'register')], required: 0 },
+  /** Edit the signed-in listener's display name and avatar. */
+  'edit-profile': { args: [], required: 0 },
   /** Share a track (the default), a playlist or an artist: `share.<id>[.track|playlist|artist]`. */
   share: { args: [(v) => ID.test(v), oneOf('track', 'playlist', 'artist')], required: 1 },
   /** A cover at full size. */

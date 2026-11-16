@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { displayNameFromEmail, initialsOf, isEmail } from '../src/lib/account';
+import {
+  cleanDisplayName,
+  displayNameFromEmail,
+  initialsOf,
+  isEmail,
+  isValidDisplayName,
+  MAX_DISPLAY_NAME,
+  randomAvatarSeed,
+  seedFromAvatarUrl,
+} from '../src/lib/account';
 
 // Every expectation below is what the server's own display_name_from_email returns.
 describe('the name shown for an account', () => {
@@ -28,5 +37,21 @@ describe('what counts as an email while typing', () => {
 describe('avatar placeholder letters', () => {
   it.each([['ada.lovelace', 'AL'], ['zarina', 'Z'], ['', '♪'], ['__', '♪'], ['amir and the dunes', 'AA']])('%j → %s', (name, letters) => {
     expect(initialsOf(name)).toBe(letters);
+  });
+});
+
+describe('editing display name and avatar seed helpers', () => {
+  it('normalises whitespace and strips control characters', () => {
+    expect(cleanDisplayName('  Ada   Lovelace\n ')).toBe('Ada Lovelace');
+    expect(isValidDisplayName('Ada Lovelace')).toBe(true);
+    expect(isValidDisplayName('   ')).toBe(false);
+    expect(isValidDisplayName('a'.repeat(MAX_DISPLAY_NAME + 1))).toBe(false);
+  });
+
+  it('generates 64-char hex avatar seeds and extracts them from URLs', () => {
+    const seed = randomAvatarSeed();
+    expect(seed).toMatch(/^[0-9a-f]{64}$/);
+    expect(seedFromAvatarUrl(`https://api.example.test/api/v1/avatar/${seed}.svg`)).toBe(seed);
+    expect(seedFromAvatarUrl('/api/v1/avatar/not-a-seed.svg')).toBeNull();
   });
 });

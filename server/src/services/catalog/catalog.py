@@ -174,6 +174,7 @@ class Catalog:
         self.last_primary_status: str = "disabled" if (primary is None or not primary.enabled) else "idle"
         self.last_discovery_status: str = "idle"
         self._last_primary_warn: float = 0.0
+        self._last_discovery_warn: float = 0.0
 
     def _note_primary_failure(self, code: str) -> None:
         import time as _time
@@ -185,6 +186,19 @@ class Catalog:
             log.warning(
                 "primary catalogue unavailable; falling back to secondary catalogue",
                 extra={"extra_fields": {"reason": code}},
+            )
+
+    def _note_discovery_failure(self, op: str, exc: Exception) -> None:
+        import time as _time
+
+        code = getattr(exc, "code", None) or type(exc).__name__.lower()
+        self.last_discovery_status = str(code)
+        now = _time.monotonic()
+        if now - self._last_discovery_warn > 30.0:
+            self._last_discovery_warn = now
+            log.warning(
+                "secondary catalogue request failed",
+                extra={"extra_fields": {"op": op, "reason": str(code)}},
             )
 
     def source_header(self) -> str:
@@ -248,7 +262,7 @@ class Catalog:
             self.last_discovery_status = "ok" if items else "empty"
             return items, cursor, total
         except _SOFT_ERRORS as exc:
-            self.last_discovery_status = getattr(exc, "code", None) or "unavailable"
+            self._note_discovery_failure("search_tracks", exc)
             return [], None, 0
 
     # ------------------------------------------------------------------ publishing
@@ -778,7 +792,7 @@ class Catalog:
                 items, next_cursor = await self.discovery.chart_trending(limit=limit, offset=offset)
                 self.last_discovery_status = "ok" if items else "empty"
             except _SOFT_ERRORS as exc:
-                self.last_discovery_status = getattr(exc, "code", None) or "unavailable"
+                self._note_discovery_failure("chart_trending", exc)
                 items, next_cursor = [], None
             published = await self.publish_discovery_tracks(items)
             if primary_task is not None:
@@ -944,19 +958,27 @@ class Catalog:
                 log.info("stored audio address failed; refreshing", extra={"extra_fields": {"track": track_id}})
         try:
             fresh = await primary.refresh_audio(entry)
-        except _SOFT_ERRORS:
+        except _SOFT_ERRORS as exc:
+            log.warning(
+                "primary audio refresh failed",
+                extra={"extra_fields": {"track": track_id, "reason": getattr(exc, "code", type(exc).__name__)}},
+            )
             fresh = None
         if fresh and fresh != url:
             entry = dataclasses.replace(entry, ref={**entry.ref, "mp3": fresh})
             await self.directory.put([entry])
             try:
                 return await audio.ensure_direct(track_id, opener(fresh), entry.duration_ms)
-            except UpstreamError:
-                pass
+            except UpstreamError as exc:
+                log.warning(
+                    "refreshed primary audio download failed",
+                    extra={"extra_fields": {"track": track_id, "reason": getattr(exc, "code", type(exc).__name__)}},
+                )
         alternate = await self.bridge(entry)
         if alternate is not None:
             log.info("playing a primary track from the alternate source", extra={"extra_fields": {"track": track_id}})
             return await self._ensure_discovery_audio(audio, track_id, str(alternate["id"]))
+        log.warning("audio unavailable after primary and fallback attempts", extra={"extra_fields": {"track": track_id}})
         raise UpstreamError("Audio is not available for this track.")
 
     async def _ensure_discovery_audio(self, audio: AudioCache, cache_id: str, discovery_id: str) -> AudioEntry:

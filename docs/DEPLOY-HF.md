@@ -125,3 +125,13 @@ U har bir yo'l (`discovery_key`, `discovery_chart`, `discovery_search`,
 `primary_search`) uchun `ok`, `items`, `ms` va xato bo'lsa `code` qaytaradi.
 Ekstraktor fonda o'zi yangilanadi (`EXTRACTOR_AUTOUPDATE_HOURS`); qo'lda hal qilish
 uchun Space'ni **Restart** qiling yoki shu qiymatni kichraytiring.
+
+Agar `/healthz` yoki loglarda asosiy manba (`primary`) `http_404`, `http_403` yoki
+`geo_blocked` qaytarsa, bu odatda Space'ning bulut IP-manzili mintaqaviy cheklovga
+tushganini anglatadi. Bunday holda Space **Secrets** bo'limiga quyidagini qo'shing:
+
+- `PRIMARY_SOURCE_PROXIES` — vergul bilan ajratilgan HTTP(S) proksi manzillari
+  (masalan, `http://user:pass@proxy-host:port`). Har bir blokdan keyin navbatdagi
+  proksiga o'tiladi.
+- `PRIMARY_SOURCE_URL` — kerak bo'lsa muqobil manzil andozasi (`{query}` bilan).
+

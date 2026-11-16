@@ -27,7 +27,7 @@ from ..models.schemas import (
     TrackPage,
 )
 from ..services.catalog.genres import GENRES, SLUGS
-from ..services.catalog.ids import validate_artist_id, validate_track_id
+from ..services.catalog.ids import is_primary_track, validate_artist_id, validate_track_id
 from ..services.discovery import validate_id
 from .deps import CatalogDep, ClientDep, OptionalUserDep, ServicesDep, require_origin_header
 
@@ -71,9 +71,15 @@ async def search(
         return PlaylistList(items=[Playlist(**i) for i in items], next_cursor=next_cursor, total=total)
 
     items, next_cursor, total = await catalog.search_tracks(query, limit=limit, cursor=cursor)
-    response.headers["X-Auralis-Source"] = catalog.source_header()
+    sources = catalog.source_header()
+    response.headers["X-Auralis-Source"] = sources
+    primary_count = sum(1 for item in items if is_primary_track(str(item.get("id") or "")))
     log.info("search", extra={"extra_fields": {
-        "q": query[:40], "n": len(items), "ms": round((time.perf_counter() - started) * 1000, 1)
+        "q": query[:40],
+        "n": len(items),
+        "primary": primary_count,
+        "sources": sources,
+        "ms": round((time.perf_counter() - started) * 1000, 1),
     }})
     if user is not None and cursor is None and services.accounts is not None:
         # Search patterns feed the recommender. A failed write never fails the search.
@@ -116,7 +122,7 @@ async def track_detail(services: ServicesDep, client: ClientDep, catalog: Catalo
 
 @router.get("/tracks/{track_id}/related", response_model=TrackList)
 async def track_related(
-    services: ServicesDep, client: ClientDep, catalog: CatalogDep, track_id: str,
+    services: ServicesDep, client: ClientDep, catalog: CatalogDep, response: Response, track_id: str,
     limit: Annotated[int, Query(ge=1, le=50)] = 12,
     cursor: str | None = None,
 ) -> TrackList:
@@ -124,6 +130,7 @@ async def track_related(
     services.search_limiter.check(client.session.sid, cost=0.5)
     track_id = validate_track_id(track_id)
     items, next_cursor = await catalog.related(track_id, limit=limit, cursor=cursor)
+    response.headers["X-Auralis-Source"] = catalog.source_header()
     blocked = services.blocklist
     if not blocked.empty:
         items = [t for t in items if not blocked.blocks(t.get("id"), (t.get("artist") or {}).get("id"))]
@@ -204,12 +211,13 @@ async def playlist_related(
 # --------------------------------------------------------------------------- #
 @router.get("/charts", response_model=TrackList)
 async def charts(
-    services: ServicesDep, client: ClientDep, catalog: CatalogDep,
+    services: ServicesDep, client: ClientDep, catalog: CatalogDep, response: Response,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     cursor: str | None = None,
 ) -> TrackList:
     services.search_limiter.check(client.session.sid, cost=0.5)
     items, next_cursor = await catalog.chart(limit=limit, cursor=cursor)
+    response.headers["X-Auralis-Source"] = catalog.source_header()
     return _track_list(items, next_cursor)
 
 
@@ -220,12 +228,13 @@ async def genre_list() -> list[dict[str, str]]:
 
 @router.get("/genres/{slug}", response_model=TrackList)
 async def genre_tracks(
-    services: ServicesDep, client: ClientDep, catalog: CatalogDep, slug: str,
+    services: ServicesDep, client: ClientDep, catalog: CatalogDep, response: Response, slug: str,
     limit: Annotated[int, Query(ge=1, le=50)] = 24,
     cursor: str | None = None,
 ) -> TrackList:
     services.search_limiter.check(client.session.sid, cost=0.5)
     items, next_cursor = await catalog.genre(slug, limit=limit, cursor=cursor)
+    response.headers["X-Auralis-Source"] = catalog.source_header()
     return _track_list(items, next_cursor)
 
 
@@ -294,6 +303,8 @@ async def recommendations(
         limit=limit,
         cursor=cursor,
     )
+    if services.catalog is not None:
+        response.headers["X-Auralis-Source"] = services.catalog.source_header()
     return _track_list(items, next_cursor)
 
 

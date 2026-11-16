@@ -68,7 +68,7 @@ class CorsMiddleware:
                         "status": 204,
                         "headers": [
                             (b"access-control-allow-origin", str(origin).encode()),
-                            (b"access-control-allow-methods", b"GET,POST,OPTIONS"),
+                            (b"access-control-allow-methods", b"GET,POST,PATCH,OPTIONS"),
                             (b"access-control-allow-headers", self.PREFLIGHT_HEADERS.encode()),
                             (b"access-control-max-age", b"86400"),
                             (b"vary", b"Origin, Access-Control-Request-Headers"),

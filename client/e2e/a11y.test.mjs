@@ -38,7 +38,7 @@ const ROUTES = [
   ['dmca', '/dmca'],
   ['404', '/nope'],
 ];
-const MODALS = ['player', 'queue', 'lyrics', `track.${data.track.id}`, `add.${data.track.id}`, 'new-playlist', 'auth.register', 'auth.login', 'search', 'theme', 'speed', `share.${data.track.id}`, 'install', 'confirm.sign-out', `image.${data.track.id}`];
+const MODALS = ['player', 'queue', 'lyrics', `track.${data.track.id}`, `add.${data.track.id}`, 'new-playlist', 'auth.register', 'auth.login', 'edit-profile', 'search', 'theme', 'speed', `share.${data.track.id}`, 'install', 'confirm.sign-out', `image.${data.track.id}`];
 
 async function audit(page, context) {
   await page.addScriptTag({ path: AXE });

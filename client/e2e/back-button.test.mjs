@@ -46,6 +46,7 @@ const MODALS = [
   { kind: 'new-playlist', name: 'new playlist', label: 'New playlist', path: '/library', trigger: 'button[aria-label="New playlist"]', open: (p) => click(p, 'button[aria-label="New playlist"]') },
   { kind: 'search', name: 'search overlay', label: 'Search', path: '/', trigger: 'button[aria-label="Search"]', open: (p) => click(p, 'main button[aria-label="Search"]') },
   { kind: 'auth', name: 'sign in', label: 'Account', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Sign in') },
+  { kind: 'edit-profile', name: 'edit profile', label: 'Edit profile', path: '/profile', signedIn: true, trigger: 'button', open: (p) => clickText(p, 'main button', 'Edit profile') },
   { kind: 'theme', name: 'appearance', label: 'Appearance', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Appearance') },
   { kind: 'install', name: 'install', label: 'Install the app', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Install the app') },
   // Needs a library with likes and local playlists in it.
@@ -62,7 +63,21 @@ const DEFINED_KINDS = (() => {
   return [...body.matchAll(/^ {2}'?([a-z][a-z-]*)'?: \{/gm)].map((m) => m[1]);
 })();
 
+async function signIn(page) {
+  await visit(page, '/profile');
+  await page.evaluate(async () => {
+    const sess = await fetch('/api/v1/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.json());
+    const auth = await fetch('/api/v1/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Session-Token': sess.token },
+      body: JSON.stringify({ email: `profile+${Date.now().toString(36)}@example.com`, password: 'correct horse battery' }),
+    }).then((r) => r.json());
+    localStorage.setItem('auralis.account.v1', JSON.stringify(auth));
+  });
+}
+
 async function arrange(page, spec) {
+  if (spec.signedIn) await signIn(page);
   if (spec.play) await startPlaying(page);
   await visit(page, spec.path);
   if (spec.play) await page.waitForSelector('[role="group"][aria-label="Now playing"]', { timeout: 8000 }).catch(() => undefined);
@@ -87,6 +102,7 @@ describe('every modal is a history entry', () => {
       const { page, problems, done } = await fresh();
       try {
         if (spec.seeded) await seed(page, await fixtures(), { queue: false });
+        if (spec.signedIn) await signIn(page);
         if (spec.play) {
           // The player needs something playing; come back to the starting page by a normal in-app visit.
           await startPlaying(page);

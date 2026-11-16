@@ -246,3 +246,37 @@ describe('deleting the account', () => {
     expect(m.useAccount.getState().status).toBe('in');
   });
 });
+
+describe('editing the profile', () => {
+  async function signedIn() {
+    const net = happyNetwork();
+    const m = await load();
+    m.useLibrary.getState().hydrate();
+    await m.useAccount.getState().login('ada.lovelace@example.com', 'correct horse battery');
+    return { net, m };
+  }
+
+  it('sends PATCH /api/v1/me, updates state and persists the new profile locally', async () => {
+    const { net, m } = await signedIn();
+    const seed = 'b'.repeat(64);
+    const updatedUser = { ...USER, display_name: 'Ada L.', avatar_url: `/api/v1/avatar/${seed}.svg` };
+    net.set('PATCH /api/v1/me', json(updatedUser));
+
+    const result = await m.useAccount.getState().updateProfile({ display_name: 'Ada L.', avatar_seed: seed });
+    expect(result).toEqual(updatedUser);
+    const patchCalls = net.to('/api/v1/me').filter((r) => r.method === 'PATCH');
+    expect(patchCalls[0]!.body).toEqual({ display_name: 'Ada L.', avatar_seed: seed });
+    expect(patchCalls[0]!.headers['x-auth-token']).toBe('ACCOUNT-TOKEN');
+    expect(m.useAccount.getState().user).toEqual(updatedUser);
+    expect(JSON.parse(localStorage.getItem('auralis.account.v1')!).user).toEqual(updatedUser);
+  });
+
+  it('maps server validation errors to a friendly display_name field error', async () => {
+    const { net, m } = await signedIn();
+    net.set('PATCH /api/v1/me', problem(400, 'invalid_request', 'Enter a display name of 1 to 48 characters.'));
+    const error = await m.useAccount.getState().updateProfile({ display_name: '' }).catch((e) => e);
+    expect(error).toBeInstanceOf(m.AccountFormError);
+    expect(error.field).toBe('display_name');
+    expect(error.message).toBe('Enter a display name of 1 to 48 characters.');
+  });
+});

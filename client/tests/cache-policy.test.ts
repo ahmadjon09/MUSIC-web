@@ -28,6 +28,7 @@ describe('what may be cached', () => {
     ]) {
       expect(cacheRule('GET', url(path)), path).toBeNull();
     }
+    expect(cacheRule('PATCH', url('/api/v1/me'))).toBeNull();
   });
 
   it('matches whole path segments, not look-alike prefixes', () => {

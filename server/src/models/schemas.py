@@ -192,6 +192,15 @@ class Credentials(BaseModel):
     password: str = Field(max_length=128)
 
 
+class ProfileUpdate(BaseModel):
+    """Editable profile fields. Unknown fields are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str | None = Field(default=None, max_length=64)
+    avatar_seed: str | None = Field(default=None, max_length=64)
+
+
 class AccountUser(BaseModel):
     id: str
     email: str

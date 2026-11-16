@@ -183,6 +183,21 @@ class StatusStore:
                 )
 
         await self.db.write(tx)
+        if action == "open":
+            log.warning(
+                "status incident opened",
+                extra={"extra_fields": {
+                    "component": component,
+                    "state": state,
+                    "code": code[:40] or None,
+                    "ms": ms,
+                }},
+            )
+        elif action == "close":
+            log.info(
+                "status incident resolved",
+                extra={"extra_fields": {"component": component, "ms": ms}},
+            )
 
     def _streak_step(self, component: str, state: str, threshold: int) -> str | None:
         streak = self._streaks.setdefault(component, {"bad": 0, "good": 0, "open": None})
@@ -379,6 +394,7 @@ class ProbeRunner:
         self.probes = probes
         self.tick = tick
         self._last_run: dict[str, float] = {}
+        self._last_logged: dict[str, tuple[str, str, float]] = {}
         self._task: asyncio.Task[None] | None = None
         self._last_prune = 0.0
 
@@ -414,10 +430,40 @@ class ProbeRunner:
             state, ms, code = DOWN, (time.perf_counter() - started) * 1000, "timeout"
         except Exception as exc:  # noqa: BLE001 - a probe crash is itself a data point
             state, ms, code = DOWN, (time.perf_counter() - started) * 1000, type(exc).__name__
+            log.warning(
+                "status probe crashed",
+                extra={"extra_fields": {"component": component, "code": code, "ms": round(ms, 1)}},
+            )
+        self._log_probe(component, state, ms, code)
         try:
             await self.store.record(component, state, ms, code)
         except Exception:  # noqa: BLE001 - never let monitoring take the app down
             log.exception("could not record a status sample")
+
+    def _log_probe(self, component: str, state: str, ms: float, code: str) -> None:
+        now = time.monotonic()
+        prev = self._last_logged.get(component)
+        if state == OK:
+            if prev is not None and prev[0] != OK:
+                log.info(
+                    "status probe recovered",
+                    extra={"extra_fields": {"component": component, "ms": round(ms, 1)}},
+                )
+            self._last_logged[component] = (OK, "", now)
+            return
+        if prev is None or prev[0] != state or prev[1] != code or (now - prev[2]) >= 300.0:
+            self._last_logged[component] = (state, code, now)
+            level = logging.ERROR if state == DOWN else logging.WARNING
+            log.log(
+                level,
+                "status probe failed",
+                extra={"extra_fields": {
+                    "component": component,
+                    "state": state,
+                    "code": code[:40] or None,
+                    "ms": round(ms, 1),
+                }},
+            )
 
     async def _loop(self) -> None:
         try:

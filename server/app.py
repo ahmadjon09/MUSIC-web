@@ -34,7 +34,7 @@ from src.api import routes_account, routes_art, routes_catalog, routes_media, ro
 from src.core.config import get_settings
 from src.core.cors import CorsMiddleware
 from src.core.errors import register_error_handlers
-from src.core.logging import configure_logging
+from src.core.logging import configure_logging, safe_reason
 from src.core.middleware import RequestContextMiddleware
 from src.core.security import OriginPolicy
 from src.core.process_control import (
@@ -79,9 +79,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await services.discovery.chart_trending(limit=10)
             if services.catalog is not None:
                 await services.catalog.chart(limit=20)
-            log.info("catalogue warmed")
+            sources = services.catalog.source_header() if services.catalog is not None else "none"
+            log.info("catalogue warmed", extra={"extra_fields": {"sources": sources}})
         except Exception as exc:  # noqa: BLE001 - warm-up is best effort
-            log.info("catalogue warm-up skipped", extra={"extra_fields": {"why": type(exc).__name__}})
+            log.warning("catalogue warm-up skipped", extra={"extra_fields": {"why": safe_reason(exc)}})
 
     application.state.warm_task = asyncio.create_task(_warm())
 

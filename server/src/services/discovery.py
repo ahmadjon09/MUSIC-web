@@ -235,12 +235,22 @@ class DiscoveryClient:
             except httpx.TimeoutException as exc:
                 last_error = exc
                 if attempt >= retries:
+                    self.last_error = "timeout"
+                    log.warning(
+                        "discovery catalogue timed out",
+                        extra={"extra_fields": {"path": path, "attempts": attempt + 1}},
+                    )
                     raise UpstreamTimeout("The catalogue took too long to answer.") from exc
                 await asyncio.sleep(0.4 * (attempt + 1))
                 continue
             except httpx.HTTPError as exc:
                 last_error = exc
                 if attempt >= retries:
+                    self.last_error = type(exc).__name__
+                    log.warning(
+                        "discovery catalogue transport error",
+                        extra={"extra_fields": {"path": path, "err": safe_reason(exc), "attempts": attempt + 1}},
+                    )
                     raise UpstreamError("The catalogue is temporarily unavailable.") from exc
                 await asyncio.sleep(0.4 * (attempt + 1))
                 continue
@@ -258,18 +268,31 @@ class DiscoveryClient:
             if response.status_code == 404:
                 raise NotFound("That resource does not exist.")
             if response.status_code >= 500:
+                self.last_error = f"status_{response.status_code}"
                 last_error = UpstreamError("The catalogue is temporarily unavailable.")
                 if attempt >= retries:
+                    log.warning(
+                        "discovery catalogue returned server error",
+                        extra={"extra_fields": {"status": response.status_code, "path": path, "attempts": attempt + 1}},
+                    )
                     raise last_error
                 await asyncio.sleep(0.5 * (attempt + 1))
                 continue
             if response.status_code >= 400:
                 self.last_error = f"status_{response.status_code}"
+                log.warning(
+                    "discovery catalogue rejected request",
+                    extra={"extra_fields": {"status": response.status_code, "path": path}},
+                )
                 raise UpstreamError("The catalogue is temporarily unavailable.")
             try:
                 payload = response.json()
             except ValueError as exc:
                 self.last_error = "bad_json"
+                log.warning(
+                    "discovery catalogue returned invalid json",
+                    extra={"extra_fields": {"path": path}},
+                )
                 raise UpstreamError("The catalogue is temporarily unavailable.") from exc
             self.last_error = None
             self.last_ok_at = time.time()
