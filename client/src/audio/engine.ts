@@ -296,6 +296,8 @@ export class AudioEngine {
     // If audio is already playing the current track, leave it running seamlessly.
     if (this.el && !this.el.paused && this.activeTrackId === track?.id) {
       this.notify();
+      // Ensure rate is applied in case it changed while paused or on hydration
+      this.applyRate();
       return;
     }
 
@@ -308,6 +310,8 @@ export class AudioEngine {
       // starts sound nobody asked for; after a hot reload it resumes what was playing.
       void this.load(track.id, { autoplay: state.isPlaying, startAt: resumeAt });
     }
+    // Ensure rate is applied on initial sync
+    this.applyRate();
     this.notify();
   }
 
