@@ -1,4 +1,4 @@
-import { Activity, ChevronRight, Download, FileDown, FileUp, Info, Moon, Repeat, ShieldCheck, Smartphone, Sun, Monitor, Trash2, UserX, type LucideIcon } from 'lucide-react';
+import { Activity, ChevronRight, Download, FileDown, FileUp, Info, Moon, Pencil, Repeat, ShieldCheck, Smartphone, Sun, Monitor, Trash2, UserX, type LucideIcon } from 'lucide-react';
 import { useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { formatCount } from '../lib/format';
@@ -91,10 +91,16 @@ export default function Profile() {
           <>
             <div className="flex items-center gap-4">
               <Avatar size={72} className="shadow-2" />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="truncate text-[22px] font-bold leading-tight">{user.display_name}</p>
                 <p className="truncate text-[14px] text-ink-1">{user.email}</p>
               </div>
+            </div>
+            <div className="mt-4">
+              <Button variant="secondary" block onClick={() => open('edit-profile')}>
+                <Pencil size={18} aria-hidden />
+                Edit profile
+              </Button>
             </div>
             {stats && (
               <dl className="mt-4 grid grid-cols-3 gap-2 text-center">

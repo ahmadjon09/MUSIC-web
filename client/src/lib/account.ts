@@ -11,6 +11,37 @@ export const isEmail = (value: string): boolean => value.trim().length <= 254 &&
 
 export const MIN_PASSWORD = 8;
 export const MAX_PASSWORD = 128;
+export const MAX_DISPLAY_NAME = 48;
+
+const AVATAR_SEED_PATH = /\/api\/v1\/avatar\/([0-9a-f]{16,64})\.svg(?:$|[?#])/i;
+
+/** Collapse whitespace and trim edges, mirroring the server's `normalise_display_name`. */
+export function cleanDisplayName(value: string): string {
+  return value.replace(/[\x00-\x1f\x7f]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+export function isValidDisplayName(value: string): boolean {
+  const clean = cleanDisplayName(value);
+  return clean.length >= 1 && clean.length <= MAX_DISPLAY_NAME;
+}
+
+/** Generate a fresh 64-char hex seed for `/api/v1/avatar/{seed}.svg`. */
+export function randomAvatarSeed(): string {
+  const bytes = new Uint8Array(32);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Extract the hex seed from a `/api/v1/avatar/<seed>.svg` URL, or null. */
+export function seedFromAvatarUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const match = AVATAR_SEED_PATH.exec(url);
+  return match ? match[1]!.toLowerCase() : null;
+}
 
 /**
  * The name an account will show: the part of the email before the `@` (and before any

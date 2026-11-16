@@ -195,3 +195,64 @@ class TestBootstrapBackoff:
 
 def test_io_stub_is_not_needed() -> None:
     assert io.StringIO().getvalue() == ""
+
+
+class TestErrorHandlersAndProbesLogErrors:
+    def test_error_handlers_log_unhandled_and_5xx_domain_errors(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from src.core.errors import UpstreamError, register_error_handlers
+
+        app = FastAPI()
+        register_error_handlers(app)
+
+        @app.get("/boom")
+        async def boom() -> dict[str, str]:
+            raise RuntimeError("secret https://example.invalid/token failure")
+
+        @app.get("/upstream")
+        async def upstream() -> dict[str, str]:
+            raise UpstreamError("The catalogue is temporarily unavailable.")
+
+        client = TestClient(app, raise_server_exceptions=False)
+        with caplog.at_level("WARNING", logger="auralis.errors"):
+            r1 = client.get("/boom")
+            r2 = client.get("/upstream")
+        assert r1.status_code == 500
+        assert r2.status_code == 502
+        messages = [rec.message for rec in caplog.records]
+        assert "unhandled exception" in messages
+        assert "api error" in messages
+
+    def test_safe_primary_error_exposes_http_404_safely(self) -> None:
+        from src.api.routes_system import _safe_primary_error
+
+        assert _safe_primary_error("http_404") == "http_404"
+        assert _safe_primary_error("geo_blocked") == "geo_blocked"
+        assert _safe_primary_error("http_503") == "http_503"
+        assert _safe_primary_error("https://secret.example/x") == "unavailable"
+
+    async def test_probe_runner_logs_degraded_and_recovery(
+        self, tmp_path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from src.core.db import Database
+        from src.services.status_store import DEGRADED, OK, ProbeRunner, StatusStore
+
+        db = Database(str(tmp_path / "status.db"))
+        store = StatusStore(db)
+        states = [(DEGRADED, 120.0, "http_404"), (OK, 35.0, "")]
+
+        async def probe() -> tuple[str, float, str]:
+            return states.pop(0)
+
+        runner = ProbeRunner(store, {"search": probe})
+        with caplog.at_level("INFO", logger="auralis.status"):
+            await runner._one("search")
+            await runner._one("search")
+        msgs = [rec.message for rec in caplog.records]
+        assert "status probe failed" in msgs
+        assert "status probe recovered" in msgs
+        db.close()
+

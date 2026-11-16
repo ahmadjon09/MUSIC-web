@@ -36,6 +36,7 @@ const DEFS: Record<ModalKind, Def> = {
   rename: { label: 'Rename playlist', presentation: 'dialog', load: named(() => import('./content/PlaylistFormModals'), 'RenameModal') },
   confirm: { label: 'Confirm', presentation: 'dialog', load: () => import('./content/ConfirmModal') },
   auth: { label: 'Account', presentation: 'dialog', load: () => import('./content/AuthModal') },
+  'edit-profile': { label: 'Edit profile', presentation: 'sheet', load: () => import('./content/EditProfileModal') },
   share: { label: 'Share', presentation: 'sheet', load: () => import('./content/ShareModal') },
   image: { label: 'Cover', presentation: 'fullscreen', load: () => import('./content/ImageModal') },
   search: { label: 'Search', presentation: 'overlay', load: () => import('./content/SearchModal') },

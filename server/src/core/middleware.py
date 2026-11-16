@@ -40,13 +40,16 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         if request.url.path.startswith("/api/"):
             metrics.observe(f"http:{request.url.path.split('/')[3] if len(request.url.path.split('/')) > 3 else 'root'}", elapsed_ms / 1000)
             if request.url.path not in ("/api/v1/healthz",):
-                log.info(
+                status = response.status_code
+                level = logging.ERROR if status >= 500 else (logging.WARNING if status >= 400 else logging.INFO)
+                log.log(
+                    level,
                     "request",
                     extra={"extra_fields": {
                         "id": request_id,
                         "method": request.method,
                         "path": request.url.path,
-                        "status": response.status_code,
+                        "status": status,
                         "ms": round(elapsed_ms, 1),
                     }},
                 )

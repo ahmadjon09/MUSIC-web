@@ -22,6 +22,7 @@ from src.core.config import Settings  # noqa: E402
 from src.services.catalog.fetcher import (  # noqa: E402
     UA_PROFILES,
     CircuitBreaker,
+    SourceBlocked,
     SourceFetcher,
     SourceUnavailable,
     decode_page,
@@ -595,3 +596,77 @@ async def test_concurrent_identical_searches_share_one_request() -> None:
     assert all(len(r) == 3 for r in results)
     assert calls["n"] == 1
     await primary.close()
+
+
+class TestPrimarySource404AndErrorVisibility:
+    async def test_listing_404_without_tracks_is_treated_as_blocked_and_logged(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        primary = make_primary(lambda _r: httpx.Response(404, text="<html><body>Not found</body></html>"))
+        with caplog.at_level("WARNING", logger="auralis.source"):
+            with pytest.raises(SourceBlocked) as caught:
+                await primary.search("ukam")
+        assert caught.value.code == "http_404"
+        assert primary.fetcher.last_error == "http_404"
+        assert primary.fetcher.blocked >= 1
+        assert any("primary source" in rec.message for rec in caplog.records)
+        assert all(ORIGIN not in rec.getMessage() for rec in caplog.records)
+        # Probe reports down with http_404 instead of silently returning empty ok/no_rows.
+        state, _ms, code = await primary.probe()
+        assert state == "down" and code == "http_404"
+        await primary.close()
+
+    async def test_listing_404_with_playable_rows_salvages_tracks(self) -> None:
+        html = page("listing_structured")
+        primary = make_primary(
+            lambda _r: httpx.Response(404, text=html, headers={"content-type": "text/html; charset=utf-8"})
+        )
+        rows = await primary.search("rayhon")
+        assert len(rows) == 3
+        assert primary.last_strategy == "structured"
+        await primary.close()
+
+    async def test_404_with_geo_block_marker_reports_geo_blocked_even_on_item_page(self) -> None:
+        fetcher = mock_fetcher(lambda _r: httpx.Response(404, text="<html>Not available in your country</html>"))
+        with pytest.raises(SourceBlocked) as caught:
+            await fetcher.get_html("/song/123/")
+        assert caught.value.code == "geo_blocked"
+        assert fetcher.last_error == "geo_blocked"
+        await fetcher.aclose()
+
+    async def test_unsafe_url_is_caught_counted_and_logged(self, caplog: pytest.LogCaptureFixture) -> None:
+        from src.core.netsafe import UnsafeUrl
+
+        async def reject(_url: str) -> None:
+            raise UnsafeUrl("Refusing private address.")
+
+        async def no_sleep(_seconds: float) -> None:
+            return None
+
+        fetcher = SourceFetcher(
+            ORIGIN,
+            min_interval=0,
+            retries=1,
+            transport_factory=lambda _i: httpx.MockTransport(lambda _r: ok_page()),
+            url_guard=reject,
+            sleep=no_sleep,
+        )
+        with caplog.at_level("WARNING", logger="auralis.source"):
+            with pytest.raises(SourceUnavailable) as caught:
+                await fetcher.get_html("/?mp3=test", allow_404=False)
+        assert caught.value.code == "unsafe_url"
+        assert fetcher.last_error == "unsafe_url"
+        assert fetcher.errors == 1
+        assert any("primary source request failed" in rec.message for rec in caplog.records)
+        await fetcher.aclose()
+
+    async def test_empty_200_home_listing_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
+        primary = make_primary(
+            lambda _r: httpx.Response(200, text="<html><body><main>No songs</main></body></html>")
+        )
+        with caplog.at_level("WARNING", logger="auralis.primary"):
+            rows = await primary.home(fresh=True)
+        assert rows == []
+        assert any("zero parseable tracks" in rec.message for rec in caplog.records)
+        await primary.close()
+

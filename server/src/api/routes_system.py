@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Annotated, Any
 
@@ -65,14 +66,29 @@ def _count(value: Any) -> int:
     return 1 if value else 0
 
 
-_SAFE_PRIMARY_ERRORS = frozenset({"blocked", "geo_blocked", "timeout", "source_unavailable", "source_blocked", "unavailable"})
+_SAFE_PRIMARY_ERRORS = frozenset({
+    "blocked",
+    "geo_blocked",
+    "rate_limited",
+    "timeout",
+    "source_unavailable",
+    "source_blocked",
+    "unavailable",
+    "breaker_open",
+    "unsafe_url",
+    "no_rows",
+    "layout_drift",
+})
+_SAFE_HTTP_CODE = re.compile(r"http_[45]\d\d")
 
 
 def _safe_primary_error(raw: object) -> str | None:
     if not raw:
         return None
     code = str(raw).lower()
-    return code if code in _SAFE_PRIMARY_ERRORS else "unavailable"
+    if code in _SAFE_PRIMARY_ERRORS or _SAFE_HTTP_CODE.fullmatch(code):
+        return code
+    return "unavailable"
 
 
 def _catalogue_health(services: Any) -> dict[str, object]:

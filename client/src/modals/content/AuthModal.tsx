@@ -43,7 +43,8 @@ export default function AuthModal({ args }: ModalContentProps) {
       close();
     } catch (error) {
       const failure = error instanceof AccountFormError ? error : new AccountFormError("We couldn't do that right now. Try again in a moment.");
-      setProblem({ field: failure.field, message: failure.message });
+      const field = failure.field === 'email' || failure.field === 'password' ? failure.field : undefined;
+      setProblem({ field, message: failure.message });
     }
   };
 

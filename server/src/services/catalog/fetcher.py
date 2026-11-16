@@ -38,7 +38,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from ...core.errors import UpstreamError
-from ...core.netsafe import assert_public_url
+from ...core.netsafe import UnsafeUrl, assert_public_url
 
 log = logging.getLogger("auralis.source")
 
@@ -47,6 +47,22 @@ class SourceUnavailable(UpstreamError):
     """The source could not be read right now (timeout, 5xx, breaker open)."""
 
     code = "source_unavailable"
+
+    def __init__(
+        self,
+        message: str = "The source is temporarily unavailable.",
+        *,
+        code: str | None = None,
+        http_status: int | None = None,
+        body_bytes: int = 0,
+        content_type: str = "",
+    ) -> None:
+        super().__init__(message)
+        if code:
+            self.code = code
+        self.http_status = http_status
+        self.body_bytes = body_bytes
+        self.content_type = content_type
 
 
 class SourceBlocked(SourceUnavailable):
@@ -117,6 +133,13 @@ ACCEPT_HTML = (
 )
 ACCEPT_MEDIA = "audio/webm,audio/ogg,audio/wav,audio/*;q=0.9,application/ogg;q=0.7,video/*;q=0.6,*/*;q=0.5"
 
+_GEO_MARKERS = (
+    "not available in your country",
+    "unavailable in your region",
+    "access denied in your region",
+    "blocked in your country",
+)
+
 # Strong signals only: a page that is *about* a challenge, not one that merely
 # embeds a captcha widget in a comment form.
 _CHALLENGE_MARKERS = (
@@ -127,8 +150,13 @@ _CHALLENGE_MARKERS = (
     "checking your browser before accessing",
     "enable javascript and cookies to continue",
     "ddos-guard",
-    "not available in your country",
+    *_GEO_MARKERS,
 )
+
+
+def looks_like_geo_block(html: str) -> bool:
+    head = html[:30_000].lower()
+    return any(marker in head for marker in _GEO_MARKERS)
 
 
 def looks_like_challenge(html: str) -> bool:
@@ -291,6 +319,7 @@ class SourceFetcher:
         self.errors = 0
         self.last_ok_at: float | None = None
         self.last_error: str | None = None
+        self._last_breaker_log = 0.0
 
     # ------------------------------------------------------------------ identities
     def _pick_proxy(self) -> str | None:
@@ -341,8 +370,10 @@ class SourceFetcher:
         if ident.client is None or ident.client.is_closed:
             transport = self._transport_factory(ident) if self._transport_factory else None
             kwargs: dict[str, object] = {}
-            if transport is None and ident.proxy:
-                kwargs["proxy"] = ident.proxy
+            if transport is None:
+                kwargs["http2"] = True
+                if ident.proxy:
+                    kwargs["proxy"] = ident.proxy
             hooks = {"request": [self._on_request]} if self._guard else {}
             ident.client = httpx.AsyncClient(
                 timeout=httpx.Timeout(self.timeout, connect=min(5.0, self.timeout)),
@@ -428,11 +459,27 @@ class SourceFetcher:
         return url
 
     async def get_html(
-        self, url_or_path: str, *, referer: str | None = None, retries: int | None = None
+        self,
+        url_or_path: str,
+        *,
+        referer: str | None = None,
+        retries: int | None = None,
+        allow_404: bool = True,
     ) -> FetchedPage:
         url = self.absolute(url_or_path)
         if not self.breaker.allow():
-            raise SourceUnavailable("The source is cooling down.")
+            now = self._clock()
+            if now - self._last_breaker_log >= 30.0:
+                self._last_breaker_log = now
+                log.warning(
+                    "primary source skipped while circuit breaker is open",
+                    extra={"extra_fields": {
+                        "reason": self.last_error or "breaker_open",
+                        "breaker": self.breaker.state,
+                        "retry_in_s": round(self.breaker.retry_in(), 1),
+                    }},
+                )
+            raise SourceUnavailable("The source is cooling down.", code=self.last_error or "breaker_open")
         attempts = (self.retries if retries is None else retries) + 1
         last: Exception | None = None
         async with self._gate:
@@ -441,7 +488,8 @@ class SourceFetcher:
                 ident = self.identity(fresh=isinstance(last, SourceBlocked))
                 try:
                     page = await asyncio.wait_for(
-                        self._fetch_once(ident, url, referer), timeout=self.timeout + 3.0
+                        self._fetch_once(ident, url, referer, allow_404=allow_404),
+                        timeout=self.timeout + 3.0,
                     )
                 except SourceBlocked as exc:
                     last = exc
@@ -460,6 +508,11 @@ class SourceFetcher:
                     self.last_error = type(exc).__name__
                     if ident.proxy:
                         self._retire(ident, blocked=False)
+                except UnsafeUrl as exc:
+                    last = SourceUnavailable(exc.message, code=exc.code)
+                    self.errors += 1
+                    self.last_error = exc.code
+                    break
                 except SourceUnavailable as exc:
                     last = exc
                     self.errors += 1
@@ -474,17 +527,27 @@ class SourceFetcher:
                 if attempt < attempts - 1:
                     await self._sleep(self._backoff(attempt))
         self.breaker.failure()
+        fields: dict[str, object] = {
+            "reason": self.last_error or "unavailable",
+            "attempts": attempts,
+            "breaker": self.breaker.state,
+            "proxies": len(self._proxies),
+        }
+        if isinstance(last, SourceUnavailable):
+            if last.http_status is not None:
+                fields["status"] = last.http_status
+            if last.body_bytes:
+                fields["bytes"] = last.body_bytes
+            if last.content_type:
+                fields["content_type"] = last.content_type
         if isinstance(last, SourceBlocked):
-            log.warning(
-                "primary source refused or blocked request",
-                extra={"extra_fields": {"reason": self.last_error or "blocked", "attempts": attempts}},
-            )
+            log.warning("primary source refused or blocked request", extra={"extra_fields": fields})
             raise last
-        log.warning(
-            "primary source request failed",
-            extra={"extra_fields": {"reason": self.last_error or "unavailable", "attempts": attempts}},
-        )
-        raise SourceUnavailable("The source did not answer.") from last
+        log.warning("primary source request failed", extra={"extra_fields": fields})
+        raise SourceUnavailable(
+            "The source did not answer.",
+            code=self.last_error or "source_unavailable",
+        ) from last
 
     @contextlib.asynccontextmanager
     async def open_media(self, url: str, *, start: int = 0) -> AsyncIterator[httpx.Response]:
@@ -495,36 +558,84 @@ class SourceFetcher:
         async with client.stream("GET", url, headers=headers) as response:
             yield response
 
-    async def _fetch_once(self, ident: Identity, url: str, referer: str | None) -> FetchedPage:
+    async def _read_body(self, response: httpx.Response) -> tuple[bytes, str]:
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in response.aiter_bytes():
+            size += len(chunk)
+            if size > self.max_bytes:
+                break  # a truncated page still parses; an unbounded one is a risk
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        return raw, decode_page(raw, response.charset_encoding)
+
+    async def _fetch_once(
+        self, ident: Identity, url: str, referer: str | None, *, allow_404: bool = True
+    ) -> FetchedPage:
         started = time.perf_counter()
         client = self._client(ident)
         headers = self.document_headers(ident, referer)
         async with client.stream("GET", url, headers=headers) as response:
             status = response.status_code
+            ctype = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()[:60]
             retry_after = response.headers.get("retry-after", "")
             if status == 451:
-                blocked = SourceBlocked("Source refused the request (451).")
-                blocked.code = "geo_blocked"
-                raise blocked
+                raise SourceBlocked(
+                    "Source refused the request (451).",
+                    code="geo_blocked",
+                    http_status=451,
+                    content_type=ctype,
+                )
             if status in (403, 429, 503) or response.headers.get("cf-mitigated"):
                 if retry_after.isdigit() and int(retry_after) <= 5:
                     await self._sleep(int(retry_after))
-                raise SourceBlocked(f"Source refused the request ({status}).")
+                code = "rate_limited" if status == 429 else (f"http_{status}" if status in (403, 503) else "blocked")
+                raise SourceBlocked(
+                    f"Source refused the request ({status}).",
+                    code=code,
+                    http_status=status,
+                    content_type=ctype,
+                )
             if status in (404, 410):
+                raw, text = await self._read_body(response)
+                if looks_like_challenge(text):
+                    raise SourceBlocked(
+                        f"Source served a challenge page ({status}).",
+                        code="geo_blocked" if looks_like_geo_block(text) else "blocked",
+                        http_status=status,
+                        body_bytes=len(raw),
+                        content_type=ctype,
+                    )
+                if not allow_404:
+                    lowered = text.lower()
+                    # Some listing endpoints return HTTP 404 to deter crawlers while still
+                    # rendering playable rows in the body; pass those through to the parser.
+                    if ".mp3" in lowered or "data-mp3" in lowered:
+                        return FetchedPage(url, status, text, (time.perf_counter() - started) * 1000, ident.ident)
+                    raise SourceBlocked(
+                        f"Source rejected listing request ({status}).",
+                        code=f"http_{status}",
+                        http_status=status,
+                        body_bytes=len(raw),
+                        content_type=ctype,
+                    )
                 return FetchedPage(url, 404, "", (time.perf_counter() - started) * 1000, ident.ident)
             if status >= 400:
-                raise SourceUnavailable(f"Source answered {status}.")
-            chunks: list[bytes] = []
-            size = 0
-            async for chunk in response.aiter_bytes():
-                size += len(chunk)
-                if size > self.max_bytes:
-                    break  # a truncated page still parses; an unbounded one is a risk
-                chunks.append(chunk)
-            raw = b"".join(chunks)
-            text = decode_page(raw, response.charset_encoding)
+                raise SourceUnavailable(
+                    f"Source answered {status}.",
+                    code=f"http_{status}",
+                    http_status=status,
+                    content_type=ctype,
+                )
+            raw, text = await self._read_body(response)
         if looks_like_challenge(text):
-            raise SourceBlocked("Source served a challenge page.")
+            raise SourceBlocked(
+                "Source served a challenge page.",
+                code="geo_blocked" if looks_like_geo_block(text) else "blocked",
+                http_status=status,
+                body_bytes=len(raw),
+                content_type=ctype,
+            )
         return FetchedPage(url, status, text, (time.perf_counter() - started) * 1000, ident.ident)
 
     # ------------------------------------------------------------------ introspection

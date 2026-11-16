@@ -15,6 +15,7 @@ describe('parsing one modal value', () => {
     ['confirm.delete-account', 'confirm', ['delete-account']],
     ['confirm.delete-playlist.pl_abc_123', 'confirm', ['delete-playlist', 'pl_abc_123']],
     ['auth.register', 'auth', ['register']],
+    ['edit-profile', 'edit-profile', []],
     ['sort.title', 'sort', ['title']],
     [`share.${TRACK}`, 'share', [TRACK]],
     ['share.123.playlist', 'share', ['123', 'playlist']],
@@ -38,6 +39,7 @@ describe('parsing one modal value', () => {
     'confirm.format-disk', // not an allowed action
     'confirm.sign-out.not valid',
     'auth.admin',
+    'edit-profile.extra',
     'sort.random',
     'share.123.album', // only tracks, playlists and artists can be shared
     'x'.repeat(200),
@@ -47,7 +49,7 @@ describe('parsing one modal value', () => {
   });
 
   it('knows every kind it can open', () => {
-    expect(MODAL_KINDS).toEqual(expect.arrayContaining(['player', 'queue', 'lyrics', 'track', 'add', 'auth', 'search', 'theme', 'speed', 'install', 'image', 'share']));
+    expect(MODAL_KINDS).toEqual(expect.arrayContaining(['player', 'queue', 'lyrics', 'track', 'add', 'auth', 'edit-profile', 'search', 'theme', 'speed', 'install', 'image', 'share']));
   });
 
   it('builds tokens that parse back to themselves', () => {

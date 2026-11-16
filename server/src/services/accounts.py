@@ -46,6 +46,7 @@ from ..core.errors import (
     InvalidCredentials,
     InvalidRequest,
 )
+from .avatar import valid_seed
 from .catalog.ids import validate_track_id
 
 log = logging.getLogger("auralis.accounts")
@@ -128,6 +129,31 @@ def display_name_from_email(email: str) -> str:
     local = local.split("+", 1)[0] or local
     name = local.strip(" .-_")[:32]
     return name or "listener"
+
+
+MAX_DISPLAY_NAME = 48
+
+
+def normalise_display_name(raw: str) -> str:
+    """Clean and validate a user-chosen display name (1-48 printable characters)."""
+    if not isinstance(raw, str):
+        raise InvalidRequest("Enter a display name of 1 to 48 characters.", detail={"field": "display_name"})
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise InvalidRequest("Display name cannot contain control characters.", detail={"field": "display_name"})
+    clean = " ".join(raw.split())
+    if not 1 <= len(clean) <= MAX_DISPLAY_NAME:
+        raise InvalidRequest(
+            f"Enter a display name of 1 to {MAX_DISPLAY_NAME} characters.",
+            detail={"field": "display_name"},
+        )
+    return clean
+
+
+def normalise_avatar_seed(raw: str) -> str:
+    seed = (raw or "").strip().lower()
+    if not valid_seed(seed):
+        raise InvalidRequest("Choose a valid avatar.", detail={"field": "avatar_seed"})
+    return seed
 
 
 def make_avatar_seed(user_id: str, email: str) -> str:
@@ -318,6 +344,41 @@ class AccountService:
 
         token, expires = await self.db.write(tx)
         return user, token, expires
+
+    async def update_profile(
+        self,
+        user_id: str,
+        *,
+        display_name: str | None = None,
+        avatar_seed: str | None = None,
+    ) -> User:
+        """Update the listener's display name and/or generated avatar seed."""
+        updates: dict[str, str] = {}
+        if display_name is not None:
+            updates["display_name"] = normalise_display_name(display_name)
+        if avatar_seed is not None:
+            updates["avatar_seed"] = normalise_avatar_seed(avatar_seed)
+        if not updates:
+            raise InvalidRequest("Choose a display name or avatar to update.")
+
+        def tx(conn: sqlite3.Connection) -> User | None:
+            columns = ", ".join(f"{col} = ?" for col in updates)
+            cur = conn.execute(
+                f"UPDATE users SET {columns} WHERE id = ?",
+                (*updates.values(), user_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._user(row) if row is not None else None
+
+        updated = await self.db.write(tx)
+        if updated is None:
+            raise AuthInvalid("Sign in again to continue.")
+        for digest, (cached_user, expires, cached_at) in list(self._memo.items()):
+            if cached_user.id == user_id:
+                self._memo[digest] = (updated, expires, cached_at)
+        return updated
 
     async def delete_account(self, user_id: str, password: str) -> bool:
         """Erase an account and everything stored with it, after re-checking the password.

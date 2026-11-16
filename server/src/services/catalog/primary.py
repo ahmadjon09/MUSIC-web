@@ -24,7 +24,7 @@ from ...core.cache import SwrCache
 from ...core.config import Settings, get_settings
 from ...core.endpoints import origin_of
 from .directory import DirTrack
-from .fetcher import SourceFetcher, SourceUnavailable
+from .fetcher import SourceBlocked, SourceFetcher, SourceUnavailable
 from .parser import Listing, Row, parse_listing
 from .text import match_score, norm_key
 
@@ -80,6 +80,7 @@ class PrimarySource:
         self.blank_big_pages = 0
         self.last_rows = 0
         self._last_drift_log = 0.0
+        self._last_empty_log = 0.0
 
     # ------------------------------------------------------------------ addresses
     def search_url(self, query: str) -> str:
@@ -104,31 +105,72 @@ class PrimarySource:
             return []
         key = "q:" + query.casefold()
         if fresh:
-            rows = await self._load(self.search_url(query))
+            rows = await self._load(self.search_url(query), allow_404=False, expect_rows=False)
             self._searches.set(key, rows)
             return rows
-        return await self._searches.through(key, lambda: self._load(self.search_url(query)))
+        return await self._searches.through(
+            key, lambda: self._load(self.search_url(query), allow_404=False, expect_rows=False)
+        )
 
     async def page(self, path: str, *, fresh: bool = False) -> list[Row]:
         """Rows of an internal page: a song page (related list) or an artist page."""
         if not self.enabled or not path:
             return []
+        is_listing = path == "/" or path.startswith("/?")
+        allow_404 = not is_listing
         key = "p:" + path
         if fresh:
-            rows = await self._load(path)
+            rows = await self._load(path, allow_404=allow_404, expect_rows=is_listing)
             self._pages.set(key, rows)
             return rows
-        return await self._pages.through(key, lambda: self._load(path))
+        return await self._pages.through(
+            key, lambda: self._load(path, allow_404=allow_404, expect_rows=is_listing)
+        )
 
-    async def _load(self, url_or_path: str) -> list[Row]:
-        page = await self.fetcher.get_html(url_or_path)
-        if page.status == 404:
+    async def _load(self, url_or_path: str, *, allow_404: bool = False, expect_rows: bool = False) -> list[Row]:
+        page = await self.fetcher.get_html(url_or_path, allow_404=allow_404)
+        if page.status in (404, 410):
+            if not page.text:
+                if allow_404:
+                    return []
+                raise SourceBlocked(
+                    f"Source rejected listing request ({page.status}).",
+                    code=f"http_{page.status}",
+                    http_status=page.status,
+                )
+            listing = parse_listing(page.text, self.origin)
+            if listing.rows:
+                self._observe(listing, page.text, expect_rows=expect_rows)
+                log.info(
+                    "primary source returned tracks with non-200 status",
+                    extra={"extra_fields": {
+                        "status": page.status,
+                        "rows": len(listing.rows),
+                        "strategy": listing.strategy,
+                    }},
+                )
+                return listing.rows[:MAX_ROWS]
+            if not allow_404:
+                code = f"http_{page.status}"
+                self.fetcher.blocked += 1
+                self.fetcher.last_error = code
+                self.fetcher.breaker.failure()
+                log.warning(
+                    "primary source returned non-200 with no parseable tracks",
+                    extra={"extra_fields": {"status": page.status, "bytes": len(page.text)}},
+                )
+                raise SourceBlocked(
+                    f"Source rejected listing request ({page.status}).",
+                    code=code,
+                    http_status=page.status,
+                    body_bytes=len(page.text),
+                )
             return []
         listing = parse_listing(page.text, self.origin)
-        self._observe(listing, page.text, url_or_path)
+        self._observe(listing, page.text, expect_rows=expect_rows)
         return listing.rows[:MAX_ROWS]
 
-    def _observe(self, listing: Listing, html: str, where: str) -> None:
+    def _observe(self, listing: Listing, html: str, *, expect_rows: bool = False) -> None:
         self.last_strategy = listing.strategy
         self.last_rows = len(listing.rows)
         if listing.drifted:
@@ -140,9 +182,23 @@ class PrimarySource:
                     "source layout drifted; using fallback parsing",
                     extra={"extra_fields": {"strategy": listing.strategy, "rows": len(listing.rows)}},
                 )
-        elif not listing.rows and len(html) > BIG_EMPTY_PAGE and ".mp3" not in html.lower():
-            self.blank_big_pages += 1
-            log.info("large page with no tracks", extra={"extra_fields": {"bytes": len(html)}})
+        elif not listing.rows:
+            has_mp3 = ".mp3" in html.lower() or "data-mp3" in html.lower()
+            if len(html) > BIG_EMPTY_PAGE and not has_mp3:
+                self.blank_big_pages += 1
+            if expect_rows or len(html) > BIG_EMPTY_PAGE or has_mp3:
+                now = time.monotonic()
+                if now - self._last_empty_log > 30:
+                    self._last_empty_log = now
+                    log.warning(
+                        "primary source returned zero parseable tracks",
+                        extra={"extra_fields": {
+                            "bytes": len(html),
+                            "strategy": listing.strategy,
+                            "has_mp3": has_mp3,
+                            "challenge": listing.challenge,
+                        }},
+                    )
 
     # ------------------------------------------------------------------ audio
     def open_audio(self, url: str, start: int = 0) -> AsyncContextManager[httpx.Response]:
@@ -161,7 +217,11 @@ class PrimarySource:
         if page_path:
             try:
                 candidates = await self.page(page_path, fresh=True)
-            except SourceUnavailable:
+            except SourceUnavailable as exc:
+                log.warning(
+                    "primary track page refresh failed",
+                    extra={"extra_fields": {"track": track.id, "reason": exc.code}},
+                )
                 candidates = []
             wanted_song = norm_key(track.artist, track.title)
             for row in candidates:
@@ -169,7 +229,11 @@ class PrimarySource:
                     return row.mp3_url
         try:
             candidates = await self.search(f"{track.artist} {track.title}".strip(), fresh=True)
-        except SourceUnavailable:
+        except SourceUnavailable as exc:
+            log.warning(
+                "primary search refresh failed",
+                extra={"extra_fields": {"track": track.id, "reason": exc.code}},
+            )
             return None
         wanted = norm_key(track.artist, track.title)
         best: tuple[float, Row] | None = None
@@ -193,6 +257,10 @@ class PrimarySource:
             return "down", (time.perf_counter() - started) * 1000, exc.code
         ms = (time.perf_counter() - started) * 1000
         if not rows:
+            log.warning(
+                "primary source probe returned no tracks",
+                extra={"extra_fields": {"ms": round(ms, 1), "layout": self.last_strategy}},
+            )
             return "degraded", ms, "no_rows"
         if self.last_strategy != "structured":
             return "degraded", ms, "layout_drift"

@@ -42,6 +42,8 @@ export interface AccountState {
   /** Sign out. With `wipeDevice` the library on this device goes too. */
   logout: (options?: { wipeDevice?: boolean }) => Promise<void>;
   refresh: () => Promise<void>;
+  /** Update the listener's display name and/or avatar look. */
+  updateProfile: (patch: { display_name?: string; avatar_seed?: string }) => Promise<AccountUser>;
   /** Erase the account on the server, then sign out here. Needs the password. */
   deleteAccount: (password: string) => Promise<void>;
 }
@@ -50,7 +52,7 @@ export interface AccountState {
 export class AccountFormError extends Error {
   constructor(
     message: string,
-    readonly field?: 'email' | 'password',
+    readonly field?: 'email' | 'password' | 'display_name' | 'avatar_seed',
   ) {
     super(message);
     this.name = 'AccountFormError';
@@ -76,7 +78,15 @@ export function friendlyAuthError(error: unknown): AccountFormError {
     }
     // The API's own validation sentences ("Enter a valid email address.") are written for people.
     if (error.status === 400 && /^[A-Z][^{}[\]]{3,110}[.!]$/.test(error.message)) {
-      const field = /email/i.test(error.message) ? 'email' : /password/i.test(error.message) ? 'password' : undefined;
+      const field = /email/i.test(error.message)
+        ? 'email'
+        : /password/i.test(error.message)
+          ? 'password'
+          : /display name/i.test(error.message)
+            ? 'display_name'
+            : /avatar/i.test(error.message)
+              ? 'avatar_seed'
+              : undefined;
       return new AccountFormError(error.message, field);
     }
   }
@@ -237,6 +247,18 @@ export const useAccount = create<AccountState>()((set, get) => {
         await adoptAccountLibrary(me.library);
       } catch {
         /* offline: keep what we have */
+      }
+    },
+
+    updateProfile: async (patch) => {
+      try {
+        const updated = await api.updateProfile(patch);
+        set({ user: updated });
+        const stored = readStored();
+        if (stored) writeStored({ ...stored, user: updated });
+        return updated;
+      } catch (error) {
+        throw friendlyAuthError(error);
       }
     },
   };

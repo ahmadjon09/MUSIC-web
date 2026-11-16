@@ -15,6 +15,7 @@ import { absolutizeAssets } from './assets';
 import type {
   AccountEvent,
   AccountLibrary,
+  AccountUser,
   Artist,
   ArtistList,
   AuthResponse,
@@ -258,6 +259,15 @@ export async function apiPost<T>(path: string, body?: unknown, options: RequestO
   return request<T>('POST', path, body, options);
 }
 
+export async function apiPatch<T>(path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  return request<T>('PATCH', path, body, options);
+}
+
+/** Build the public avatar URL for a generated 16-64 hex seed. */
+export function avatarUrlForSeed(seed: string): string {
+  return `${API_BASE}/api/v1/avatar/${seed}.svg`;
+}
+
 const SOURCE_WARN_COOLDOWN_MS = 60_000;
 let lastSourceWarn = { header: '', at: 0 };
 
@@ -479,6 +489,8 @@ export const api = {
     apiPost<AuthResponse>('/api/v1/auth/login', { email, password }),
   logout: () => apiPost<{ ok: boolean }>('/api/v1/auth/logout'),
   me: () => apiGet<MeResponse>('/api/v1/me'),
+  updateProfile: (patch: { display_name?: string; avatar_seed?: string }) =>
+    apiPatch<AccountUser>('/api/v1/me', patch),
   /** Erase the account and everything stored with it. The password is asked for again. */
   deleteAccount: (password: string) => apiPost<{ ok: boolean }>('/api/v1/me/delete', { password }),
   /** Listening history, playback time, likes and searches, up to 100 per call. */
