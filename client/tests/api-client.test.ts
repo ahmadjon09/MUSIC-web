@@ -140,3 +140,23 @@ describe('request bodies', () => {
     expect((net.to('/api/v1/tracks/lookup')[0]!.body as { ids: string[] }).ids).toHaveLength(60);
   });
 });
+
+describe('console diagnostics on degraded sources', () => {
+  it('logs a console warning when x-auralis-source reports a degraded primary catalogue', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      fakeNetwork({
+        'GET /api/v1/search': json(
+          { items: [], next_cursor: null, total: 0 },
+          { headers: { 'content-type': 'application/json', 'X-Auralis-Source': 'primary=geo_blocked;discovery=ok' } },
+        ),
+      });
+      const { api } = await fresh();
+      await api.searchTracks('aurora');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Primary audio catalogue is geo_blocked'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+

@@ -41,6 +41,21 @@ def normalise_query(query: str) -> str:
     return " ".join(query.split())
 
 
+#: Slug → site genre number for ``/?genre=<id>`` listings.
+GENRE_IDS: dict[str, int] = {
+    "rock": 1,
+    "electronic": 5,
+    "ambient": 6,
+    "jazz": 9,
+    "drum-and-bass": 10,
+    "techno": 11,
+    "rnb": 13,
+    "chill": 14,
+    "house": 16,
+    "hiphop": 3,
+}
+
+
 class PrimarySource:
     def __init__(self, settings: Settings | None = None, fetcher: SourceFetcher | None = None) -> None:
         self.settings = settings or get_settings()
@@ -72,6 +87,17 @@ class PrimarySource:
         return self.template.replace("{query}", quote(normalise_query(query), safe=""))
 
     # ------------------------------------------------------------------ reads
+    async def home(self, *, fresh: bool = False) -> list[Row]:
+        """Top tracks from the primary catalogue's landing page (``/``)."""
+        return await self.page("/", fresh=fresh)
+
+    async def genre_listing(self, slug: str, *, fresh: bool = False) -> list[Row]:
+        """Curated genre listing (``/?genre=<id>``) when mapped, else empty."""
+        genre_id = GENRE_IDS.get(slug)
+        if genre_id is None:
+            return []
+        return await self.page(f"/?genre={genre_id}", fresh=fresh)
+
     async def search(self, query: str, *, fresh: bool = False) -> list[Row]:
         query = normalise_query(query)
         if not self.enabled or not query:
@@ -137,8 +163,9 @@ class PrimarySource:
                 candidates = await self.page(page_path, fresh=True)
             except SourceUnavailable:
                 candidates = []
+            wanted_song = norm_key(track.artist, track.title)
             for row in candidates:
-                if row.page_path == page_path or row.key == key:
+                if row.page_path == page_path or row.key == key or norm_key(row.artist, row.title) == wanted_song:
                     return row.mp3_url
         try:
             candidates = await self.search(f"{track.artist} {track.title}".strip(), fresh=True)

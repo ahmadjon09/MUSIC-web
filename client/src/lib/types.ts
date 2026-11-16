@@ -154,7 +154,12 @@ export interface CatalogueHealth {
   available?: boolean;
   last_error?: string | null;
   last_ok_age_s?: number | null;
-  primary?: { enabled: boolean; layout: string | null; breaker: string | null };
+  primary?: {
+    enabled: boolean;
+    layout: string | null;
+    breaker: string | null;
+    last_error?: string | null;
+  };
 }
 
 export interface Health {

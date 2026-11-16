@@ -69,12 +69,13 @@ class Listing:
 # --------------------------------------------------------------------------- #
 # small extractors
 # --------------------------------------------------------------------------- #
-def extract_url(value: str | None) -> str | None:
+def extract_url(value: str | None, origin: str = "") -> str | None:
     """The address inside an attribute value, tolerating markdown wrappers.
 
     ``[url](url)`` is unwrapped to its target. Parentheses are legal inside the
     address (file names like ``Song_(tag).mp3`` are common), so the address is cut
-    by structure, never by stopping at ``)``.
+    by structure, never by stopping at ``)``. Protocol-relative (``//host/...``) and
+    root-relative (``/...`` when ``origin`` is given) addresses are resolved too.
     """
     if not value:
         return None
@@ -84,10 +85,41 @@ def extract_url(value: str | None) -> str | None:
         text = wrapped.group("url").strip()
     text = text.strip("<>\"' \t\r\n")
     start = _URL_START.search(text)
-    if start is None:
+    if start is not None:
+        url = text[start.start():].split()[0].rstrip(".,;:")
+        parts = urlsplit(url)
+        if parts.scheme in ("http", "https") and parts.netloc and not parts.username and not parts.password:
+            return url
         return None
-    url = text[start.start():].split()[0].rstrip(".,;:")
-    return url if urlsplit(url).netloc else None
+    if text.startswith("//") and len(text) > 3:
+        scheme = urlsplit(origin).scheme or "https"
+        url = f"{scheme}:{text.split()[0].rstrip('.,;:')}"
+        parts = urlsplit(url)
+        if parts.netloc and not parts.username and not parts.password:
+            return url
+        return None
+    if origin and text.startswith("/") and not text.startswith("//"):
+        base = origin.rstrip("/")
+        url = f"{base}{text.split()[0].rstrip('.,;:')}"
+        parts = urlsplit(url)
+        if parts.scheme in ("http", "https") and parts.netloc:
+            return url
+    return None
+
+
+def valid_public_mp3_url(value: str | None, origin: str = "") -> str | None:
+    """A playable HTTP(S) MP3 stream URL, or ``None`` for restricted/non-MP3 links."""
+    url = extract_url(value, origin)
+    if not url:
+        return None
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return None
+    if parts.username is not None or parts.password is not None:
+        return None
+    if not parts.path.lower().endswith(".mp3"):
+        return None
+    return url
 
 
 def normalize_path(href: str | None, origin: str = "") -> str | None:
@@ -114,8 +146,12 @@ def parse_duration(text: str | None) -> int:
     match = _DURATION.search(text)
     if not match:
         return 0
-    hours, minutes, seconds = match.groups()
-    return int(hours or 0) * 3600 + int(minutes) * 60 + int(seconds)
+    hours_raw, minutes_raw, seconds_raw = match.groups()
+    minutes = int(minutes_raw)
+    seconds = int(seconds_raw)
+    if seconds >= 60 or (hours_raw is not None and minutes >= 60):
+        return 0
+    return int(hours_raw or 0) * 3600 + minutes * 60 + seconds
 
 
 def split_filename(url: str) -> tuple[str, str]:
@@ -161,14 +197,110 @@ def _row_key(page_path: str | None, artist: str, title: str, mp3_url: str) -> st
     return "u:" + urlsplit(mp3_url).path
 
 
+def _onesongblock(block: LexborNode, mp3: str, origin: str, canonical_path: str | None) -> Row | None:
+    """Parse the hero ``div.onesongblock`` on a single-song page."""
+    artist_node = _first(block, ".onesongblock-name-artist", 'a[href*="/artist/"]')
+    title_node = _first(block, ".onesongblock-name-title")
+    artist = _text(artist_node)
+    title = _text(title_node)
+    if not (artist and title):
+        heading = _first(block, "h3.onesongblock-name", "h1", "h3")
+        guessed_artist, guessed_title = split_label(_text(heading)) if heading else ("", "")
+        artist = artist or guessed_artist
+        title = title or guessed_title
+    if not (artist and title):
+        file_artist, file_title = split_filename(mp3)
+        artist = artist or file_artist
+        title = title or file_title
+    if not title:
+        return None
+    duration = parse_duration(_text(_first(block, ".onesongblock-duration", ".dur", ".duration", "[class*='dur']")))
+    if duration <= 0:
+        return None
+    page_path = canonical_path
+    if not page_path:
+        for anchor in block.css('a[href*="/song/"]'):
+            page_path = normalize_path(anchor.attributes.get("href"), origin)
+            if page_path:
+                break
+    artist_path = None
+    for anchor in block.css('a[href*="/artist/"]'):
+        artist_path = normalize_path(anchor.attributes.get("href"), origin)
+        if artist_path and "/artist/" in artist_path:
+            break
+    image = None
+    img = block.css_first("img")
+    if img is not None:
+        image = extract_url(img.attributes.get("data-src") or img.attributes.get("src"), origin)
+    return Row(
+        key=_row_key(page_path, artist, title, mp3),
+        title=title,
+        artist=artist,
+        mp3_url=mp3,
+        duration_s=duration,
+        page_path=page_path,
+        artist_path=artist_path,
+        image_url=image,
+    )
+
+
+def _canonical_song_path(tree: LexborHTMLParser, origin: str) -> str | None:
+    for selector, attr in (('link[rel="canonical"]', "href"), ('meta[property="og:url"]', "content")):
+        node = tree.css_first(selector)
+        if node is not None:
+            path = normalize_path(node.attributes.get(attr), origin)
+            if path and path.startswith("/song/"):
+                return path
+    return None
+
+
 def _structured(tree: LexborHTMLParser, origin: str) -> tuple[list[Row], int]:
-    """The observed layout. Returns the rows and how many lacked structure."""
+    """The observed layout: public playable ``div.chkd[data-mp3]`` cards and ``div.onesongblock``.
+
+    Non-public / region-restricted entries in listings omit ``data-mp3`` or omit
+    their ``.dur`` duration span; both are skipped so only public playable MP3
+    streams enter the catalogue.
+    """
     rows: list[Row] = []
     weak = 0
-    for node in tree.css("[data-mp3]"):
-        mp3 = extract_url(node.attributes.get("data-mp3"))
+    seen_blocks: set[int] = set()
+    canonical_song = _canonical_song_path(tree, origin)
+
+    for block in tree.css("div.onesongblock"):
+        play_btn = _first(block, ".onesongblock-play[data-mp3]", "[data-mp3]", 'a[href$=".mp3"]')
+        if play_btn is None:
+            continue
+        raw_mp3 = play_btn.attributes.get("data-mp3") or play_btn.attributes.get("href")
+        mp3 = valid_public_mp3_url(raw_mp3, origin)
         if not mp3:
             continue
+        hero = _onesongblock(block, mp3, origin, canonical_song)
+        if hero is not None:
+            rows.append(hero)
+            seen_blocks.add(block.mem_id)
+
+    for node in tree.css("[data-mp3]"):
+        # Skip controls inside a hero block already parsed above (e.g. a.onesongblock-play).
+        parent_hero = node.parent
+        in_hero = False
+        for _ in range(5):
+            if parent_hero is None:
+                break
+            if parent_hero.mem_id in seen_blocks or "onesongblock" in (parent_hero.attributes.get("class") or "").split():
+                in_hero = True
+                break
+            parent_hero = parent_hero.parent
+        if in_hero:
+            continue
+
+        mp3 = valid_public_mp3_url(node.attributes.get("data-mp3"), origin)
+        if not mp3:
+            continue
+        duration = parse_duration(_text(_first(node, ".dur", ".duration", "[class*='dur']")))
+        if duration <= 0:
+            # Restricted / non-public tracks on listing & artist pages carry no playable duration.
+            continue
+
         artist_node = _first(node, ".track__artist", 'a[href*="/artist/"]')
         title_node = _first(node, ".track__title", 'a.link[href*="/song/"]')
         artist = _text(artist_node)
@@ -197,8 +329,7 @@ def _structured(tree: LexborHTMLParser, origin: str) -> tuple[list[Row], int]:
         image = None
         img = node.css_first("img")
         if img is not None:
-            image = extract_url(img.attributes.get("data-src") or img.attributes.get("src"))
-        duration = parse_duration(_text(_first(node, ".dur", ".duration", "[class*='dur']")))
+            image = extract_url(img.attributes.get("data-src") or img.attributes.get("src"), origin)
         rows.append(
             Row(
                 key=_row_key(page_path, artist, title, mp3),
@@ -238,7 +369,7 @@ def _attributes(tree: LexborHTMLParser, origin: str) -> list[Row]:
             value = attrs.get(name)
             if not value or ".mp3" not in value.lower():
                 continue
-            url = extract_url(value)
+            url = valid_public_mp3_url(value, origin)
             if not url or url in seen:
                 continue
             seen.add(url)
@@ -255,8 +386,8 @@ def _raw(html: str) -> list[Row]:
     rows: list[Row] = []
     seen: set[str] = set()
     for match in _MP3_IN_TEXT.finditer(html):
-        url = match.group(0).rstrip(".,;:)")
-        if url in seen:
+        url = valid_public_mp3_url(match.group(0).rstrip(".,;:)"))
+        if not url or url in seen:
             continue
         seen.add(url)
         artist, title = split_filename(url)

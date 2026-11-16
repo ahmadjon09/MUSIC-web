@@ -127,6 +127,7 @@ _CHALLENGE_MARKERS = (
     "checking your browser before accessing",
     "enable javascript and cookies to continue",
     "ddos-guard",
+    "not available in your country",
 )
 
 
@@ -445,7 +446,7 @@ class SourceFetcher:
                 except SourceBlocked as exc:
                     last = exc
                     self.blocked += 1
-                    self.last_error = "blocked"
+                    self.last_error = exc.code if exc.code != "source_blocked" else "blocked"
                     self._retire(ident, blocked=True)
                 except (httpx.TimeoutException, asyncio.TimeoutError) as exc:
                     last = exc
@@ -473,6 +474,16 @@ class SourceFetcher:
                 if attempt < attempts - 1:
                     await self._sleep(self._backoff(attempt))
         self.breaker.failure()
+        if isinstance(last, SourceBlocked):
+            log.warning(
+                "primary source refused or blocked request",
+                extra={"extra_fields": {"reason": self.last_error or "blocked", "attempts": attempts}},
+            )
+            raise last
+        log.warning(
+            "primary source request failed",
+            extra={"extra_fields": {"reason": self.last_error or "unavailable", "attempts": attempts}},
+        )
         raise SourceUnavailable("The source did not answer.") from last
 
     @contextlib.asynccontextmanager
@@ -491,6 +502,10 @@ class SourceFetcher:
         async with client.stream("GET", url, headers=headers) as response:
             status = response.status_code
             retry_after = response.headers.get("retry-after", "")
+            if status == 451:
+                blocked = SourceBlocked("Source refused the request (451).")
+                blocked.code = "geo_blocked"
+                raise blocked
             if status in (403, 429, 503) or response.headers.get("cf-mitigated"):
                 if retry_after.isdigit() and int(retry_after) <= 5:
                     await self._sleep(int(retry_after))

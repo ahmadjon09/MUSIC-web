@@ -65,6 +65,16 @@ def _count(value: Any) -> int:
     return 1 if value else 0
 
 
+_SAFE_PRIMARY_ERRORS = frozenset({"blocked", "geo_blocked", "timeout", "source_unavailable", "source_blocked", "unavailable"})
+
+
+def _safe_primary_error(raw: object) -> str | None:
+    if not raw:
+        return None
+    code = str(raw).lower()
+    return code if code in _SAFE_PRIMARY_ERRORS else "unavailable"
+
+
 def _catalogue_health(services: Any) -> dict[str, object]:
     """What /healthz may say about the sources: states and short codes, never
     addresses, hosts or exception text."""
@@ -76,14 +86,20 @@ def _catalogue_health(services: Any) -> dict[str, object]:
     # The specific cause (an auth refusal, a bad payload, a missing extractor) is for
     # operators and lives in the logs; the public payload only says whether it works.
     failing = bool(detail.get("last_error"))
+    primary_enabled = bool(primary.get("enabled"))
+    primary_breaker = primary.get("breaker")
+    primary_error = _safe_primary_error(primary.get("last_error"))
+    if primary_enabled and primary_breaker == "open" and not primary_error:
+        primary_error = "unavailable"
     return {
         "available": not failing,
         "last_error": "unavailable" if failing else None,
         "last_ok_age_s": detail.get("last_ok_age_s"),
         "primary": {
-            "enabled": bool(primary.get("enabled")),
+            "enabled": primary_enabled,
             "layout": primary.get("strategy"),
-            "breaker": primary.get("breaker"),
+            "breaker": primary_breaker,
+            "last_error": primary_error,
         },
     }
 
@@ -100,10 +116,11 @@ async def healthz(services: ServicesDep) -> HealthResponse:
     uptime = time.time() - services.started_at
     cache = services.audio.stats()
     catalogue = _catalogue_health(services)
+    primary_info = catalogue.get("primary") if isinstance(catalogue.get("primary"), dict) else {}
     status = "ok"
     if int(cache["tracks_transcoding"]) > 50 or cache["disk_free"] < 200 * 1024**2:
         status = "degraded"
-    if catalogue.get("last_error"):
+    if catalogue.get("last_error") or (primary_info.get("enabled") and primary_info.get("last_error")):
         status = "degraded"
     return HealthResponse(
         status=status,

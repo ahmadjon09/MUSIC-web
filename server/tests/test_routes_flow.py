@@ -512,6 +512,31 @@ class TestPublicStatus:
         if diag.status_code == 200:
             assert_clean(diag)
 
+    def test_primary_source_error_degrades_health_and_exposes_clean_source_header(self, stack: Stack) -> None:
+        from src.services.catalog.fetcher import SourceBlocked
+
+        seed_catalogue(stack)
+        blocked = SourceBlocked("blocked")
+        blocked.code = "geo_blocked"
+        stack.primary.error = blocked
+        stack.primary.diagnostics = lambda: {  # type: ignore[method-assign]
+            "enabled": True,
+            "strategy": None,
+            "breaker": "open",
+            "last_error": "geo_blocked",
+        }
+        search_res = stack.client.get("/api/v1/search?q=rayhon", headers=stack.headers)
+        assert search_res.status_code == 200
+        assert search_res.headers.get("x-auralis-source") == "primary=geo_blocked;discovery=ok"
+        assert_clean(search_res)
+
+        health_res = stack.client.get("/api/v1/healthz", headers=stack.headers)
+        assert_clean(health_res)
+        body = health_res.json()
+        assert body["status"] == "degraded"
+        assert body["upstream"]["catalogue"]["primary"]["last_error"] == "geo_blocked"
+
+
 
 # --------------------------------------------------------------------------- #
 class TestDeletingAnAccount:

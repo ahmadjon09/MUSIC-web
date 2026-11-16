@@ -437,3 +437,28 @@ class TestEnsureAudio:
         discovery.tracks["9001"] = dtrack("9001", "A", "B")
         await catalog.ensure_audio(audio, "9001")  # type: ignore[arg-type]
         assert audio.hls[0][0] == "9001" and audio.direct == []
+
+    async def test_primary_failure_records_source_header_and_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
+        import logging
+        from src.services.catalog.fetcher import SourceBlocked
+
+        catalog, primary, discovery, _ = make_catalog()
+        blocked = SourceBlocked("blocked")
+        blocked.code = "geo_blocked"
+        primary.error = blocked
+        discovery.search_data["aurora"] = [dtrack("9001", "Aurora", "Runaway")]
+
+        with caplog.at_level(logging.WARNING):
+            items, _c, _t = await catalog.search_tracks("aurora", limit=10)
+        assert [t["id"] for t in items] == ["9001"]
+        assert catalog.source_header() == "primary=geo_blocked;discovery=ok"
+        assert any("primary catalogue unavailable" in rec.message for rec in caplog.records)
+
+    async def test_chart_blends_primary_home_listing_with_discovery(self) -> None:
+        catalog, primary, discovery, _ = make_catalog()
+        primary.pages["/"] = [row("Rayhon", "Sevgi", 1), row("Lola", "Yomg'ir", 2)]
+        discovery.chart = [dtrack("9001", "D1", "Track 1"), dtrack("9002", "D2", "Track 2")]
+        items, _cursor = await catalog.chart(limit=10)
+        assert any(is_primary_track(t["id"]) for t in items)
+        assert any(not is_primary_track(t["id"]) for t in items)
+

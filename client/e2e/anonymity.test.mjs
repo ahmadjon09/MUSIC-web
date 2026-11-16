@@ -48,6 +48,9 @@ function watch(page) {
     note(`request URL ${shortPath(request.url())}`, decodeURIComponent(request.url()));
     for (const [name, value] of Object.entries(request.headers())) note(`request header ${name}`, `${name}: ${value}`);
   });
+  page.on('console', (message) => {
+    note(`console.${message.type()}`, message.text());
+  });
   page.on('response', async (response) => {
     const url = response.url();
     seen.urls.add(url);
