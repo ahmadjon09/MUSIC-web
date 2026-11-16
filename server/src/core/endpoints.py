@@ -18,7 +18,7 @@ import re
 from urllib.parse import urlsplit
 
 _DEFAULTS: dict[str, str] = {
-    "PRIMARY_SOURCE_URL": "aHR0cDovL2R5ZGtpLm5ldC8/bXAzPXtxdWVyeX0=",
+    "PRIMARY_SOURCE_URL": "",
     "DISCOVERY_API_BASE": "aHR0cHM6Ly9hcGktdjIuc291bmRjbG91ZC5jb20=",
     "DISCOVERY_SEARCH_PREFIX": "c2NzZWFyY2gxOg==",
     "DISCOVERY_CACHE_NAMESPACE": "c291bmRjbG91ZA==",
