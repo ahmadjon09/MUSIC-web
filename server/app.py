@@ -71,10 +71,40 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.keeper = keeper
     keeper.start()
 
+    # The durable copy first: a Space that was rebuilt starts with an empty disk, and the
+    # accounts, likes and status history behind the next request live in the edge
+    # database. Bounded, and a failure only means "this process starts with what it has".
+    if services.mirror is not None and services.mirror.enabled:
+        try:
+            counts = await asyncio.wait_for(
+                services.mirror.boot(),
+                timeout=max(5.0, float(services.settings.d1_restore_timeout_seconds)) + 10.0,
+            )
+            log.info("durable copy ready", extra={"extra_fields": {"restored": counts or "nothing"}})
+        except asyncio.TimeoutError:
+            log.warning("durable copy restore did not finish; starting with the local database")
+        except Exception as exc:  # noqa: BLE001 - never block a deploy on the mirror
+            log.warning("durable copy unavailable at boot", extra={"extra_fields": {"why": safe_reason(exc)}})
+        services.mirror.start()
+        if services.status is not None:
+            # The restore may have replaced an empty status record with the real one, so
+            # anything the process read before it finished is stale.
+            services.status.forget()
+            try:
+                await services.status.load()
+            except Exception:  # noqa: BLE001 - a status read must not stop a deploy
+                log.warning("could not reopen the restored status record")
+
     # Warm the catalogue in the background: the first key bootstrap costs ~2 s and
     # the first chart and listing fetches should not land on a user's first search.
     async def _warm() -> None:
         try:
+            # The status page and the account cache read from the local database the boot
+            # restore has just filled, so read them again rather than trusting whatever an
+            # earlier process cached. Cheap, and it means a rebuilt Space shows its real
+            # history on the first request instead of an empty page.
+            if services.status is not None:
+                await services.status.public_snapshot()
             await services.discovery.client_id()
             await services.discovery.chart_trending(limit=10)
             if services.catalog is not None:
@@ -154,6 +184,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        if services.mirror is not None:
+            await services.mirror.stop()
         application.state.housekeeping_task.cancel()
         if services.probes is not None:
             await services.probes.stop()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -241,12 +242,45 @@ async def internal_metrics(
         raise SessionRequired("Invalid metrics token.")
     snapshot = metrics.snapshot()
     snapshot["audio"] = services.audio.stats()
+    if services.mirror is not None:
+        snapshot["durable_copy"] = services.mirror.status()
     snapshot["sessions"] = services.sessions.count()
     if services.catalog is not None:
         snapshot["catalog"] = services.catalog.diagnostics()
     if services.artwork is not None:
         snapshot["artwork"] = services.artwork.diagnostics()
     return snapshot
+
+
+@router.get("/internal/durable", response_model=dict)
+async def durable_status(
+    services: ServicesDep,
+    authorization: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    """Is the durable copy keeping up? Queue depth, last drain, last error, row counts.
+
+    Protected by the same bearer token as ``/internal/metrics``: the numbers say how much
+    listener data exists, which is not for the public. Empty token means "not configured".
+    """
+    expected = services.settings.internal_metrics_token
+    supplied = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        supplied = authorization[7:].strip()
+    if not expected or supplied != expected:
+        raise SessionRequired("That endpoint needs the operator token.")
+    mirror = services.mirror
+    if mirror is None:
+        return {"enabled": False}
+    report = mirror.status()
+    if mirror.enabled:
+        try:
+            report["schema_version"] = await asyncio.wait_for(mirror.version(), 5.0)
+        except Exception:  # noqa: BLE001 - a report must not fail because the copy is down
+            # An unreachable copy is itself the answer to "is the copy keeping up?".
+            report["schema_version"] = None
+    else:
+        report["schema_version"] = None
+    return report
 
 
 @router.get("/uptime", response_model=dict)

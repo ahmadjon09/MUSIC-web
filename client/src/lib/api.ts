@@ -263,6 +263,75 @@ export async function apiPatch<T>(path: string, body?: unknown, options: Request
   return request<T>('PATCH', path, body, options);
 }
 
+export async function apiDelete<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return request<T>('DELETE', path, undefined, options);
+}
+
+/**
+ * A multipart upload. Separate from `request` because a `FormData` body must set its own
+ * `Content-Type` (with the boundary), which only the browser can build.
+ */
+export async function apiUpload<T>(path: string, form: FormData, options: RequestOptions = {}): Promise<T> {
+  const { token } = await ensureSession();
+  const headers: Record<string, string> = { 'X-Session-Token': token };
+  if (authToken && carriesAccountToken(path)) headers['X-Auth-Token'] = authToken;
+  // Sign-in and register keep this browser's own token from piling up (see `deviceId`).
+  if (path.startsWith('/api/v1/auth/')) {
+    const device = deviceId();
+    if (device) headers['X-Device-Id'] = device;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { method: 'POST', headers, body: form, signal: options.signal });
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') throw error;
+    throw new ApiError('The server is unreachable. Check your connection.', 'network_error', 0);
+  }
+  if (response.status === 401) {
+    const payload = await safeJson(response);
+    const code = payload?.error?.code ?? '';
+    if (!CREDENTIAL_REFUSALS.has(code) && !options._retried) {
+      storeSession(null);
+      await ensureSession(true);
+      return apiUpload<T>(path, form, { ...options, _retried: true });
+    }
+    if (code === 'auth_invalid') authInvalidHandler?.();
+    throw new ApiError(payload?.error?.message ?? 'Sign in to continue.', code || 'unauthorized', 401);
+  }
+  if (!response.ok) {
+    const payload = await safeJson(response);
+    const message = payload?.error?.message ?? 'That upload failed.';
+    const error = new ApiError(message, payload?.error?.code ?? 'request_failed', response.status);
+    if (response.status >= 500) console.warn(`[Auralis] API POST ${path} failed (${response.status}): ${message}`);
+    throw error;
+  }
+  return absolutizeAssets((await response.json()) as T);
+}
+
+/**
+ * The name this browser goes by. One random value, made once and kept, so signing in
+ * again on this device replaces its own sign-in instead of adding another one, while a
+ * second device stays signed in. It identifies a browser, never a person, and the server
+ * only ever sees it next to a token.
+ */
+const DEVICE_KEY = 'auralis.device.v1';
+export function deviceId(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const stored = window.localStorage.getItem(DEVICE_KEY);
+    if (stored && /^[A-Za-z0-9_.:-]{6,64}$/.test(stored)) return stored;
+    const bytes = new Uint8Array(12);
+    if (typeof crypto?.getRandomValues === 'function') crypto.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    const made = `web-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    window.localStorage.setItem(DEVICE_KEY, made);
+    return made;
+  } catch {
+    return '';
+  }
+}
+
 /** Build the public avatar URL for a generated 16-64 hex seed. */
 export function avatarUrlForSeed(seed: string): string {
   return `${API_BASE}/api/v1/avatar/${seed}.svg`;
@@ -318,6 +387,11 @@ async function request<T>(
   const { token } = await ensureSession();
   const headers: Record<string, string> = { 'X-Session-Token': token };
   if (authToken && carriesAccountToken(path)) headers['X-Auth-Token'] = authToken;
+  // Sign-in and register keep this browser's own token from piling up (see `deviceId`).
+  if (path.startsWith('/api/v1/auth/')) {
+    const device = deviceId();
+    if (device) headers['X-Device-Id'] = device;
+  }
   if (body !== undefined && !(body instanceof Blob)) headers['Content-Type'] = 'application/json';
 
   let response: Response;
@@ -491,6 +565,17 @@ export const api = {
   me: () => apiGet<MeResponse>('/api/v1/me'),
   updateProfile: (patch: { display_name?: string; avatar_seed?: string }) =>
     apiPatch<AccountUser>('/api/v1/me', patch),
+  /** Upload a profile photo. `crop` is the square framed in the editor, as fractions. */
+  uploadPhoto: (file: Blob, crop: { x: number; y: number; side: number }) => {
+    const form = new FormData();
+    form.append('file', file, file instanceof File ? file.name : 'photo.jpg');
+    form.append('x', String(crop.x));
+    form.append('y', String(crop.y));
+    form.append('side', String(crop.side));
+    return apiUpload<AccountUser>('/api/v1/me/photo', form);
+  },
+  /** Remove the uploaded photo; the generated avatar comes back. */
+  deletePhoto: () => apiDelete<AccountUser>('/api/v1/me/photo'),
   /** Erase the account and everything stored with it. The password is asked for again. */
   deleteAccount: (password: string) => apiPost<{ ok: boolean }>('/api/v1/me/delete', { password }),
   /** Listening history, playback time, likes and searches, up to 100 per call. */

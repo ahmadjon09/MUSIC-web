@@ -206,7 +206,25 @@ class AccountUser(BaseModel):
     email: str
     display_name: str
     avatar_url: str
+    #: True once the listener uploaded a photo; ``avatar_url`` then points at it.
+    has_photo: bool = False
+    #: ``photo`` or ``generated``: which of the two ``avatar_url`` is right now.
+    avatar_style: str = "generated"
     created_at: int
+
+
+class PhotoUpdate(BaseModel):
+    """The crop the browser framed, as fractions of the uploaded image.
+
+    Sent as a multipart form next to the file. Optional: without them the whole
+    (square-cropped) photo is used.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: float | None = Field(default=None, ge=0, le=1)
+    y: float | None = Field(default=None, ge=0, le=1)
+    side: float | None = Field(default=None, gt=0, le=1)
 
 
 class AuthResponse(BaseModel):

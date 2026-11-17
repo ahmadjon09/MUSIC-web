@@ -53,6 +53,12 @@ const SPECS = {
   auth: { args: [oneOf('login', 'register')], required: 0 },
   /** Edit the signed-in listener's display name and avatar. */
   'edit-profile': { args: [], required: 0 },
+  /**
+   * Frame a picked picture before it is saved: a profile photo (`crop.avatar`) or a
+   * playlist cover (`crop.playlist`). The file cannot ride in the address, so it waits in
+   * `src/features/cropSession.ts`; this value only says what is being framed.
+   */
+  crop: { args: [oneOf('avatar', 'playlist')], required: 1 },
   /** Share a track (the default), a playlist or an artist: `share.<id>[.track|playlist|artist]`. */
   share: { args: [(v) => ID.test(v), oneOf('track', 'playlist', 'artist')], required: 1 },
   /** A cover at full size. */

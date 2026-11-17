@@ -38,6 +38,7 @@ treat it as an expired session.
 | `GET /uptime` | public, cacheable 30 s: the 90-day status snapshot (below) |
 | `GET /status` | operator view |
 | `GET /diagnostics/catalog` | "why am I seeing no tracks?": counts and short codes only |
+| `GET /internal/durable` | `Authorization: Bearer $INTERNAL_METRICS_TOKEN`: is the D1 copy keeping up? `{enabled, pending, restored_at, restored, last_drain_age_s, last_error, drained, failed, schema_version}`. No listener data. `401` without the token; `{enabled: false}` when D1 is not configured |
 
 ## Catalogue
 
@@ -87,9 +88,21 @@ placeholder is short-lived so a later successful lookup can replace it. `ETag`/`
 | `POST /me/sync` | `{likes ≤ 2000, history ≤ 500, searches ≤ 100}`: repeat-safe union merge, returns the library |
 | `POST /me/delete` | `{password}`: erases the account and everything stored with it |
 | `GET /avatar/{seed}.svg` | the generated vector avatar |
+| `POST /me/photo` | multipart: `file` (JPEG/PNG/WebP/GIF/HEIF/AVIF, ≤ 12 MB, ≥ 96 px a side) plus the framed square as `x`, `y`, `side` (fractions of the source; `side` is of the shorter edge) → `AccountUser` with `has_photo: true` and `avatar_style: "photo"` |
+| `DELETE /me/photo` | remove the upload and fall back to the generated avatar |
+| `GET /profile/photo/{user_id}/{sm\|md\|lg}.jpg?v=…` | the stored square at 64, 160 or 512 px: `image/jpeg`, `immutable`, `ETag`/`304`. `404` when there is no photo — the client then shows the generated avatar |
 
 No phone number, no social sign-in, no verification step: registering signs you in. The
 display name is the part of the email before `@` (and before any `+tag`).
+
+`avatar_url` is one address or the other: while `avatar_style` is `"photo"` it is
+`/profile/photo/<id>/md.jpg?v=<digest>`, otherwise the generated
+`/avatar/<seed>.svg`. The `v=` digest changes with the picture, so the URL of a new
+upload is new and the old one can stay in the edge cache for a year.
+
+Accounts, libraries, photos and the uptime record are also copied into Cloudflare D1
+(`services/mirror.py`) and restored on start-up, so a Space whose volume was wiped
+comes back with its data instead of an empty database.
 
 ## Uptime snapshot
 

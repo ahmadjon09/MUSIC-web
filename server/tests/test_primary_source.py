@@ -599,21 +599,41 @@ async def test_concurrent_identical_searches_share_one_request() -> None:
 
 
 class TestPrimarySource404AndErrorVisibility:
-    async def test_listing_404_without_tracks_is_treated_as_blocked_and_logged(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    async def test_listing_404_without_tracks_is_an_empty_search_not_a_fault(self) -> None:
+        """A 404 with an empty body means "no results for this query".
+
+        It used to raise, count as a blocked request and trip the shared circuit
+        breaker: a handful of searches for a word the source has nothing for took the
+        whole catalogue down and made the status page say ``breaker: open`` with
+        ``last_error: http_404``.
+        """
         primary = make_primary(lambda _r: httpx.Response(404, text="<html><body>Not found</body></html>"))
-        with caplog.at_level("WARNING", logger="auralis.source"):
-            with pytest.raises(SourceBlocked) as caught:
-                await primary.search("ukam")
+        for query in ("ukam", "yoq", "topilmadi", "nima", "hech", "narsa", "boshqa", "qidiruv"):
+            assert await primary.search(query) == []
+        assert primary.fetcher.breaker.state == "closed"
+        assert primary.fetcher.last_error is None
+        assert primary.fetcher.blocked == 0
+        # ... but the "no results" answers are still visible to an operator.
+        assert primary.fetcher.not_found == 8
+        assert primary.fetcher.snapshot()["last_not_found_age_s"] is not None
+        await primary.close()
+
+    async def test_listing_404_with_a_body_and_no_tracks_is_still_a_fault(self) -> None:
+        # A challenge page or a drifted layout served with 404 is the source refusing us,
+        # and that must still count (and still open the breaker).
+        primary = make_primary(lambda _r: httpx.Response(404, text="<html><body>" + "x" * 20_000 + "</body></html>"))
+        with pytest.raises(SourceBlocked) as caught:
+            await primary.search("ukam")
         assert caught.value.code == "http_404"
         assert primary.fetcher.last_error == "http_404"
-        assert primary.fetcher.blocked >= 1
-        assert any("primary source" in rec.message for rec in caplog.records)
-        assert all(ORIGIN not in rec.getMessage() for rec in caplog.records)
-        # Probe reports down with http_404 instead of silently returning empty ok/no_rows.
+        assert primary.fetcher.not_found == 0
+        await primary.close()
+
+    async def test_probe_does_not_call_the_source_down_for_one_empty_query(self) -> None:
+        primary = make_primary(lambda _r: httpx.Response(404, text="<html><body>Not found</body></html>"))
         state, _ms, code = await primary.probe()
-        assert state == "down" and code == "http_404"
+        assert state == "degraded" and code == "no_rows"
+        assert primary.fetcher.breaker.state == "closed"
         await primary.close()
 
     async def test_listing_404_with_playable_rows_salvages_tracks(self) -> None:

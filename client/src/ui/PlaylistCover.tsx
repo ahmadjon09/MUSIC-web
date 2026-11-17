@@ -3,8 +3,32 @@ import { cn } from '../lib/cn';
 import type { Track } from '../lib/types';
 import { Artwork } from './Artwork';
 
-/** A playlist's cover: the first four tracks' covers in a square, or a quiet icon when it is empty. */
-export function PlaylistCover({ tracks, seed, className }: { tracks: readonly Track[]; seed: string; className?: string }) {
+/**
+ * A playlist's cover: the photo the listener framed for it, else the first four tracks'
+ * covers in a square, else a quiet icon when it is empty.
+ */
+export function PlaylistCover({
+  tracks,
+  seed,
+  cover,
+  className,
+}: {
+  tracks: readonly Track[];
+  seed: string;
+  /** A framed cover photo (a small data URL), when the playlist has one. */
+  cover?: string | null;
+  className?: string;
+}) {
+  if (cover) {
+    return (
+      <img
+        src={cover}
+        alt=""
+        aria-hidden
+        className={cn('aspect-square w-full rounded-md bg-surface-3 object-cover', className)}
+      />
+    );
+  }
   const shown = tracks.slice(0, 4);
   if (shown.length === 0) {
     return (

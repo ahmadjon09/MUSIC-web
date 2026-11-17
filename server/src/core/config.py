@@ -142,6 +142,22 @@ class Settings:
     data_dir: str = ""
     db_path: str = ""
 
+    # Durable copy of accounts, their library and the status record in an edge database.
+    # Empty values mean the copy is off and the local database is the only one (which is
+    # what a plain local run wants).
+    d1_account_id: str = ""
+    d1_database_id: str = ""
+    d1_api_token: str = ""
+    d1_api_url: str = ""
+    #: Seconds between background drains of the outbox, and the number of accounts per drain.
+    d1_sync_interval_seconds: int = 12
+    d1_sync_batch: int = 25
+    #: The local database is authoritative when it holds data newer than the durable copy:
+    #: a Space restarts with a fresh disk, so on boot this pulls everything back down.
+    d1_restore_on_boot: bool = True
+    #: How long a boot restore may take before the app starts serving anyway.
+    d1_restore_timeout_seconds: float = 45.0
+
     # Accounts
     auth_token_ttl_days: int = 30
     rate_auth: int = 12
@@ -227,6 +243,14 @@ def get_settings() -> Settings:
         max_concurrent_downloads=env_int("MAX_CONCURRENT_DOWNLOADS", 6),
         data_dir=resolve_data_dir(),
         db_path=env_str("DATABASE_PATH", ""),
+        d1_account_id=env_str("D1_ACCOUNT_ID", ""),
+        d1_database_id=env_str("D1_DATABASE_ID", ""),
+        d1_api_token=env_str("D1_API_TOKEN", ""),
+        d1_api_url=env_str("D1_API_URL", ""),
+        d1_sync_interval_seconds=env_int("D1_SYNC_INTERVAL_SECONDS", 12),
+        d1_sync_batch=env_int("D1_SYNC_BATCH", 25),
+        d1_restore_on_boot=env_bool("D1_RESTORE_ON_BOOT", True),
+        d1_restore_timeout_seconds=env_float("D1_RESTORE_TIMEOUT_SECONDS", 45.0),
         auth_token_ttl_days=env_int("AUTH_TOKEN_TTL_DAYS", 30),
         rate_auth=env_int("RATE_AUTH_PER_MIN", 12),
         status_enabled=env_bool("STATUS_ENABLED", True),

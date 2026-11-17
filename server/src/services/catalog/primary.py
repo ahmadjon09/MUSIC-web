@@ -128,16 +128,16 @@ class PrimarySource:
         )
 
     async def _load(self, url_or_path: str, *, allow_404: bool = False, expect_rows: bool = False) -> list[Row]:
-        page = await self.fetcher.get_html(url_or_path, allow_404=allow_404)
+        # ``listing`` tells the fetcher that a bare 404 here means "this query has no
+        # results". Only the listing path may turn it into an empty list; a song page
+        # that is gone is still an ordinary 404.
+        page = await self.fetcher.get_html(url_or_path, allow_404=allow_404, listing=not allow_404)
         if page.status in (404, 410):
             if not page.text:
-                if allow_404:
-                    return []
-                raise SourceBlocked(
-                    f"Source rejected listing request ({page.status}).",
-                    code=f"http_{page.status}",
-                    http_status=page.status,
-                )
+                # An empty 404 from a listing is "no results for this query": the fetcher
+                # has already recorded it as such, so it is neither an error nor a reason
+                # to open the breaker. A 404 from a song page is just a missing page.
+                return []
             listing = parse_listing(page.text, self.origin)
             if listing.rows:
                 self._observe(listing, page.text, expect_rows=expect_rows)
@@ -150,7 +150,11 @@ class PrimarySource:
                     }},
                 )
                 return listing.rows[:MAX_ROWS]
-            if not allow_404:
+            challenge = "challenge" in page.text.lower() or "captcha" in page.text.lower()
+            if not allow_404 and (listing.challenge or challenge or len(page.text) > BIG_EMPTY_PAGE):
+                # A real body that contains no track is a fault: a challenge page, an
+                # interstitial, or a layout that drifted. That is what the breaker is for.
+                # Anything shorter is a "nothing found" page and stays harmless.
                 code = f"http_{page.status}"
                 self.fetcher.blocked += 1
                 self.fetcher.last_error = code
@@ -165,6 +169,12 @@ class PrimarySource:
                     http_status=page.status,
                     body_bytes=len(page.text),
                 )
+            # A short 404 body with nothing playable in it is "no results for this query":
+            # the breaker is left alone, the search comes back empty, and the probe says
+            # ``no_rows`` rather than ``down``. Counted here, since the fetcher only sees
+            # the body and cannot tell a "not found" page from an empty one.
+            self.fetcher.not_found += 1
+            self.fetcher.last_not_found_at = time.time()
             return []
         listing = parse_listing(page.text, self.origin)
         self._observe(listing, page.text, expect_rows=expect_rows)

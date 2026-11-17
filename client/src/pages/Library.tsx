@@ -133,7 +133,7 @@ export default function LibraryPage() {
               return (
                 <li key={playlist.id} className="min-w-0">
                   <Link to={playlistPath(playlist.id)} className="block">
-                    <PlaylistCover tracks={tracks} seed={playlist.id} className="w-full shadow-1" />
+                    <PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="w-full shadow-1" />
                     <span className="mt-2 flex min-h-6 items-center text-[14px] font-medium leading-snug">
                       <span className="line-clamp-2">{playlist.name}</span>
                     </span>

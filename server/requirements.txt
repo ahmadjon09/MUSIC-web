@@ -19,3 +19,6 @@ yt-dlp==2026.10.26
 cachetools==8.0.0
 selectolax==1.0.2
 python-multipart==0.0.20
+# Profile photos: decode, EXIF-rotate, crop to the square the listener framed and
+# re-encode at 64/160/512 px. Without it uploads answer "unavailable" instead of 500.
+pillow==11.3.0

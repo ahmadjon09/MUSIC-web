@@ -7,7 +7,10 @@
  * in history. Refresh and shared links bring the same screen back.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, describe, it } from './test.mjs';
 import { launch, newPage, VIEWPORTS } from './launch.mjs';
 import { back, centre, fixtures, forward, seed, sleep, settle, startPlaying, state, swipeDown, visit, waitModals, BASE } from './helpers.mjs';
@@ -33,6 +36,57 @@ const clickText = async (page, selector, text) => {
   await sleep(120);
 };
 
+// A real PNG, written to disk and handed to the hidden file input: the crop overlay opens
+// on an actual picture, which is the only way to check it behaves like every other modal.
+// 320x320 of noise: big enough to pass the "looks empty" floor and a real decode, small
+// enough that the suite stays fast.
+const PHOTO_PATH = join(mkdtempSync(`${tmpdir()}/auralis-photo-`), 'photo.png');
+writeFileSync(PHOTO_PATH, png(320, 320));
+
+function png(width, height) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buffer) => {
+    let c = 0xffffffff;
+    for (const byte of buffer) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, body) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(body.length);
+    const typed = Buffer.concat([Buffer.from(type, 'ascii'), body]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(typed));
+    return Buffer.concat([length, typed, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bits per channel
+  header[9] = 2; // truecolour
+  const rows = [];
+  let seed = 0x2f6e2b1;
+  const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff); // deterministic noise
+  for (let y = 0; y < height; y += 1) {
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x += 1) {
+      row[1 + x * 3] = next() & 0xff;
+      row[2 + x * 3] = next() & 0xff;
+      row[3 + x * 3] = next() & 0xff;
+    }
+    rows.push(row);
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.concat(rows))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
 /** Each modal: where it lives, what the listener taps to open it, and what it is called. */
 const MODALS = [
   { kind: 'player', name: 'full-screen player', label: 'Now playing', path: '/', play: true, trigger: '[data-testid="open-player"]', open: (p) => click(p, '[data-testid="open-player"]') },
@@ -47,6 +101,8 @@ const MODALS = [
   { kind: 'search', name: 'search overlay', label: 'Search', path: '/', trigger: 'button[aria-label="Search"]', open: (p) => click(p, 'main button[aria-label="Search"]') },
   { kind: 'auth', name: 'sign in', label: 'Account', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Sign in') },
   { kind: 'edit-profile', name: 'edit profile', label: 'Edit profile', path: '/profile', signedIn: true, trigger: 'button', open: (p) => clickText(p, 'main button', 'Edit profile') },
+  // Crop is only reachable through a picked file, so these feed the hidden file input.
+  { kind: 'crop', name: 'crop a playlist cover', label: 'Position photo', path: '/playlist/pl_demo', seeded: true, trigger: 'button', photo: '[data-testid="cover-input"]', open: async (p) => { const input = await p.$('[data-testid="cover-input"]'); await input.uploadFile(PHOTO_PATH); } },
   { kind: 'theme', name: 'appearance', label: 'Appearance', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Appearance') },
   { kind: 'install', name: 'install', label: 'Install the app', path: '/profile', trigger: 'button', open: (p) => clickText(p, 'main button', 'Install the app') },
   // Needs a library with likes and local playlists in it.
@@ -143,6 +199,45 @@ describe('every modal is a history entry', () => {
       }
     });
   }
+});
+
+describe('a modal opened from inside another modal', () => {
+  it('the cropper sits above the profile form, and Back closes only the cropper', async () => {
+    const { page, problems, done } = await fresh();
+    try {
+      await signIn(page);
+      await visit(page, '/profile');
+      await clickText(page, 'main button', 'Edit profile');
+      await waitModals(page, 1);
+      const form = await state(page);
+
+      const input = await page.$('[data-testid="photo-input"]');
+      await input.uploadFile(PHOTO_PATH);
+      await waitModals(page, 2);
+
+      const cropping = await state(page);
+      assert.deepEqual(cropping.modals, ['Edit profile', 'Position photo'], 'the cropper opens on top of the form');
+      assert.ok(cropping.path.includes('modal=edit-profile'), 'the address keeps both modals, bottom first');
+      assert.ok(cropping.path.includes('modal=crop.avatar'));
+
+      await back(page);
+      await waitModals(page, 1);
+      const afterCrop = await state(page);
+      assert.deepEqual(afterCrop.modals, ['Edit profile'], 'one Back closes the cropper, not the form');
+      assert.equal(afterCrop.pathname, form.pathname);
+      assert.equal(afterCrop.idx, form.idx, 'closing the cropper leaves history exactly where the form was');
+
+      await back(page);
+      await waitModals(page, 0);
+      const afterForm = await state(page);
+      assert.equal(afterForm.modals.length, 0);
+      assert.equal(afterForm.pathname, '/profile');
+      assert.ok(afterForm.url.startsWith(BASE), `Back must not leave the app (now at ${afterForm.url})`);
+      assert.deepEqual(problems, [], `unexpected console problems: ${problems.join(' | ')}`);
+    } finally {
+      await done();
+    }
+  });
 });
 
 describe('focus', () => {

@@ -319,6 +319,9 @@ class SourceFetcher:
         self.errors = 0
         self.last_ok_at: float | None = None
         self.last_error: str | None = None
+        #: Listings that answered 404 with nothing in the body: "no results", not a fault.
+        self.not_found = 0
+        self.last_not_found_at: float | None = None
         self._last_breaker_log = 0.0
 
     # ------------------------------------------------------------------ identities
@@ -465,6 +468,7 @@ class SourceFetcher:
         referer: str | None = None,
         retries: int | None = None,
         allow_404: bool = True,
+        listing: bool = False,
     ) -> FetchedPage:
         url = self.absolute(url_or_path)
         if not self.breaker.allow():
@@ -488,7 +492,7 @@ class SourceFetcher:
                 ident = self.identity(fresh=isinstance(last, SourceBlocked))
                 try:
                     page = await asyncio.wait_for(
-                        self._fetch_once(ident, url, referer, allow_404=allow_404),
+                        self._fetch_once(ident, url, referer, allow_404=allow_404, listing=listing),
                         timeout=self.timeout + 3.0,
                     )
                 except SourceBlocked as exc:
@@ -570,7 +574,13 @@ class SourceFetcher:
         return raw, decode_page(raw, response.charset_encoding)
 
     async def _fetch_once(
-        self, ident: Identity, url: str, referer: str | None, *, allow_404: bool = True
+        self,
+        ident: Identity,
+        url: str,
+        referer: str | None,
+        *,
+        allow_404: bool = True,
+        listing: bool = False,
     ) -> FetchedPage:
         started = time.perf_counter()
         client = self._client(ident)
@@ -606,12 +616,18 @@ class SourceFetcher:
                         body_bytes=len(raw),
                         content_type=ctype,
                     )
+                if listing:
+                    # A listing answered 404. Hand the body to the parser instead of
+                    # raising: an empty body is this *query* having no results, and a body
+                    # with playable rows is a crawler deterrent worth salvaging. Raising
+                    # here, and counting it as a failure, is what opened the shared
+                    # breaker on ordinary searches ("breaker: open / last_error: http_404")
+                    # and took the whole catalogue down until the cooldown expired.
+                    if not text.strip():
+                        self.not_found += 1
+                        self.last_not_found_at = time.time()
+                    return FetchedPage(url, status, text, (time.perf_counter() - started) * 1000, ident.ident)
                 if not allow_404:
-                    lowered = text.lower()
-                    # Some listing endpoints return HTTP 404 to deter crawlers while still
-                    # rendering playable rows in the body; pass those through to the parser.
-                    if ".mp3" in lowered or "data-mp3" in lowered:
-                        return FetchedPage(url, status, text, (time.perf_counter() - started) * 1000, ident.ident)
                     raise SourceBlocked(
                         f"Source rejected listing request ({status}).",
                         code=f"http_{status}",
@@ -648,6 +664,8 @@ class SourceFetcher:
             "blocked": self.blocked,
             "errors": self.errors,
             "last_error": self.last_error,
+            "not_found": self.not_found,
+            "last_not_found_age_s": round(time.time() - self.last_not_found_at, 1) if self.last_not_found_at else None,
             "last_ok_age_s": round(time.time() - self.last_ok_at, 1) if self.last_ok_at else None,
             "proxies": len(self._proxies),
             "proxies_cooling": sum(1 for p in self._proxies if p.cooldown_until > now),

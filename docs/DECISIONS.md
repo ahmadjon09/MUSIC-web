@@ -210,6 +210,46 @@ A gap of two to ten minutes between samples (a restart) counts as downtime. An i
 opens after about three minutes of bad checks and closes after two good ones. A day is
 red from 5% down, amber for any outage or 1% degraded, otherwise green.
 
+**The Space's disk is a working copy; Cloudflare D1 is the durable one.** A free Space
+loses its volume on a rebuild, and the volume is where every account, like, play, search,
+photo and uptime sample lived. Rather than make the API depend on a remote database (a
+round trip on every request, and an outage that takes the app with it), the local SQLite
+database stays exactly what it was, and a small queue in the same transaction records
+*what changed* — `(kind, key)`, never a payload. A background drain re-reads the current
+state of each dirty key and sends it to D1 as one atomic batch. So a burst of twenty likes
+is one upload, a job that arrives twice is harmless, D1 being down costs a retry loop and
+nothing else, and no request path waits on the network. At start-up the queue is emptied
+and the copy is pulled back into the (empty or older) local database before the app says
+it is ready, bounded by `D1_RESTORE_TIMEOUT_SECONDS` so a slow database cannot hold a
+deploy; "insert what is missing, never overwrite a newer local row" is the whole of the
+merge rule. A deleted account travels as a tombstone, and a removed like as an update with
+`deleted = 1`, because "the row is absent" is not something the copy can tell apart from
+"the row was never there". Profile photos travel as the 512px square (base64, ~60 kB) so
+the picture itself comes back and the smaller sizes are cut from it again. The whole thing
+is one switch: three settings empty and the mirror is disabled, and the app behaves
+exactly as it did before.
+
+**A 404 from a search is not a broken source.** The primary source answers an empty 404
+when a query has nothing, and the fetcher counted that as a refusal: it raised, opened the
+shared circuit breaker after a few searches, and `/healthz` reported
+`breaker: open, last_error: http_404` while the whole catalogue was skipped for the
+cooldown. A listener searching three words the source does not have could take search down
+for everyone. Now a listing 404 goes to the parser like any other status: playable rows are
+salvaged, an empty body is "no results" and is counted separately (`not_found`), and only
+a *real body* with no track in it — a challenge page, a drifted layout — counts as a
+failure and is allowed to open the breaker. The probe says `no_rows`, not `down`.
+
+**A profile photo is a stored picture, not an avatar URL.** The generated avatar is a
+vector derived from the account, so it can never be a photograph. Uploads are decoded,
+EXIF-rotated, cropped to the square the browser framed, and re-encoded at 64, 160 and
+512 px on the Space (Pillow in a worker thread), behind the app's own route — the browser
+never learns where a photo came from and the edge caches bytes, not a redirect. The URL
+carries a digest of the *pixels*, so a re-upload is a new address (safe to cache for a
+year) and the same photo is the same address. The crop the browser sends is two fractions
+and a side length, clamped server-side, so a malformed request cannot ask for a negative
+box; the framing itself is the client's `PhotoCropper`, which is also what makes the
+playlist cover square.
+
 **Turnstile is optional by configuration.** With no secret the server issues sessions with
 the stricter rate-limit bucket; with one, a session needs a verified challenge. When a site
 key is built into the client, the CSP is widened to Cloudflare's challenge origin, and only

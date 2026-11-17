@@ -19,7 +19,8 @@ Design choices, each of which is a thing that is easy to get wrong:
   or a progress update with the same id updates the row instead of adding one.
 * **The avatar seed** is a hash over the random user id *and* the email. It is
   stable and unique, and it cannot be used to test whether an email is registered
-  (a plain hash of the address could).
+  (a plain hash of the address could). A listener who uploads a photo has it instead
+  (see ``services/profile_photo.py``); until then the generated vector is shown.
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ from ..core.errors import (
 )
 from .avatar import valid_seed
 from .catalog.ids import validate_track_id
+from .profile_photo import PhotoRejected, PhotoStore, parse_crop, photo_url, render
 
 log = logging.getLogger("auralis.accounts")
 
@@ -56,6 +58,12 @@ _CLIENT_ID = re.compile(r"[A-Za-z0-9_\-:]{6,72}")
 _CONTEXT = re.compile(r"[a-z0-9:_\-]{1,24}")
 _WEAK = frozenset(
     {"password", "password1", "12345678", "123456789", "1234567890", "qwertyui", "qwerty123", "iloveyou", "11111111", "abcd1234"}
+)
+
+#: An account row plus the version of its uploaded photo, when it has one.
+USER_SELECT = (
+    "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at "
+    "FROM users u LEFT JOIN profile_photo p ON p.user_id = u.id "
 )
 
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
@@ -74,10 +82,17 @@ class User:
     display_name: str
     avatar_seed: str
     created_at: int
+    #: The uploaded photo's version, or ``None`` while the generated avatar is shown.
+    photo: str | None = None
+    photo_at: int = 0
 
     @property
     def avatar_url(self) -> str:
-        return f"/api/v1/avatar/{self.avatar_seed}.svg"
+        """The photo when there is one, else the generated vector avatar."""
+        return self.photo_url("md") or f"/api/v1/avatar/{self.avatar_seed}.svg"
+
+    def photo_url(self, size: str = "md") -> str | None:
+        return photo_url(self.id, self.photo, size)
 
     def public(self) -> dict[str, Any]:
         return {
@@ -85,6 +100,8 @@ class User:
             "email": self.email,
             "display_name": self.display_name,
             "avatar_url": self.avatar_url,
+            "has_photo": bool(self.photo),
+            "avatar_style": "photo" if self.photo else "generated",
             "created_at": self.created_at,
         }
 
@@ -250,6 +267,10 @@ class AccountService:
         self.db = db
         self.settings = settings or get_settings()
         self._clock = clock
+        self.photos = PhotoStore.from_settings(self.settings)
+        #: The durable copy of accounts and their library (off unless configured). Set by
+        #: the app factory; every write here reports what changed so it can be sent.
+        self.mirror: Any = None
         self._failures: dict[str, list[float]] = {}
         self._memo: dict[str, tuple[User, int, float]] = {}  # digest -> (user, expires, cached_at)
 
@@ -272,30 +293,52 @@ class AccountService:
             self._failures.clear()
 
     # ------------------------------------------------------------------ tokens
-    def _issue_token(self, conn: sqlite3.Connection, user_id: str, now: int, label: str) -> tuple[str, int]:
+    def _issue_token(
+        self, conn: sqlite3.Connection, user_id: str, now: int, label: str, device: str = ""
+    ) -> tuple[str, int]:
         token = secrets.token_urlsafe(32)
         expires = now + self.settings.auth_token_ttl_days * 86400
         conn.execute(
-            "INSERT INTO auth_tokens(token_hash, user_id, created_at, expires_at, last_used_at, label) VALUES (?,?,?,?,?,?)",
-            (token_digest(token), user_id, now, expires, now, label[:60]),
+            "INSERT INTO auth_tokens(token_hash, user_id, created_at, expires_at, last_used_at, label, device) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (token_digest(token), user_id, now, expires, now, label[:60], device[:64]),
         )
-        # Keep a handful of live tokens per account; the oldest fall away.
+        # One device holds one live sign-in: signing in again on the same phone replaces
+        # the token there, while a second phone stays signed in. Something that does not
+        # name a device is a script or a stale client, and those are capped separately.
+        if device:
+            conn.execute(
+                "DELETE FROM auth_tokens WHERE user_id = ? AND device = ? AND token_hash != ?",
+                (user_id, device[:64], token_digest(token)),
+            )
+        conn.execute(
+            "DELETE FROM auth_tokens WHERE user_id = ? AND device = '' AND token_hash NOT IN "
+            "(SELECT token_hash FROM auth_tokens WHERE user_id = ? AND device = '' ORDER BY last_used_at DESC LIMIT 4)",
+            (user_id, user_id),
+        )
+        # Whatever happens, an account never carries more than a dozen live tokens; a
+        # forgotten install must not be able to keep a listener out of their own account.
         conn.execute(
             "DELETE FROM auth_tokens WHERE user_id = ? AND token_hash NOT IN "
-            "(SELECT token_hash FROM auth_tokens WHERE user_id = ? ORDER BY last_used_at DESC LIMIT 8)",
+            "(SELECT token_hash FROM auth_tokens WHERE user_id = ? ORDER BY last_used_at DESC LIMIT 12)",
             (user_id, user_id),
         )
         return token, expires
 
     @staticmethod
     def _user(row: sqlite3.Row) -> User:
+        keys = row.keys()
         return User(
             id=row["id"], email=row["email"], display_name=row["display_name"],
             avatar_seed=row["avatar_seed"], created_at=int(row["created_at"]),
+            photo=(row["photo_digest"] if "photo_digest" in keys else None),
+            photo_at=int(row["photo_at"] or 0) if "photo_at" in keys else 0,
         )
 
     # ------------------------------------------------------------------ credentials
-    async def register(self, email: str, password: str, *, label: str = "") -> tuple[User, str, int]:
+    async def register(
+        self, email: str, password: str, *, label: str = "", device: str = ""
+    ) -> tuple[User, str, int]:
         email = normalise_email(email)
         check_password(password, email)
         stored = await asyncio.to_thread(hash_password, password)
@@ -315,12 +358,17 @@ class AccountService:
                 )
             except sqlite3.IntegrityError as exc:
                 raise EmailTaken("An account with this email already exists. Sign in instead.") from exc
-            return self._issue_token(conn, user.id, now, label)
+            return self._issue_token(conn, user.id, now, label, device)
 
         token, expires = await self.db.write(tx)
+        # The account and its first sign-in travel together: a restored Space has to keep
+        # the browser that registered signed in.
+        self._mirrored(("user", user.id), ("tokens", user.id))
         return user, token, expires
 
-    async def login(self, email: str, password: str, *, label: str = "") -> tuple[User, str, int]:
+    async def login(
+        self, email: str, password: str, *, label: str = "", device: str = ""
+    ) -> tuple[User, str, int]:
         try:
             email = normalise_email(email)
         except InvalidRequest:
@@ -328,7 +376,9 @@ class AccountService:
         locked = self._locked_for(email)
         if locked:
             raise AccountLocked(locked)
-        row = await self.db.read(lambda c: c.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone())
+        row = await self.db.read(
+            lambda c: c.execute(f"{USER_SELECT} WHERE u.email = ?", (email,)).fetchone()
+        )
         candidate = row["password_hash"] if row is not None else _dummy_hash()
         ok = await asyncio.to_thread(verify_password, password or "", candidate)
         if row is None or not ok:
@@ -340,9 +390,10 @@ class AccountService:
 
         def tx(conn: sqlite3.Connection) -> tuple[str, int]:
             conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, user.id))
-            return self._issue_token(conn, user.id, now, label)
+            return self._issue_token(conn, user.id, now, label, device)
 
         token, expires = await self.db.write(tx)
+        self._mirrored(("user", user.id), ("tokens", user.id))
         return user, token, expires
 
     async def update_profile(
@@ -369,7 +420,7 @@ class AccountService:
             )
             if cur.rowcount == 0:
                 return None
-            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            row = conn.execute(f"{USER_SELECT} WHERE u.id = ?", (user_id,)).fetchone()
             return self._user(row) if row is not None else None
 
         updated = await self.db.write(tx)
@@ -378,6 +429,7 @@ class AccountService:
         for digest, (cached_user, expires, cached_at) in list(self._memo.items()):
             if cached_user.id == user_id:
                 self._memo[digest] = (updated, expires, cached_at)
+        self._mirrored(("user", user_id))
         return updated
 
     async def delete_account(self, user_id: str, password: str) -> bool:
@@ -388,7 +440,9 @@ class AccountService:
         toward the same lockout as a failed sign-in: deleting is the one thing a
         stolen token must not be able to do on its own.
         """
-        row = await self.db.read(lambda c: c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
+        row = await self.db.read(
+            lambda c: c.execute(f"{USER_SELECT} WHERE u.id = ?", (user_id,)).fetchone()
+        )
         if row is None:
             return False
         email = row["email"]
@@ -402,8 +456,15 @@ class AccountService:
 
         def tx(conn: sqlite3.Connection) -> None:
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            conn.execute(
+                "INSERT INTO mirror_deleted_user(user_id, at) VALUES (?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET at = excluded.at",
+                (user_id, int(self._clock())),
+            )
 
         await self.db.write(tx)
+        self._mirrored(("delete", user_id))
+        await asyncio.to_thread(self.photos.delete, user_id)
         # Authentications remembered in memory must not outlive the account.
         self._memo = {digest: memo for digest, memo in self._memo.items() if memo[0].id != user_id}
         log.info("account deleted", extra={"extra_fields": {"user": user_id}})
@@ -419,8 +480,10 @@ class AccountService:
             return memo[0]
         row = await self.db.read(
             lambda c: c.execute(
-                "SELECT u.*, t.expires_at AS t_expires, t.last_used_at AS t_used "
-                "FROM auth_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?",
+                "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at, "
+                "t.expires_at AS t_expires, t.last_used_at AS t_used "
+                "FROM auth_tokens t JOIN users u ON u.id = t.user_id "
+                "LEFT JOIN profile_photo p ON p.user_id = u.id WHERE t.token_hash = ?",
                 (digest,),
             ).fetchone()
         )
@@ -437,6 +500,81 @@ class AccountService:
         self._memo[digest] = (user, int(row["t_expires"]), now)
         return user
 
+    async def fresh(self, user_id: str) -> User | None:
+        """The account as stored now, with its photo version. Used after a photo change."""
+        row = await self.db.read(
+            lambda c: c.execute(f"{USER_SELECT} WHERE u.id = ?", (user_id,)).fetchone()
+        )
+        return self._user(row) if row is not None else None
+
+    async def set_photo(self, user_id: str, data: bytes, *, crop_x: object = None,
+                        crop_y: object = None, crop_side: object = None) -> User:
+        """Store a new profile photo for an account and return the account as it is now.
+
+        The image is decoded, cropped and re-encoded off the event loop. Every failure is
+        an ``InvalidRequest`` with a sentence worth showing: too big, not an image, too
+        small, unreadable.
+        """
+        store = self.photos
+        try:
+            rendered, digest = await asyncio.to_thread(
+                render, data, parse_crop(crop_x, crop_y, crop_side)
+            )
+        except PhotoRejected as exc:
+            raise InvalidRequest(exc.message, detail={"field": "photo"}) from exc
+
+        def tx(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                "INSERT INTO profile_photo(user_id, digest, uploaded_at) VALUES (?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET digest = excluded.digest, uploaded_at = excluded.uploaded_at",
+                (user_id, digest, int(self._clock())),
+            )
+
+        try:
+            await asyncio.to_thread(store.save, user_id, rendered, digest)
+        except OSError as exc:
+            log.warning("profile photo could not be written", extra={"extra_fields": {"user": user_id}})
+            raise InvalidRequest("That photo could not be saved. Try again in a moment.") from exc
+        await self.db.write(tx)
+        user = await self.fresh(user_id)
+        if user is None:  # pragma: no cover - the account was deleted mid-upload
+            await asyncio.to_thread(store.delete, user_id)
+            raise AuthInvalid("Sign in again to continue.")
+        self._replace_memo(user)
+        self._mirrored(("photo", user_id), ("user", user_id))
+        log.info("profile photo updated", extra={"extra_fields": {"user": user_id}})
+        return user
+
+    async def clear_photo(self, user_id: str) -> User:
+        """Go back to the generated vector avatar and remove the stored files."""
+
+        def tx(conn: sqlite3.Connection) -> None:
+            conn.execute("DELETE FROM profile_photo WHERE user_id = ?", (user_id,))
+
+        await self.db.write(tx)
+        await asyncio.to_thread(self.photos.delete, user_id)
+        user = await self.fresh(user_id)
+        if user is None:  # pragma: no cover
+            raise AuthInvalid("Sign in again to continue.")
+        self._replace_memo(user)
+        self._mirrored(("photo", user_id))
+        log.info("profile photo removed", extra={"extra_fields": {"user": user_id}})
+        return user
+
+    def _mirrored(self, *jobs: tuple[str, str]) -> None:
+        """Queue what a write changed. Never raises: the local database already has it."""
+        if self.mirror is None:
+            return
+        try:
+            self.mirror.queue_many(jobs)
+        except Exception:  # noqa: BLE001 - a queue failure must not fail the write
+            log.warning("could not queue a change for the durable copy")
+
+    def _replace_memo(self, user: User) -> None:
+        for digest, (cached, expires, cached_at) in list(self._memo.items()):
+            if cached.id == user.id:
+                self._memo[digest] = (user, expires, cached_at)
+
     async def require(self, token: str) -> User:
         user = await self.authenticate(token)
         if user is None:
@@ -445,8 +583,14 @@ class AccountService:
 
     async def logout(self, token: str) -> None:
         digest = token_digest(token)
-        self._memo.pop(digest, None)
+        memo = self._memo.pop(digest, None)
+        row = await self.db.read(
+            lambda c: c.execute("SELECT user_id FROM auth_tokens WHERE token_hash = ?", (digest,)).fetchone()
+        )
         await self.db.write(lambda c: c.execute("DELETE FROM auth_tokens WHERE token_hash = ?", (digest,)))
+        owner = (memo[0].id if memo else None) or (row["user_id"] if row is not None else None)
+        if owner:
+            self._mirrored(("tokens", owner))
 
     # ------------------------------------------------------------------ events
     async def record_events(self, user_id: str, events: list[dict[str, Any]]) -> dict[str, int]:
@@ -484,7 +628,28 @@ class AccountService:
                 raise
             ops.append(op)
         if ops:
-            await self.db.write(lambda c: self._apply(c, ops))
+            def apply(conn: sqlite3.Connection) -> set[str]:
+                self._apply(conn, ops)
+                # Remember every track liked here, so a later removal can be told apart
+                # from a track this device never had (see services/mirror.py).
+                for name, args in ops:
+                    if name == "like":
+                        conn.execute(
+                            "INSERT OR IGNORE INTO mirror_like_seen(user_id, track_id) VALUES (?,?)", args[:2]
+                        )
+                return {args[0] for name, args in ops if name in ("play", "like", "unlike", "search", "search_seen")}
+
+            touched = await self.db.write(apply)
+            kinds = {name for name, _args in ops}
+            jobs: list[tuple[str, str]] = []
+            for user_id_touched in touched:
+                if kinds & {"play"}:
+                    jobs.append(("plays", user_id_touched))
+                if kinds & {"like", "unlike"}:
+                    jobs.append(("likes", user_id_touched))
+                if kinds & {"search", "search_seen"}:
+                    jobs.append(("searches", user_id_touched))
+            self._mirrored(*jobs)
         return counts
 
     @staticmethod
@@ -572,6 +737,7 @@ class AccountService:
                 seen.append(("search_seen", (user_id, normal, int(now))))
         if seen:
             await self.db.write(lambda c: self._apply(c, seen))
+            self._mirrored(("searches", user_id))
         return await self.library(user_id)
 
     async def library(self, user_id: str, history_limit: int = 200) -> dict[str, Any]:

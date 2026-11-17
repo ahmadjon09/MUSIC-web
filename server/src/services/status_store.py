@@ -131,8 +131,22 @@ class StatusStore:
         # The public page is polled by every visitor; one database read per half
         # minute is plenty. Per store, not per process, so two stores never share it.
         self._memo = SwrCache(30, stale=120, keep_on_error=600, max_items=2)
+        #: The durable copy of the uptime record (off unless configured). The app factory
+        #: sets this; a probe that lands while it is missing is still recorded locally.
+        self.mirror: Any = None
+        self._mirror_queued_at = 0.0
 
     # ------------------------------------------------------------------ writes
+    def forget(self) -> None:
+        """Drop everything read from the database, so the next read sees it again.
+
+        Called after the durable copy has restored a status record into a database this
+        store has already looked at (a rebuilt Space), and after a prune.
+        """
+        self._loaded = False
+        self._streaks.clear()
+        self._memo = SwrCache(30, stale=120, keep_on_error=600, max_items=2)
+
     async def load(self) -> None:
         """Pick up incidents that were open when the process last stopped."""
         if self._loaded:
@@ -183,6 +197,9 @@ class StatusStore:
                 )
 
         await self.db.write(tx)
+        # Every probe changes the day's rollup, so a memoised page is now wrong.
+        self._memo.clear()
+        self._queue_mirror()
         if action == "open":
             log.warning(
                 "status incident opened",
@@ -198,6 +215,24 @@ class StatusStore:
                 "status incident resolved",
                 extra={"extra_fields": {"component": component, "ms": ms}},
             )
+
+    def _queue_mirror(self) -> None:
+        """Ask the durable copy to take the status record, at most every few minutes.
+
+        Probes arrive every minute or less; the copy only needs enough to rebuild the
+        page after a restart, so one upload per few minutes is plenty and the queue
+        collapses repeats anyway.
+        """
+        if self.mirror is None:
+            return
+        now = time.monotonic()
+        if now - self._mirror_queued_at < 120:
+            return
+        self._mirror_queued_at = now
+        try:
+            self.mirror.queue("status", "record")
+        except Exception:  # noqa: BLE001 - monitoring must never fail on bookkeeping
+            log.warning("could not queue the status record for the durable copy")
 
     def _streak_step(self, component: str, state: str, threshold: int) -> str | None:
         streak = self._streaks.setdefault(component, {"bad": 0, "good": 0, "open": None})

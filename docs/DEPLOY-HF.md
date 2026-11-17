@@ -43,6 +43,60 @@ sozlamalarini kiriting:
 | `DATABASE_PATH` | ixtiyoriy | bazaning to'liq yo'li; berilsa `DATA_DIR` e'tiborsiz qoladi |
 | `EXTRACTOR_AUTOUPDATE_HOURS` | ixtiyoriy | oqim ekstraktorini fonda yangilash oralig'i (standart: 8) |
 
+### 2.1 Cloudflare D1 — hisoblar va holat sahifasining zaxira nusxasi (tavsiya etiladi)
+
+Space'ning diski har doim ham saqlanib qolmaydi: rebuild, uyqudan uyg'onish yoki
+bepul reja cheklovi tufayli `/data` bo'sh boshlanishi mumkin. Shu holatda hisoblar,
+yoqtirishlar, tarix va 90 kunlik uptime yozuvi yo'qolmasligi uchun server ularning
+**doimiy nusxasini** Cloudflare D1'ga yozadi va ishga tushganda o'zi qaytarib oladi.
+Nusxa bo'lmasa ham hammasi ishlaydi (xususiyat shunchaki o'chiq qoladi).
+
+1. **Baza yaratish.** Cloudflare dashboard → **Storage & Databases → D1** →
+   *Create database*, nomi masalan `auralis`. `database_id` ni yozib oling.
+2. **`account_id`.** *Workers & Pages* sahifasining o'ng tomonida (yoki URL'da
+   `dash.cloudflare.com/<account_id>/…`) turadi.
+3. **Token.** *My Profile → API Tokens → Create Token → Custom token*:
+   - Permissions: **Account → D1 → Edit** (o'qish va yozish uchun bittasi yetadi);
+   - Account resources: o'sha account.
+   Bu token faqat D1'ga tegadi — Worker yoki DNS'ga emas.
+4. Space'da (**Settings → Variables and secrets**) quyidagilarni kiriting:
+
+   | Nom | Kerakmi | Ma'nosi |
+   | --- | --- | --- |
+   | `D1_ACCOUNT_ID` | ha (yoqish uchun) | Cloudflare account id |
+   | `D1_DATABASE_ID` | ha (yoqish uchun) | D1 bazaning id'si |
+   | `D1_API_TOKEN` | ha (yoqish uchun) | `D1 Edit` ruxsatli token |
+   | `D1_SYNC_INTERVAL_SECONDS` | ixtiyoriy | navbatni bo'shatish oralig'i (standart: 12) |
+   | `D1_RESTORE_ON_BOOT` | ixtiyoriy | ishga tushganda nusxadan qaytarish (standart: `true`) |
+   | `D1_RESTORE_TIMEOUT_SECONDS` | ixtiyoriy | qaytarishga sarflanadigan eng ko'p vaqt (standart: 45) |
+
+   Uchtasi ham bo'sh bo'lsa, nusxa o'chiq: server faqat lokal SQLite bilan ishlaydi
+   (avvalgidek) va `/api/v1/internal/durable` `{"enabled": false}` qaytaradi.
+5. **Jadvallar o'zi yaratiladi.** Birinchi yozishda server
+   `acct_*`, `status_*`, `mirror_state`, `mirror_outbox` jadvallarini yaratadi
+   (`server/src/services/mirror_schema.py`). Qo'lda SQL ishlatish shart emas.
+
+**Nima ko'chadi:** hisob (email, parol xeshi, avatar urug'i), kirish tokenlarining
+xeshlari, yoqtirishlar, tinglash tarixi, qidiruvlar, profil rasmi (512px kvadrat
+base64 holda) va 90 kunlik holat yozuvi (xom namunalar 48 soat, kunlik jamlanma,
+insidentlar). **Nima ko'chmaydi:** audio kesh, muqovalar, sessiya kaliti.
+
+**Tekshirish:**
+
+```bash
+curl -H "Authorization: Bearer $INTERNAL_METRICS_TOKEN" \
+  https://<space>/api/v1/internal/durable
+# {"enabled":true,"pending":0,"restored":{"users":12,"likes":340},"last_error":null,…}
+```
+
+`pending` doim o'sib borsa: token noto'g'ri (`last_error: d1_denied`), baza id'si
+xato (`d1_not_found`) yoki tarmoq yopiq (`d1_unreachable`). Navbat yo'qolmaydi —
+aloqa tiklanganda o'zi bo'shaydi.
+
+**Qo'lda qaytarishni sinash:** D1'dagi `acct_user` jadvalini bo'shatib (yoki yangi
+bo'sh bazaga uchta o'zgaruvchini ko'rsatib) Space'ni restart qiling; logda
+`durable copy ready` va `/api/v1/internal/durable` da `restored` ko'rinadi.
+
 ## 3. Deploy
 
 - **Avtomatik:** `main` ga **har bir commit** push qilinsa

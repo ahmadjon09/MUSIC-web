@@ -195,8 +195,12 @@ export interface AccountUser {
   email: string;
   /** The part of the email before the `@` (and before any `+tag`). */
   display_name: string;
-  /** A generated vector avatar on the API, unique to this account. */
+  /** The uploaded photo when there is one, else a generated vector avatar on the API. */
   avatar_url: string;
+  /** True once this listener uploaded a photo of their own. */
+  has_photo?: boolean;
+  /** `photo` or `generated`: which of the two `avatar_url` points at right now. */
+  avatar_style?: 'photo' | 'generated';
   created_at: number;
 }
 
@@ -299,6 +303,8 @@ export interface PlaylistLocal {
   id: string;
   name: string;
   trackIds: string[];
+  /** A framed cover photo, as a small data URL. Absent means the tracks' covers are shown. */
+  cover?: string;
   createdAt: number;
   updatedAt: number;
 }

@@ -44,6 +44,8 @@ export interface LibraryActions {
   likesList: () => Track[];
   createPlaylist: (name: string, firstTrack?: Track) => PlaylistLocal;
   renamePlaylist: (id: string, name: string) => void;
+  /** Set (or clear, with `null`) a playlist's cover photo, as a small data URL. */
+  setPlaylistCover: (id: string, cover: string | null) => void;
   deletePlaylist: (id: string) => void;
   addToPlaylist: (playlistId: string, track: Track) => void;
   removeFromPlaylist: (playlistId: string, trackId: string) => void;
@@ -134,7 +136,13 @@ export const useLibrary = create<LibraryStore>()((set, get) => ({
         set({
           liked,
           likedAt,
-          playlists: Array.isArray(saved.playlists) ? (saved.playlists as PlaylistLocal[]).filter((p) => p && typeof p.id === 'string' && Array.isArray(p.trackIds)) : [],
+          playlists: Array.isArray(saved.playlists)
+            ? (saved.playlists as PlaylistLocal[])
+                .filter((p) => p && typeof p.id === 'string' && Array.isArray(p.trackIds))
+                // A cover is a data URL this app wrote; anything else is dropped rather
+                // than handed to an <img> (a saved file could have been edited by hand).
+                .map((p) => (typeof p.cover === 'string' && p.cover.startsWith('data:image/') ? p : { ...p, cover: undefined }))
+            : [],
           history: cleanHistory(saved.history),
           tracks,
           searches: Array.isArray(saved.searches) ? (saved.searches as unknown[]).filter((q): q is string => typeof q === 'string').slice(0, SEARCH_LIMIT) : [],
@@ -199,6 +207,15 @@ export const useLibrary = create<LibraryStore>()((set, get) => ({
   renamePlaylist: (id, name) => {
     const state = get();
     const playlists = state.playlists.map((p) => (p.id === id ? { ...p, name: name.trim().slice(0, 60) || p.name, updatedAt: Date.now() } : p));
+    set({ playlists });
+    persist({ ...state, playlists });
+  },
+
+  setPlaylistCover: (id, cover) => {
+    const state = get();
+    const playlists = state.playlists.map((p) =>
+      p.id === id ? { ...p, cover: cover ?? undefined, updatedAt: Date.now() } : p,
+    );
     set({ playlists });
     persist({ ...state, playlists });
   },

@@ -142,6 +142,47 @@ MIGRATIONS: tuple[str, ...] = (
         value TEXT NOT NULL
     );
     """,
+    # ---- v2: a profile photo, and sign-ins that name the device that holds them
+    """
+    CREATE TABLE profile_photo (
+        user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        digest     TEXT NOT NULL,
+        uploaded_at INTEGER NOT NULL
+    );
+
+    ALTER TABLE auth_tokens ADD COLUMN device TEXT NOT NULL DEFAULT '';
+    CREATE INDEX idx_auth_tokens_device ON auth_tokens(user_id, device);
+    """,
+    # ---- v3: what the durable copy still owes (see services/mirror.py)
+    """
+    CREATE TABLE mirror_outbox (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind       TEXT NOT NULL,
+        key        TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        attempts   INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT NOT NULL DEFAULT ''
+    );
+    CREATE UNIQUE INDEX idx_mirror_outbox_key ON mirror_outbox(kind, key);
+
+    CREATE TABLE mirror_state (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+    CREATE TABLE mirror_deleted_user (
+        user_id TEXT PRIMARY KEY,
+        at      INTEGER NOT NULL
+    );
+
+    -- Every track this account has ever liked on this device, so a like removed here can
+    -- be turned into a tombstone in the durable copy (see services/mirror.py).
+    CREATE TABLE mirror_like_seen (
+        user_id  TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        PRIMARY KEY (user_id, track_id)
+    );
+    """,
 )
 
 

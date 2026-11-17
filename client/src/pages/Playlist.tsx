@@ -1,6 +1,9 @@
-import { Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
-import { useMemo } from 'react';
+import { ImagePlus, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
+import { useMemo, useRef } from 'react';
 import { Link, useParams } from 'react-router';
+import { framedSquare } from '../features/crop';
+import { startCrop } from '../features/cropSession';
+import { ACCEPTED_PHOTO_TYPES, fileName, photoProblem } from '../features/photoPicker';
 import { usePlaylist, usePlaylistRelated, useSeededPicks } from '../data/queries';
 import { formatLongDuration } from '../lib/format';
 import { isLocalPlaylist, playlistPath } from '../lib/nav';
@@ -25,7 +28,7 @@ function LocalPlaylist({ id }: { id: string }) {
   const playlist = useLibrary((s) => s.playlists.find((p) => p.id === id));
   const known = useLibrary((s) => s.tracks);
   const hydrated = useLibrary((s) => s.hydrated);
-  const { open } = useModals();
+  const { open, close } = useModals();
   const tracks = useMemo(() => playlistTracks(playlist, known), [playlist, known]);
   usePageTitle(playlist?.name ?? 'Playlist');
 
@@ -33,6 +36,31 @@ function LocalPlaylist({ id }: { id: string }) {
   const seeds = useMemo(() => tracks.slice(-6).reverse().map((t) => t.id), [tracks]);
   const exclude = useMemo(() => (playlist?.trackIds ?? []).slice(0, 120), [playlist]);
   const picks = useSeededPicks(seeds, exclude);
+  const coverInput = useRef<HTMLInputElement>(null);
+
+  const pickCover = (picked: File | undefined) => {
+    if (coverInput.current) coverInput.current.value = '';
+    if (!picked) return;
+    const refused = photoProblem(picked);
+    if (refused) {
+      toast.error(refused);
+      return;
+    }
+    const playlistId = id;
+    startCrop({
+      purpose: 'playlist',
+      name: fileName(picked),
+      file: picked,
+      playlistId,
+      commit: async (crop) => {
+        const framed = await framedSquare(picked, crop);
+        useLibrary.getState().setPlaylistCover(playlistId, framed);
+        toast.success('Cover updated');
+        close();
+      },
+    });
+    open('crop', 'playlist');
+  };
 
   if (!hydrated) return <div aria-busy><DetailBar title="" fallback="/library" /></div>;
   if (!playlist) {
@@ -54,6 +82,9 @@ function LocalPlaylist({ id }: { id: string }) {
           fallback="/library"
           trailing={
             <>
+              <IconButton label={playlist.cover ? 'Change cover' : 'Add a cover'} onClick={() => coverInput.current?.click()}>
+                <ImagePlus size={20} aria-hidden />
+              </IconButton>
               <IconButton label="Rename playlist" onClick={() => open('rename', playlist.id)}>
                 <Pencil size={20} aria-hidden />
               </IconButton>
@@ -64,7 +95,7 @@ function LocalPlaylist({ id }: { id: string }) {
           }
         />
         <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:text-left md:px-6">
-          <PlaylistCover tracks={tracks} seed={playlist.id} className="size-44 shrink-0 shadow-3" />
+          <PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="size-44 shrink-0 shadow-3" />
           <div className="min-w-0">
             <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">Playlist</p>
             <h1 className="mt-1 text-[30px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[42px]">{playlist.name}</h1>
@@ -75,6 +106,32 @@ function LocalPlaylist({ id }: { id: string }) {
           </div>
         </header>
       </div>
+
+      <input
+        ref={coverInput}
+        type="file"
+        accept={ACCEPTED_PHOTO_TYPES}
+        data-testid="cover-input"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden
+        onChange={(event) => pickCover(event.target.files?.[0])}
+      />
+      {playlist.cover && (
+        <div className="px-4 pb-1 md:px-6">
+          <button
+            type="button"
+            onClick={() => {
+              useLibrary.getState().setPlaylistCover(playlist.id, null);
+              toast.success('Back to the track covers');
+            }}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-ink-1 transition-colors hover:bg-surface-2 hover:text-ink-0"
+          >
+            <X size={14} aria-hidden />
+            Remove cover
+          </button>
+        </div>
+      )}
 
       <div className="px-4 pb-2 pt-1 md:px-6">
         <PlayControls tracks={tracks} label={label} href={playlistPath(playlist.id)} />
