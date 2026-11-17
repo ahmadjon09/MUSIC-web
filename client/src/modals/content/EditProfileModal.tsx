@@ -1,5 +1,5 @@
-import { Check, RefreshCw } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { Check, ImagePlus, RefreshCw, Trash2 } from 'lucide-react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   cleanDisplayName,
   isValidDisplayName,
@@ -7,6 +7,8 @@ import {
   randomAvatarSeed,
   seedFromAvatarUrl,
 } from '../../lib/account';
+import { startCrop } from '../../features/cropSession';
+import { ACCEPTED_PHOTO_TYPES, fileName, photoProblem } from '../../features/photoPicker';
 import { avatarUrlForSeed } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { AccountFormError, useAccount } from '../../stores/account';
@@ -19,7 +21,7 @@ import type { ModalContentProps } from '../registry';
 import { useModals } from '../useModals';
 
 interface Problem {
-  field?: 'display_name' | 'avatar_seed';
+  field?: 'display_name' | 'avatar_seed' | 'photo';
   message: string;
 }
 
@@ -35,7 +37,7 @@ function generateChoices(count: number): string[] {
  * and a centred dialog on larger screens.
  */
 export default function EditProfileModal(_props: ModalContentProps) {
-  const { close, replaceTop } = useModals();
+  const { close, open, replaceTop } = useModals();
   const user = useAccount((s) => s.user);
   const currentSeed = useMemo(() => seedFromAvatarUrl(user?.avatar_url), [user?.avatar_url]);
 
@@ -44,6 +46,8 @@ export default function EditProfileModal(_props: ModalContentProps) {
   const [choices, setChoices] = useState<string[]>(() => generateChoices(OPTION_COUNT));
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [removingPhoto, setRemovingPhoto] = useState(false);
+  const photoInput = useRef<HTMLInputElement>(null);
 
   if (!user) {
     return (
@@ -72,6 +76,44 @@ export default function EditProfileModal(_props: ModalContentProps) {
 
   const previewUrl = selectedSeed ? avatarUrlForSeed(selectedSeed) : user.avatar_url;
   const previewName = clean || user.display_name;
+  const hasPhoto = Boolean(user.has_photo);
+
+  const pickPhoto = (picked: File | undefined) => {
+    if (photoInput.current) photoInput.current.value = '';
+    if (!picked) return;
+    const refused = photoProblem(picked);
+    if (refused) {
+      setProblem({ field: 'photo', message: refused });
+      return;
+    }
+    setProblem(null);
+    // The cropper is a URL-backed overlay; the file waits for it in memory.
+    startCrop({
+      purpose: 'avatar',
+      name: fileName(picked),
+      file: picked,
+      commit: async (crop) => {
+        await useAccount.getState().uploadPhoto(picked, crop);
+        toast.success('Photo updated');
+        close();
+      },
+    });
+    open('crop', 'avatar');
+  };
+
+  const removePhoto = async () => {
+    setRemovingPhoto(true);
+    setProblem(null);
+    try {
+      await useAccount.getState().deletePhoto();
+      toast.success('Back to the generated avatar');
+    } catch (error) {
+      const failure = error instanceof AccountFormError ? error : new AccountFormError("We couldn't remove the photo right now. Try again in a moment.");
+      setProblem({ field: 'photo', message: failure.message });
+    } finally {
+      setRemovingPhoto(false);
+    }
+  };
 
   const shuffleChoices = () => {
     const fresh = generateChoices(OPTION_COUNT);
@@ -189,6 +231,44 @@ export default function EditProfileModal(_props: ModalContentProps) {
           )}
         </div>
 
+        <div className="mt-4">
+          <span className="mb-2 block text-[14px] font-medium text-ink-1">Your photo</span>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-w-0 flex-1"
+              onClick={() => photoInput.current?.click()}
+              icon={<ImagePlus size={18} aria-hidden />}
+            >
+              {hasPhoto ? 'Replace photo' : 'Upload a photo'}
+            </Button>
+            {hasPhoto && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => void removePhoto()}
+                loading={removingPhoto}
+                aria-label="Remove photo"
+                className="shrink-0 px-4 text-danger"
+              >
+                <Trash2 size={18} aria-hidden />
+                <span aria-hidden>Remove</span>
+              </Button>
+            )}
+          </div>
+          <p className="mt-1.5 text-[13px] leading-snug text-ink-2">
+            {hasPhoto
+              ? 'Your photo is shown instead of the generated avatar. Pick a new one to reframe it.'
+              : 'JPEG, PNG or WebP. You can move and zoom it before it is saved.'}
+          </p>
+          {problem?.field === 'photo' && (
+            <p role="alert" className="mt-1.5 text-[13px] leading-snug text-danger">
+              {problem.message}
+            </p>
+          )}
+        </div>
+
         <Field
           className="mt-4"
           label="Display name"
@@ -212,6 +292,17 @@ export default function EditProfileModal(_props: ModalContentProps) {
             {problem.message}
           </p>
         )}
+
+        <input
+          ref={photoInput}
+          type="file"
+          accept={ACCEPTED_PHOTO_TYPES}
+          data-testid="photo-input"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(event) => pickPhoto(event.target.files?.[0])}
+        />
 
         <div className="mt-5 flex gap-3">
           <Button type="button" variant="secondary" className="flex-1" onClick={close} disabled={saving}>

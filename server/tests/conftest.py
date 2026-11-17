@@ -31,6 +31,7 @@ from src.services.artwork import ArtworkService  # noqa: E402
 from src.services.catalog.catalog import Catalog  # noqa: E402
 from src.services.catalog.directory import TrackDirectory  # noqa: E402
 from src.services.catalog.recommend import Recommender  # noqa: E402
+from src.services.mirror import Mirror  # noqa: E402
 from src.services.status_store import StatusStore  # noqa: E402
 
 from .fakes import FakeAudio, FakeDiscoveryClient, FakeLyricsService, FakePrimary, FakeRecognizerService  # noqa: E402
@@ -123,6 +124,9 @@ def stack(tmp_path: Any) -> Stack:
         artwork=artwork, accounts=accounts,
         auth_limiter=deps.TokenBucketLimiter(1000),
         status=StatusStore(db, cfg),
+        # No D1 credentials in the test settings, so the mirror is built but disabled:
+        # the app behaves exactly as it does when the copy is not configured.
+        mirror=Mirror(db, settings=cfg, photos=accounts.photos),
     )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     register_error_handlers(app)

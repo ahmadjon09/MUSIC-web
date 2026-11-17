@@ -70,6 +70,10 @@ class SwrCache:
             return True, item[1]
         return False, None
 
+    def clear(self) -> None:
+        """Forget every value. In-flight fills are left to finish into an empty cache."""
+        self._data.clear()
+
     def __len__(self) -> int:
         return len(self._data)
 

@@ -44,6 +44,10 @@ export interface AccountState {
   refresh: () => Promise<void>;
   /** Update the listener's display name and/or avatar look. */
   updateProfile: (patch: { display_name?: string; avatar_seed?: string }) => Promise<AccountUser>;
+  /** Upload a photo of their own, cropped to the square they framed. */
+  uploadPhoto: (file: Blob, crop: { x: number; y: number; side: number }) => Promise<AccountUser>;
+  /** Remove the photo and go back to the generated avatar. */
+  deletePhoto: () => Promise<AccountUser>;
   /** Erase the account on the server, then sign out here. Needs the password. */
   deleteAccount: (password: string) => Promise<void>;
 }
@@ -52,7 +56,7 @@ export interface AccountState {
 export class AccountFormError extends Error {
   constructor(
     message: string,
-    readonly field?: 'email' | 'password' | 'display_name' | 'avatar_seed',
+    readonly field?: 'email' | 'password' | 'display_name' | 'avatar_seed' | 'photo',
   ) {
     super(message);
     this.name = 'AccountFormError';
@@ -86,7 +90,9 @@ export function friendlyAuthError(error: unknown): AccountFormError {
             ? 'display_name'
             : /avatar/i.test(error.message)
               ? 'avatar_seed'
-              : undefined;
+              : /photo/i.test(error.message)
+                ? 'photo'
+                : undefined;
       return new AccountFormError(error.message, field);
     }
   }
@@ -143,6 +149,23 @@ export async function adoptAccountLibrary(library: AccountLibrary): Promise<void
 }
 
 export const useAccount = create<AccountState>()((set, get) => {
+  /** Run an account write, turning whatever comes back into something worth showing. */
+  async function attempt<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      throw friendlyAuthError(error);
+    }
+  }
+
+  /** Keep the store and the stored token in step with the account the server returned. */
+  function save(updated: AccountUser): AccountUser {
+    set({ user: updated });
+    const stored = readStored();
+    if (stored) writeStored({ ...stored, user: updated });
+    return updated;
+  }
+
   /** Merge both ways, once. Never throws: the listener is signed in either way. */
   async function reconcile(): Promise<void> {
     try {
@@ -250,16 +273,10 @@ export const useAccount = create<AccountState>()((set, get) => {
       }
     },
 
-    updateProfile: async (patch) => {
-      try {
-        const updated = await api.updateProfile(patch);
-        set({ user: updated });
-        const stored = readStored();
-        if (stored) writeStored({ ...stored, user: updated });
-        return updated;
-      } catch (error) {
-        throw friendlyAuthError(error);
-      }
-    },
+    updateProfile: async (patch) => save(await attempt(() => api.updateProfile(patch))),
+
+    uploadPhoto: async (file, crop) => save(await attempt(() => api.uploadPhoto(file, crop))),
+
+    deletePhoto: async () => save(await attempt(() => api.deletePhoto())),
   };
 });

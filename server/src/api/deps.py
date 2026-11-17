@@ -24,6 +24,7 @@ from ..services.catalog.directory import TrackDirectory
 from ..services.catalog.primary import PrimarySource
 from ..services.catalog.recommend import Recommender
 from ..services.discovery import DiscoveryClient
+from ..services.mirror import Mirror
 from ..services.lyrics import LyricsService
 from ..services.recognize import Recognizer
 from ..services.status_store import ProbeRunner, StatusStore
@@ -62,6 +63,8 @@ class Services:
     auth_limiter: TokenBucketLimiter | None = None
     status: StatusStore | None = None
     probes: ProbeRunner | None = None
+    #: The durable copy in the edge database. Present but disabled when unconfigured.
+    mirror: Mirror | None = None
     # Fire-and-forget tasks (prefetch warm-ups), held so they are not collected mid-flight.
     background: set = field(default_factory=set)
 
@@ -73,6 +76,12 @@ class Services:
         primary = PrimarySource(settings)
         catalog = Catalog(settings, discovery=discovery, primary=primary, directory=directory)
         accounts = AccountService(db, settings)
+        status = StatusStore(db, settings)
+        mirror = Mirror(db, settings=settings, photos=accounts.photos)
+        # One place decides that a write to an account or a probe is also a job for the
+        # durable copy; the services themselves only say what changed.
+        accounts.mirror = mirror
+        status.mirror = mirror
         return cls(
             settings=settings,
             discovery=discovery,
@@ -98,7 +107,8 @@ class Services:
             artwork=ArtworkService(settings, directory),
             accounts=accounts,
             auth_limiter=TokenBucketLimiter(settings.rate_auth),
-            status=StatusStore(db, settings),
+            status=status,
+            mirror=mirror,
         )
 
 
