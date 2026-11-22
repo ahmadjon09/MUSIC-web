@@ -1,5 +1,5 @@
-import { useLocale, t } from '../lib/i18n';
-import { Activity, CircleUser, Compass, House, Library, ListMusic, Mic, Moon, Search, Sun, TrendingUp, type LucideIcon } from 'lucide-react';
+import { t } from '../lib/i18n';
+import { Activity, CircleUser, Compass, House, Languages, Library, ListMusic, Mic, Moon, Search, Sun, TrendingUp, type LucideIcon } from 'lucide-react';
 import { Link, NavLink, useLocation, useNavigation } from 'react-router';
 import { cn } from '../lib/cn';
 import { TABS } from '../lib/nav';
@@ -136,7 +136,11 @@ export function SideNav() {
       </div>
       <div className="flex-1 xl:hidden" />
 
-      <label className="mt-3 flex shrink-0 flex-col gap-1 px-3 text-sm"><span className="sr-only">{t('Language')}</span><select aria-label={t('Language')} className="min-h-11 w-full rounded-lg bg-surface-2 px-2 text-ink-0" value={useLocale((s) => s.language)} onChange={(e) => useLocale.getState().setLanguage(e.target.value as 'en' | 'ru' | 'uz')}><option value="uz">{t("O‘zbekcha")}</option><option value="ru">Русский</option><option value="en">{t("English")}</option></select></label>
+      <button type="button" onClick={() => open('language')} title={t("Language")} className="mt-3 flex min-h-11 w-full shrink-0 items-center justify-center gap-4 rounded-lg px-3 text-[14px] font-medium text-ink-1 hover:bg-surface-2 xl:justify-start">
+        <Languages size={22} aria-hidden className="shrink-0" />
+        <span className="hidden xl:inline">{t("Language")}</span>
+        <span className="sr-only xl:hidden">{t("Language")}</span>
+      </button>
       <ul className="mt-2 shrink-0 space-y-1 border-t border-line pt-2">
         <li>
           <NavLink to="/profile" className={({ isActive }) => cn('flex min-h-12 items-center justify-center gap-4 rounded-lg px-3 text-[15px] font-semibold xl:justify-start', isActive ? 'bg-surface-3' : 'text-ink-1 hover:bg-surface-2')}>

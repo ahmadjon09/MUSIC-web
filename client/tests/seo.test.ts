@@ -42,3 +42,32 @@ describe('public share metadata', () => {
     expect(await seoResponse(new Request(`${SITE}/track/pabc`), { API_ORIGIN: API, ASSETS: assets })).toBeNull();
   });
 });
+
+describe('the shell the edge serves', () => {
+  // The asset layer answers /index.html with a 307 redirect and an empty body; the shell
+  // only comes from /. A single fake fetch that ignores the path hid the 307 bug — this
+  // one honours it.
+  const shell = '<html><head><title>Old</title><meta name="description" content="Old"></head><body>app</body></html>';
+  const assets307 = {
+    fetch: async (request: Request) => {
+      const path = new URL(request.url).pathname;
+      if (path === '/index.html') return new Response(null, { status: 307, headers: { location: '/', 'content-type': 'text/html; charset=utf-8' } });
+      return new Response(shell, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    },
+  };
+
+  it('renders the shell for a site page when /index.html 307s to /', async () => {
+    const response = await seoResponse(new Request(`${SITE}/`), { API_ORIGIN: API, ASSETS: assets307 });
+    expect(response).not.toBeNull();
+    expect(response!.status).toBe(200);
+    const html = await response!.text();
+    expect(html).toContain('<title>Music, everywhere · Auralis</title>');
+    expect(html).toContain('rel="canonical"');
+    expect(html.length).toBeGreaterThan(200);
+  });
+
+  it('falls back to static routing when the shell cannot be read', async () => {
+    const failing = { fetch: async () => new Response('not found', { status: 404 }) };
+    expect(await seoResponse(new Request(`${SITE}/`), { API_ORIGIN: API, ASSETS: failing })).toBeNull();
+  });
+});

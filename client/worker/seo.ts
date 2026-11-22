@@ -33,7 +33,10 @@ export async function seoResponse(request: Request, env: SEOEnv): Promise<Respon
   const title = `${data.title} · Auralis`;
   const description = `${data.title}${data.artist ? ` — ${data.artist}` : ''}. Listen on Auralis.`;
   const image = `${url.origin}/api/v1/og.png?kind=${kind}&id=${id}&v=2`;
-  const asset = await env.ASSETS.fetch(new Request(new URL('/index.html', url), request));
+  // The asset layer answers /index.html with a 307 to / (an empty body), so the shell
+  // has to come from /, which is served directly.
+  const asset = await env.ASSETS.fetch(new Request(new URL('/', url), { method: 'GET' }));
+  if (!asset.ok) return null;
   const structured = kind === 'site' ? { '@context': 'https://schema.org', '@type': 'WebSite', name: 'Auralis', url: url.origin + '/', potentialAction: { '@type': 'SearchAction', target: url.origin + '/search?q={search_term_string}', 'query-input': 'required name=search_term_string' } } : { '@context': 'https://schema.org', '@type': kind === 'track' ? 'MusicRecording' : 'MusicPlaylist', name: data.title, url: canonical, image, byArtist: { '@type': 'MusicGroup', name: data.artist }, ...(data.duration_ms ? { duration: `PT${Math.round(Number(data.duration_ms) / 1000)}S` } : {}) };
   const html = (await asset.text()).replace(/<title>[^<]*<\/title>/, `<title>${escape(title)}</title>`)
     .replace(/<meta\s+(?:name|property)="(?:description|og:[^"]+|twitter:[^"]+)"[^>]*>/g, '')
