@@ -89,7 +89,10 @@ export default function Profile() {
     <div>
       <section className="space-y-3 px-4 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><span className="font-semibold">{t('Language')}</span><LanguageSelect /></div>
-        <fieldset><legend className="mb-2 font-semibold">{t('Interests')}</legend><div className="flex flex-wrap gap-2">{['uzbek', 'pop', 'hiphop', 'electronic', 'rock', 'jazz'].map((genre) => <label key={genre} className="flex min-h-11 items-center gap-2 rounded-lg bg-surface-2 px-3"><input type="checkbox" checked={locale.interests.includes(genre)} onChange={(e) => locale.setInterests(e.target.checked ? [...locale.interests, genre] : locale.interests.filter((v) => v !== genre))} />{t(genre)}</label>)}</div></fieldset>
+        <fieldset><legend className="mb-2 font-semibold">{t('Interests')}</legend><div className="flex flex-wrap gap-2">{['uzbek', 'pop', 'hiphop', 'electronic', 'rock', 'jazz'].map((genre) => {
+          const active = locale.interests.includes(genre);
+          return <button key={genre} type="button" aria-pressed={active} onClick={() => locale.setInterests(active ? locale.interests.filter((v) => v !== genre) : [...locale.interests, genre])} className={`inline-flex min-h-11 items-center rounded-full px-4 text-[14px] font-semibold transition-colors ${active ? 'border border-accent/50 bg-accent/15 text-ink-0' : 'bg-surface-2 text-ink-1 hover:bg-surface-3'}`}>{t(genre)}</button>;
+        })}</div></fieldset>
       </section>
 
       <PageHeader title={t("Profile")} />
