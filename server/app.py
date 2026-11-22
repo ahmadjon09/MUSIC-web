@@ -30,7 +30,7 @@ from fastapi import FastAPI
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_system
+from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_seo, routes_admin
 from src.core.config import get_settings
 from src.core.cors import CorsMiddleware
 from src.core.errors import register_error_handlers
@@ -94,6 +94,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 await services.status.load()
             except Exception:  # noqa: BLE001 - a status read must not stop a deploy
                 log.warning("could not reopen the restored status record")
+
+    if services.status is not None:
+        await services.status.bootstrap()
+
+    from src.services.admin import Sampler
+    admin_task = asyncio.create_task(Sampler(services).run())
+
+    feed_task = asyncio.create_task(services.feeds.run()) if services.feeds is not None else None
 
     # Warm the catalogue in the background: the first key bootstrap costs ~2 s and
     # the first chart and listing fetches should not land on a user's first search.
@@ -184,6 +192,13 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        admin_task.cancel()
+        await asyncio.gather(admin_task, return_exceptions=True)
+        if feed_task is not None:
+            feed_task.cancel()
+            await asyncio.gather(feed_task, return_exceptions=True)
+        if services.feeds is not None:
+            await services.feeds.stop()
         if services.mirror is not None:
             await services.mirror.stop()
         application.state.housekeeping_task.cancel()
@@ -194,6 +209,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await services.discovery.close()
         if services.primary is not None:
             await services.primary.close()
+        if services.catalog is not None and services.catalog.extended is not None:
+            await services.catalog.extended.close()
         if services.artwork is not None:
             await services.artwork.close()
         await services.lyrics.close()
@@ -221,6 +238,8 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)
 
+    app.include_router(routes_admin.router, prefix="/api/v1")
+    app.include_router(routes_seo.router, prefix="/api/v1")
     app.include_router(routes_system.router, prefix="/api/v1", tags=["system"])
     app.include_router(routes_catalog.router, prefix="/api/v1", tags=["catalog"])
     app.include_router(routes_media.router, prefix="/api/v1", tags=["media"])

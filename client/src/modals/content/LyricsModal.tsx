@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import { useLyrics } from '../../data/queries';
@@ -46,24 +47,24 @@ export default function LyricsModal() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header data-drag-handle className="flex min-h-14 flex-none touch-none items-center gap-1 px-2 pt-[var(--sat)]" style={{ touchAction: 'none' }}>
-        <IconButton label="Close lyrics" onClick={close}>
+        <IconButton label={t("Close lyrics")} onClick={close}>
           <ChevronDown size={28} aria-hidden />
         </IconButton>
         <div className="min-w-0 flex-1 text-center">
-          <p className="truncate text-[14px] font-semibold">{track?.title ?? 'Lyrics'}</p>
+          <p className="truncate text-[14px] font-semibold">{track?.title ?? t("Lyrics")}</p>
           <p className="truncate text-[12px] text-ink-2">{track?.artist.username}</p>
         </div>
         <span className="size-11" aria-hidden />
       </header>
 
       {!track ? (
-        <EmptyState title="Nothing playing" body="Play a song to see its lyrics." />
+        <EmptyState title={t("Nothing playing")} body={t("Play a song to see its lyrics.")} />
       ) : lyrics.isPending ? (
         <div className="grid flex-1 place-items-center"><Spinner /></div>
       ) : lyrics.isError || lyrics.data?.type === 'none' ? (
-        <EmptyState title="No lyrics for this one" body="We couldn't find lyrics for this song." />
+        <EmptyState title={t("No lyrics for this one")} body={t("We couldn't find lyrics for this song.")} />
       ) : lyrics.data?.instrumental ? (
-        <EmptyState title="Instrumental" body="This one has no words. Just listen." />
+        <EmptyState title={t("Instrumental")} body={t("This one has no words. Just listen.")} />
       ) : (
         <div
           ref={container}

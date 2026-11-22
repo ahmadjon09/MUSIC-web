@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n';
 import { useState, type FormEvent } from 'react';
 import { useLibrary } from '../../stores/library';
 import { toast } from '../../stores/toast';
@@ -20,14 +21,12 @@ function NameForm({ title, initial, submit, onClose, busy }: { title: string; in
     <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col" noValidate>
       <ModalHeader title={title} onClose={onClose} />
       <div className="px-5 pb-5 pt-1">
-        <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="off" enterKeyHint="done" data-autofocus placeholder="My playlist" />
+        <Field label={t("Name")} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="off" enterKeyHint="done" data-autofocus placeholder={t("My playlist")} />
         <div className="mt-5 flex gap-3">
           <Button variant="secondary" className="flex-1" onClick={onClose}>
-            Cancel
-          </Button>
+            {t("Cancel")}</Button>
           <Button type="submit" variant="primary" className="flex-1" disabled={!clean} loading={busy}>
-            Save
-          </Button>
+            {t("Save")}</Button>
         </div>
       </div>
     </form>
@@ -41,12 +40,12 @@ export function NewPlaylistModal({ args }: ModalContentProps) {
   if (args[0] && loading) return <div className="grid flex-1 place-items-center p-10"><Spinner /></div>;
   return (
     <NameForm
-      title="New playlist"
+      title={t("New playlist")}
       initial=""
       onClose={close}
       submit={(name) => {
         const playlist = useLibrary.getState().createPlaylist(name, track);
-        toast.success(track ? `Created ${playlist.name} with this track` : `Created ${playlist.name}`);
+        toast.success(track ? t("Created {v0} with this track", { v0: playlist.name }) : t("Created {v0}", { v0: playlist.name }));
         close();
       }}
     />
@@ -59,21 +58,20 @@ export function RenameModal({ args }: ModalContentProps) {
   if (!playlist) {
     return (
       <div className="p-6 text-center">
-        <p className="text-[16px]">That playlist is gone.</p>
+        <p className="text-[16px]">{t("That playlist is gone.")}</p>
         <Button className="mt-4" onClick={close}>
-          Close
-        </Button>
+          {t("Close")}</Button>
       </div>
     );
   }
   return (
     <NameForm
-      title="Rename playlist"
+      title={t("Rename playlist")}
       initial={playlist.name}
       onClose={close}
       submit={(name) => {
         useLibrary.getState().renamePlaylist(playlist.id, name);
-        toast.success('Renamed');
+        toast.success(t("Renamed"));
         close();
       }}
     />

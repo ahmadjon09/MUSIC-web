@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { CircleAlert, CircleCheck, Info } from 'lucide-react';
@@ -20,7 +21,7 @@ function ToastItem({ toast }: { toast: Toast }) {
       style={{ animation: 'pop-in 0.22s var(--ease-out)' }}
     >
       <Icon size={20} aria-hidden className={cn('shrink-0', toast.kind === 'success' && 'text-ok', toast.kind === 'error' && 'text-danger')} />
-      <span className="min-w-0 flex-1 leading-snug">{toast.text}</span>
+      <span className="min-w-0 flex-1 leading-snug">{t(toast.text)}</span>
       {toast.action && (
         <button
           type="button"
@@ -30,7 +31,7 @@ function ToastItem({ toast }: { toast: Toast }) {
             dismiss(toast.id);
           }}
         >
-          {toast.action.label}
+          {t(toast.action.label)}
         </button>
       )}
     </div>
@@ -48,16 +49,16 @@ export function ToastHost() {
   return createPortal(
     <div
       role="region"
-      aria-label="Notifications"
+      aria-label={t("Notifications")}
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 z-[100] flex flex-col items-center gap-2 px-3"
+      data-toasts className="pointer-events-none fixed inset-x-0 z-[10000] flex flex-col items-center gap-2 px-3"
       style={{
         bottom: `calc(var(--sab) + 12px + var(--toast-lift, 0px))`,
         // Above the mini player and the tab bar on a phone; the bar on a wide screen.
         ['--toast-lift' as string]: playerOn ? 'calc(var(--tab-h) + var(--mini-h) + 20px)' : 'calc(var(--tab-h) + 8px)',
       }}
     >
-      <style>{`@media (min-width: 768px) { [aria-label="Notifications"] { --toast-lift: ${playerOn ? 'calc(var(--bar-h) + 8px)' : '8px'} !important; } }`}</style>
+      <style>{`@media (min-width: 768px) { [data-toasts] { --toast-lift: ${playerOn ? 'calc(var(--bar-h) + 8px)' : '8px'} !important; } }`}</style>
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} />
       ))}

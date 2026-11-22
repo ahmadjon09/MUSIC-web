@@ -1,3 +1,4 @@
+import { t } from './lib/i18n';
 import { toast } from './stores/toast';
 
 /**
@@ -15,10 +16,10 @@ export async function registerServiceWorker(): Promise<void> {
     const { registerSW } = await import('virtual:pwa-register');
     const update = registerSW({
       onNeedRefresh() {
-        toast.info('A new version of Auralis is ready', { duration: 20_000, action: { label: 'Update', run: () => void update(true) } });
+        toast.info('A new version of Auralis is ready', { duration: 20_000, action: { label: t("Update"), run: () => void update(true) } });
       },
       onOfflineReady() {
-        toast.success('Ready to use offline');
+        toast.success(t("Ready to use offline"));
       },
       onRegisterError() {
         /* no worker: the app works, only without offline support */

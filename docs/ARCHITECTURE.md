@@ -37,8 +37,8 @@ shared links behave. Details in [CLIENT.md](CLIENT.md#modals-are-history).
 
 ## The Worker
 
-Cloudflare serves the app's files itself, so pages cost no Worker time. The Worker is
-invoked only for `/api/*` (`run_worker_first` in `client/wrangler.jsonc`). It forwards
+Cloudflare serves static assets itself. Public page metadata, robots and the dynamic
+sitemap also use the Worker (see `run_worker_first` in `client/wrangler.jsonc`). For `/api/*` it forwards
 the call to the API origin (a runtime variable, `API_ORIGIN`), passes Range requests and
 streamed bodies through, and decides what the browser may learn about the infrastructure:
 only an allowlist of response headers is forwarded, so internal host names, replica ids

@@ -26,6 +26,9 @@ from ..models.schemas import (
     AccountUser,
     AuthResponse,
     Credentials,
+    Registration,
+    RegistrationV2,
+    DocumentPatch,
     EventBatch,
     MeResponse,
     PasswordConfirm,
@@ -82,11 +85,14 @@ def _auth_response(user: Any, token: str, expires_at: int) -> AuthResponse:
 
 
 async def _register(
-    services: Any, client: Any, body: Credentials, device: str
+    services: Any, client: Any, body: Registration, device: str
 ) -> AuthResponse:
     user, token, expires = await _accounts(services).register(
-        body.email, body.password, label=client.user_agent, device=device
+        body.email, body.password, label=client.user_agent, device=device,
+        display_name=body.display_name, terms_accepted=body.terms_accepted
     )
+    if services.feeds is not None:
+        services.feeds.schedule(user.id)
     return _auth_response(user, token, expires)
 
 
@@ -94,13 +100,23 @@ async def _register(
 async def register(
     services: ServicesDep,
     client: ClientDep,
-    body: Credentials,
+    body: Registration,
     x_device: Annotated[str | None, Header(alias="X-Device-Id")] = None,
 ) -> AuthResponse:
     """Create an account and sign in. The display name comes from the email prefix.
 
     ``X-Device-Id`` names the browser holding the token (see ``POST /auth/login``).
     """
+    _throttle(services, client)
+    return await _register(services, client, body, _device_id(x_device))
+
+
+@router.post("/auth/register-v2", response_model=AuthResponse)
+async def register_v2(
+    services: ServicesDep, client: ClientDep, body: RegistrationV2,
+    x_device: Annotated[str | None, Header(alias="X-Device-Id")] = None,
+) -> AuthResponse:
+    """Registration with an explicit name and a required consent receipt."""
     _throttle(services, client)
     return await _register(services, client, body, _device_id(x_device))
 
@@ -264,3 +280,30 @@ async def avatar(seed: str) -> Response:
         raise NotFound("Avatar not found.")
     return Response(content=avatar_svg(seed), media_type="image/svg+xml", headers=AVATAR_HEADERS)
 
+
+
+@router.get("/me/state")
+async def account_state(services: ServicesDep, user: UserDep, response: Response, version: int | None = None) -> dict:
+    from ..services.account_documents import AccountDocuments
+    response.headers["Cache-Control"] = "private, no-store"
+    return await AccountDocuments(_need(services.db, "database")).read(user.id, version)
+
+
+@router.patch("/me/state")
+async def patch_account_state(services: ServicesDep, user: UserDep, body: DocumentPatch, response: Response) -> dict:
+    from ..services.account_documents import AccountDocuments
+    response.headers["Cache-Control"] = "private, no-store"
+    return await AccountDocuments(_need(services.db, "database"), services.mirror).patch(user.id, body.changes)
+
+
+@router.get("/me/feed")
+async def account_feed(services: ServicesDep, user: UserDep, response: Response) -> dict:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await _need(services.feeds, "feeds").get(user.id)
+
+
+@router.post("/me/feed/refresh")
+async def refresh_account_feed(services: ServicesDep, client: ClientDep, user: UserDep, response: Response) -> dict:
+    _throttle(services, client)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await _need(services.feeds, "feeds").get(user.id, refresh=True)

@@ -33,6 +33,7 @@ const IGNORED_PARAMS = new Set(['fbclid', 'gclid']);
 const UNCACHEABLE_API = [
   '/api/v1/session',
   '/api/v1/auth',
+  '/api/v1/admin',
   '/api/v1/me',
   '/api/v1/status',
   '/api/v1/resolve',

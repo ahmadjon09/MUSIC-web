@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 /**
  * Choosing a photo file, once, for every place that accepts one.
  *
@@ -17,16 +18,16 @@ export const ACCEPTED_PHOTO_TYPES = 'image/jpeg,image/png,image/webp,image/gif,i
 
 /** One sentence a listener can act on, or null when the file is fine. */
 export function photoProblem(file: File): string | null {
-  if (!file) return 'Choose a photo to upload.';
+  if (!file) return t("Choose a photo to upload.");
   const type = (file.type || '').toLowerCase();
   const named = /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name || '');
   if (type && !type.startsWith('image/') && !named) {
-    return 'That file is not a photo. Choose a JPEG, PNG or WebP image.';
+    return t("That file is not a photo. Choose a JPEG, PNG or WebP image.");
   }
   if (file.size > MAX_PHOTO_BYTES) {
-    return `That photo is too large. Choose one under ${Math.round(MAX_PHOTO_BYTES / (1024 * 1024))} MB.`;
+    return t("That photo is too large. Choose one under {v0} MB.", { v0: Math.round(MAX_PHOTO_BYTES / (1024 * 1024)) });
   }
-  if (file.size < 512) return 'That file looks empty. Choose another photo.';
+  if (file.size < 512) return t("That file looks empty. Choose another photo.");
   return null;
 }
 

@@ -14,8 +14,16 @@ const isForeign = (value: unknown): boolean => typeof value === 'string' && /^(?
 
 /** A path or data address we may render, or null. */
 export function ownImage(value: string | null | undefined): string | null {
-  if (!value || isForeign(value)) return null;
-  return value;
+  if (!value) return null;
+  if (isForeign(value)) {
+    try {
+      const url = new URL(value, typeof location === 'undefined' ? undefined : location.href);
+      const allowed = [__API_BASE__, typeof location === 'undefined' ? '' : location.origin].filter(Boolean);
+      if (!allowed.some((base) => new URL(base).origin === url.origin) || !/^\/api\/v1\/(art|avatar|profile\/photo)\//.test(url.pathname)) return null;
+      return url.href;
+    } catch { return null; }
+  }
+  return !/^[a-z][a-z0-9+.-]*:/i.test(value) || /^(?:data:image\/|blob:)/.test(value) ? value : null;
 }
 
 export function sanitizeArtwork(art: Partial<Artwork> | null | undefined): Artwork {

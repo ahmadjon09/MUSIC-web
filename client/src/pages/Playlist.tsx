@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { ImagePlus, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import { Link, useParams } from 'react-router';
@@ -30,7 +31,7 @@ function LocalPlaylist({ id }: { id: string }) {
   const hydrated = useLibrary((s) => s.hydrated);
   const { open, close } = useModals();
   const tracks = useMemo(() => playlistTracks(playlist, known), [playlist, known]);
-  usePageTitle(playlist?.name ?? 'Playlist');
+  usePageTitle(playlist?.name ?? t("Playlist"));
 
   // A handful of the playlist's own tracks (newest first) steer what is suggested for it.
   const seeds = useMemo(() => tracks.slice(-6).reverse().map((t) => t.id), [tracks]);
@@ -55,7 +56,7 @@ function LocalPlaylist({ id }: { id: string }) {
       commit: async (crop) => {
         const framed = await framedSquare(picked, crop);
         useLibrary.getState().setPlaylistCover(playlistId, framed);
-        toast.success('Cover updated');
+        toast.success(t("Cover updated"));
         close();
       },
     });
@@ -66,12 +67,12 @@ function LocalPlaylist({ id }: { id: string }) {
   if (!playlist) {
     return (
       <div>
-        <DetailBar title="Playlist" fallback="/library" />
-        <EmptyState title="That playlist isn't here" body="It may have been deleted, or it lives on another device." action={<Link to="/library" className={buttonClasses({ variant: 'primary' })}>Open your library</Link>} />
+        <DetailBar title={t("Playlist")} fallback="/library" />
+        <EmptyState title={t("That playlist isn't here")} body={t("It may have been deleted, or it lives on another device.")} action={<Link to="/library" className={buttonClasses({ variant: 'primary' })}>{t("Open your library")}</Link>} />
       </div>
     );
   }
-  const label = `Playlist: ${playlist.name}`;
+  const label = t("Playlist: {v0}", { v0: playlist.name });
   const ms = tracks.reduce((sum, t) => sum + t.duration_ms, 0);
   return (
     <div>
@@ -82,13 +83,13 @@ function LocalPlaylist({ id }: { id: string }) {
           fallback="/library"
           trailing={
             <>
-              <IconButton label={playlist.cover ? 'Change cover' : 'Add a cover'} onClick={() => coverInput.current?.click()}>
+              <IconButton label={playlist.cover ? t("Change cover") : t("Add a cover")} onClick={() => coverInput.current?.click()}>
                 <ImagePlus size={20} aria-hidden />
               </IconButton>
-              <IconButton label="Rename playlist" onClick={() => open('rename', playlist.id)}>
+              <IconButton label={t("Rename playlist")} onClick={() => open('rename', playlist.id)}>
                 <Pencil size={20} aria-hidden />
               </IconButton>
-              <IconButton label="Delete playlist" onClick={() => open('confirm', 'delete-playlist', playlist.id)}>
+              <IconButton label={t("Delete playlist")} onClick={() => open('confirm', 'delete-playlist', playlist.id)}>
                 <Trash2 size={20} aria-hidden />
               </IconButton>
             </>
@@ -97,12 +98,11 @@ function LocalPlaylist({ id }: { id: string }) {
         <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:text-left md:px-6">
           <PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="size-44 shrink-0 shadow-3" />
           <div className="min-w-0">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">Playlist</p>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{t("Playlist")}</p>
             <h1 className="mt-1 text-[30px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[42px]">{playlist.name}</h1>
             <p className="text-[14px] text-ink-1">
               {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
-              {ms > 0 && ` · ${formatLongDuration(ms)}`} · on this device
-            </p>
+              {ms > 0 && ` · ${formatLongDuration(ms)}`} {t("· on this device")}</p>
           </div>
         </header>
       </div>
@@ -123,13 +123,12 @@ function LocalPlaylist({ id }: { id: string }) {
             type="button"
             onClick={() => {
               useLibrary.getState().setPlaylistCover(playlist.id, null);
-              toast.success('Back to the track covers');
+              toast.success(t("Back to the track covers"));
             }}
             className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-ink-1 transition-colors hover:bg-surface-2 hover:text-ink-0"
           >
             <X size={14} aria-hidden />
-            Remove cover
-          </button>
+            {t("Remove cover")}</button>
         </div>
       )}
 
@@ -139,9 +138,9 @@ function LocalPlaylist({ id }: { id: string }) {
 
       {tracks.length === 0 ? (
         <EmptyState
-          title="Nothing here yet"
-          body="Add songs from anywhere with the menu on a track, or start from the suggestions below."
-          action={<Link to="/search" className={buttonClasses({ variant: 'primary' })}>Find songs</Link>}
+          title={t("Nothing here yet")}
+          body={t("Add songs from anywhere with the menu on a track, or start from the suggestions below.")}
+          action={<Link to="/search" className={buttonClasses({ variant: 'primary' })}>{t("Find songs")}</Link>}
         />
       ) : (
         <TrackList
@@ -150,10 +149,10 @@ function LocalPlaylist({ id }: { id: string }) {
           href={playlistPath(playlist.id)}
           trailing={(track) => (
             <>
-              <IconButton label={`Remove ${track.title} from this playlist`} onClick={() => { useLibrary.getState().removeFromPlaylist(playlist.id, track.id); toast.info('Removed from playlist'); }}>
+              <IconButton label={t("Remove {v0} from this playlist", { v0: track.title })} onClick={() => { useLibrary.getState().removeFromPlaylist(playlist.id, track.id); toast.info(t("Removed from playlist")); }}>
                 <X size={20} aria-hidden />
               </IconButton>
-              <IconButton label={`More options for ${track.title}`} onClick={() => open('track', track.id)}>
+              <IconButton label={t("More options for {v0}", { v0: track.title })} onClick={() => open('track', track.id)}>
                 <Ellipsis size={22} aria-hidden />
               </IconButton>
             </>
@@ -164,20 +163,19 @@ function LocalPlaylist({ id }: { id: string }) {
       {seeds.length > 0 && (
         <section className="mt-8" aria-labelledby="suggest-title">
           <h2 id="suggest-title" className="px-4 pb-1 text-[20px] font-bold tracking-tight md:px-6">
-            Recommended for this playlist
-          </h2>
-          <p className="px-4 pb-2 text-[13px] text-ink-2 md:px-6">Chosen from what is already in it. Tap + to add. It keeps going as you scroll.</p>
+            {t("Recommended for this playlist")}</h2>
+          <p className="px-4 pb-2 text-[13px] text-ink-2 md:px-6">{t("Chosen from what is already in it. Tap + to add. It keeps going as you scroll.")}</p>
           <TrackQueryList
             query={picks}
-            label={`Recommended for ${playlist.name}`}
+            label={t("Recommended for {v0}", { v0: playlist.name })}
             href={playlistPath(playlist.id)}
-            empty={{ title: 'No suggestions yet', body: 'Add a few more songs and ideas will appear here.' }}
+            empty={{ title: t("No suggestions yet"), body: t("Add a few more songs and ideas will appear here.") }}
             trailing={(track: Track) => (
               <>
-                <IconButton label={`Add ${track.title} to ${playlist.name}`} onClick={() => { useLibrary.getState().addToPlaylist(playlist.id, track); toast.success(`Added to ${playlist.name}`); }}>
+                <IconButton label={t("Add {v0} to {v1}", { v0: track.title, v1: playlist.name })} onClick={() => { useLibrary.getState().addToPlaylist(playlist.id, track); toast.success(t("Added to {v0}", { v0: playlist.name })); }}>
                   <Plus size={22} aria-hidden />
                 </IconButton>
-                <IconButton label={`More options for ${track.title}`} onClick={() => open('track', track.id)}>
+                <IconButton label={t("More options for {v0}", { v0: track.title })} onClick={() => open('track', track.id)}>
                   <Ellipsis size={22} aria-hidden />
                 </IconButton>
               </>
@@ -196,12 +194,12 @@ function CataloguePlaylist({ id }: { id: string }) {
   const playlist = query.data;
   const { open } = useModals();
   const members = useMemo<Track[]>(() => playlist?.tracks ?? [], [playlist]);
-  usePageTitle(playlist?.title ?? 'Playlist');
+  usePageTitle(playlist?.title ?? t("Playlist"));
 
   if (query.isError && !playlist) {
     return (
       <div>
-        <DetailBar title="Playlist" fallback="/search" />
+        <DetailBar title={t("Playlist")} fallback="/search" />
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       </div>
     );
@@ -217,7 +215,7 @@ function CataloguePlaylist({ id }: { id: string }) {
       </div>
     );
   }
-  const label = `Playlist: ${playlist.title}`;
+  const label = t("Playlist: {v0}", { v0: playlist.title });
   return (
     <div>
       <PullToRefresh onRefresh={() => Promise.all([query.refetch(), related.refetch()])} />
@@ -226,7 +224,7 @@ function CataloguePlaylist({ id }: { id: string }) {
           title={playlist.title}
           fallback="/search"
           trailing={
-            <IconButton label="Share" onClick={() => open('share', playlist.id, 'playlist')}>
+            <IconButton label={t("Share")} onClick={() => open('share', playlist.id, 'playlist')}>
               <Share2 size={20} aria-hidden />
             </IconButton>
           }
@@ -234,7 +232,7 @@ function CataloguePlaylist({ id }: { id: string }) {
         <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:text-left md:px-6">
           <Artwork art={{ small: playlist.artwork, medium: playlist.artwork, large: playlist.artwork }} seed={`playlist-${playlist.id}`} priority alt="" sizes="176px" className="size-44 shrink-0 shadow-3" />
           <div className="min-w-0">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{playlist.is_album ? 'Album' : 'Playlist'}</p>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{playlist.is_album ? t("Album") : t("Playlist")}</p>
             <h1 className="mt-1 text-[30px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[42px]">{playlist.title}</h1>
             <p className="text-[14px] text-ink-1">
               {playlist.artist.username} · {playlist.track_count} {playlist.track_count === 1 ? 'track' : 'tracks'}
@@ -251,10 +249,9 @@ function CataloguePlaylist({ id }: { id: string }) {
 
       <section className="mt-8" aria-labelledby="more-title">
         <h2 id="more-title" className="px-4 pb-1 text-[20px] font-bold tracking-tight md:px-6">
-          More like this playlist
-        </h2>
-        <p className="px-4 pb-2 text-[13px] text-ink-2 md:px-6">It keeps going: scroll and more loads.</p>
-        <TrackQueryList query={related} label={`More like ${playlist.title}`} href={playlistPath(playlist.id)} empty={{ title: 'No more to show yet', body: 'We could not find similar music right now.' }} footer={<p className="px-4 py-6 text-center text-[13px] text-ink-2">That&apos;s everything we found.</p>} />
+          {t("More like this playlist")}</h2>
+        <p className="px-4 pb-2 text-[13px] text-ink-2 md:px-6">{t("It keeps going: scroll and more loads.")}</p>
+        <TrackQueryList query={related} label={t("More like {v0}", { v0: playlist.title })} href={playlistPath(playlist.id)} empty={{ title: t("No more to show yet"), body: t("We could not find similar music right now.") }} footer={<p className="px-4 py-6 text-center text-[13px] text-ink-2">{t("That's everything we found.")}</p>} />
       </section>
     </div>
   );

@@ -1,3 +1,4 @@
+import { useLocale, t } from '../lib/i18n';
 import { Activity, CircleUser, Compass, House, Library, ListMusic, Mic, Moon, Search, Sun, TrendingUp, type LucideIcon } from 'lucide-react';
 import { Link, NavLink, useLocation, useNavigation } from 'react-router';
 import { cn } from '../lib/cn';
@@ -34,7 +35,7 @@ export function TabBar() {
   const user = useAccount((s) => s.user);
   return (
     <nav
-      aria-label="Main"
+      aria-label={t("Main")}
       className="tabbar glass fixed inset-x-0 bottom-0 z-nav flex border-t border-line md:hidden"
       style={{ height: 'calc(var(--tab-h) + var(--sab))', paddingBottom: 'var(--sab)', paddingLeft: 'var(--sal)', paddingRight: 'var(--sar)' }}
     >
@@ -58,7 +59,7 @@ export function TabBar() {
             className={cn('flex min-w-0 flex-1 select-none flex-col items-center justify-center gap-0.5 transition-colors active:scale-95', active ? 'text-accent-text' : 'text-ink-2')}
           >
             {tab.icon === 'user' && user ? <Avatar /> : <Icon size={24} strokeWidth={active ? 2.4 : 2} aria-hidden />}
-            <span className="text-[11px] font-semibold leading-none">{tab.label}</span>
+            <span className="text-[11px] font-semibold leading-none">{t(tab.label)}</span>
           </NavLink>
         );
       })}
@@ -71,7 +72,7 @@ function SideLink({ to, label, icon: Icon, end }: { to: string; label: string; i
     <NavLink
       to={to}
       end={end}
-      title={label}
+      title={t(label)}
       onPointerEnter={() => preloadRoute(to)}
       onFocus={() => preloadRoute(to)}
       className={({ isActive }) =>
@@ -82,8 +83,8 @@ function SideLink({ to, label, icon: Icon, end }: { to: string; label: string; i
       }
     >
       <Icon size={24} aria-hidden className="shrink-0" />
-      <span className="hidden xl:inline">{label}</span>
-      <span className="sr-only xl:hidden">{label}</span>
+      <span className="hidden xl:inline">{t(label)}</span>
+      <span className="sr-only xl:hidden">{t(label)}</span>
     </NavLink>
   );
 }
@@ -95,8 +96,8 @@ export function SideNav() {
   const user = useAccount((s) => s.user);
   const { open } = useModals();
   return (
-    <nav aria-label="Main" className="hidden min-h-0 flex-col border-r border-line bg-surface-1 px-2 pb-2 pt-[calc(var(--sat)+12px)] [grid-area:nav] md:flex">
-      <Link to="/" className="mb-3 flex min-h-12 items-center justify-center gap-3 px-2 xl:justify-start" aria-label="Auralis home">
+    <nav aria-label={t("Main")} className="scroller hidden min-h-0 flex-col overflow-y-auto border-r border-line bg-surface-1 px-2 pb-2 pt-[calc(var(--sat)+12px)] [grid-area:nav] md:flex">
+      <Link to="/" className="mb-3 flex min-h-12 items-center justify-center gap-3 px-2 xl:justify-start" aria-label={t("Auralis home")}>
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-ink">
           <svg viewBox="0 0 32 32" className="size-6" aria-hidden>
             <g fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
@@ -104,22 +105,22 @@ export function SideNav() {
             </g>
           </svg>
         </span>
-        <span className="hidden text-[20px] font-bold tracking-tight xl:inline">Auralis</span>
+        <span className="hidden text-[20px] font-bold tracking-tight xl:inline">{t("Auralis")}</span>
       </Link>
 
-      <ul className="space-y-1">
-        <li><SideLink to="/" label="Home" icon={House} end /></li>
-        <li><SideLink to="/search" label="Search" icon={Search} /></li>
-        <li><SideLink to="/charts" label="Charts" icon={TrendingUp} /></li>
-        <li><SideLink to="/genres" label="Genres" icon={Compass} /></li>
-        <li><SideLink to="/recognize" label="Listen" icon={Mic} /></li>
-        <li><SideLink to="/library" label="Library" icon={Library} /></li>
+      <ul className="shrink-0 space-y-1">
+        <li><SideLink to="/" label={t("Home")} icon={House} end /></li>
+        <li><SideLink to="/search" label={t("Search")} icon={Search} /></li>
+        <li><SideLink to="/charts" label={t("Charts")} icon={TrendingUp} /></li>
+        <li><SideLink to="/genres" label={t("Genres")} icon={Compass} /></li>
+        <li><SideLink to="/recognize" label={t("Listen")} icon={Mic} /></li>
+        <li><SideLink to="/library" label={t("Library")} icon={Library} /></li>
       </ul>
 
-      <div className="scroller mt-3 hidden min-h-0 flex-1 border-t border-line pt-3 xl:block">
-        <p className="px-3 pb-1 text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-2">Playlists</p>
+      <div className="mt-3 hidden shrink-0 flex-1 border-t border-line pt-3 xl:block">
+        <p className="px-3 pb-1 text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-2">{t("Playlists")}</p>
         {playlists.length === 0 ? (
-          <p className="px-3 py-2 text-[13px] leading-snug text-ink-2">Playlists you make appear here.</p>
+          <p className="px-3 py-2 text-[13px] leading-snug text-ink-2">{t("Playlists you make appear here.")}</p>
         ) : (
           <ul>
             {playlists.map((playlist) => (
@@ -135,26 +136,27 @@ export function SideNav() {
       </div>
       <div className="flex-1 xl:hidden" />
 
-      <ul className="mt-2 space-y-1 border-t border-line pt-2">
+      <label className="mt-3 flex shrink-0 flex-col gap-1 px-3 text-sm"><span className="sr-only">{t('Language')}</span><select aria-label={t('Language')} className="min-h-11 w-full rounded-lg bg-surface-2 px-2 text-ink-0" value={useLocale((s) => s.language)} onChange={(e) => useLocale.getState().setLanguage(e.target.value as 'en' | 'ru' | 'uz')}><option value="uz">{t("O‘zbekcha")}</option><option value="ru">Русский</option><option value="en">{t("English")}</option></select></label>
+      <ul className="mt-2 shrink-0 space-y-1 border-t border-line pt-2">
         <li>
           <NavLink to="/profile" className={({ isActive }) => cn('flex min-h-12 items-center justify-center gap-4 rounded-lg px-3 text-[15px] font-semibold xl:justify-start', isActive ? 'bg-surface-3' : 'text-ink-1 hover:bg-surface-2')}>
             <Avatar size={26} />
-            <span className="hidden truncate xl:inline">{user ? user.display_name : 'Sign in'}</span>
-            <span className="sr-only xl:hidden">{user ? user.display_name : 'Sign in'}</span>
+            <span className="hidden truncate xl:inline">{user ? user.display_name : t("Sign in")}</span>
+            <span className="sr-only xl:hidden">{user ? user.display_name : t("Sign in")}</span>
           </NavLink>
         </li>
         <li>
-          <NavLink to="/status" title="Status" className={({ isActive }) => cn('flex min-h-11 items-center justify-center gap-4 rounded-lg px-3 text-[14px] font-medium xl:justify-start', isActive ? 'bg-surface-3' : 'text-ink-1 hover:bg-surface-2')}>
+          <NavLink to="/status" title={t("Status")} className={({ isActive }) => cn('flex min-h-11 items-center justify-center gap-4 rounded-lg px-3 text-[14px] font-medium xl:justify-start', isActive ? 'bg-surface-3' : 'text-ink-1 hover:bg-surface-2')}>
             <Activity size={22} aria-hidden />
-            <span className="hidden xl:inline">Status</span>
-            <span className="sr-only xl:hidden">Status</span>
+            <span className="hidden xl:inline">{t("Status")}</span>
+            <span className="sr-only xl:hidden">{t("Status")}</span>
           </NavLink>
         </li>
         <li>
-          <button type="button" onClick={() => open('theme')} title="Appearance" className="flex min-h-11 w-full items-center justify-center gap-4 rounded-lg px-3 text-[14px] font-medium text-ink-1 hover:bg-surface-2 xl:justify-start">
+          <button type="button" onClick={() => open('theme')} title={t("Appearance")} className="flex min-h-11 w-full items-center justify-center gap-4 rounded-lg px-3 text-[14px] font-medium text-ink-1 hover:bg-surface-2 xl:justify-start">
             {resolved === 'dark' ? <Moon size={22} aria-hidden /> : <Sun size={22} aria-hidden />}
-            <span className="hidden xl:inline">Appearance</span>
-            <span className="sr-only xl:hidden">Appearance</span>
+            <span className="hidden xl:inline">{t("Appearance")}</span>
+            <span className="sr-only xl:hidden">{t("Appearance")}</span>
           </button>
         </li>
       </ul>

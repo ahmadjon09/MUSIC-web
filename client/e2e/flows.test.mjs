@@ -394,7 +394,7 @@ describe('recognising a song', () => {
   });
 });
 
-describe('accounts: email and password, nothing else', () => {
+describe('accounts: name, credentials and explicit consent', () => {
   // Unique per run: the API remembers accounts, and a test must not depend on a pristine server.
   // The `+run` tag changes nothing the listener sees (the name is what comes before it).
   const RUN = Date.now().toString(36);
@@ -409,23 +409,28 @@ describe('accounts: email and password, nothing else', () => {
     await modalReady(page, 'Account');
   };
   const fill = async (page, email, password) => {
+    if (await page.$(`${dialog('Account')} input[autocomplete=name]`)) await page.type(`${dialog('Account')} input[autocomplete=name]`, email.split('+')[0]);
     await page.type(`${dialog('Account')} input[type=email]`, email);
     await page.type(`${dialog('Account')} input[autocomplete$="password"]`, password);
   };
 
-  it('asks for only an email and a password, shows the name it will use, and signs in at once', async () => {
+  const completeRegistration = async (page) => {
+    await clickText(page, `${dialog('Account')} button[type=submit]`, 'Continue');
+    await page.click(`${dialog('Account')} input[type=checkbox]`);
+    await clickText(page, `${dialog('Account')} button[type=submit]`, 'Create account');
+  };
+
+  it('asks for a name and credentials, then requires consent before signing in', async () => {
     const { page, problems, done } = await fresh();
     try {
       await openAuth(page, 'register');
       const inputs = await page.$$eval(`${dialog('Account')} input`, (els) => els.map((e) => `${e.type}:${e.autocomplete}`));
-      assert.deepEqual(inputs, ['email:email', 'password:new-password'], 'no phone, no name, no social, no code');
+      assert.deepEqual(inputs, ['text:name', 'email:email', 'password:new-password']);
       assert.doesNotMatch(await page.$eval(dialog('Account'), (d) => d.textContent), /phone|google|facebook|apple|verify your|verification code/i);
 
-      await page.type(`${dialog('Account')} input[type=email]`, EMAIL);
-      assert.match(await page.$eval(dialog('Account'), (d) => d.textContent), /You'll appear as\s*ada\.lovelace/);
-      await page.type(`${dialog('Account')} input[autocomplete$="password"]`, PASSWORD);
-      await clickText(page, `${dialog('Account')} button`, 'Create account');
-      await waitToast(page, 'Welcome, ada.lovelace', 10000);
+      await fill(page, EMAIL, PASSWORD);
+      await completeRegistration(page);
+      await waitToast(page, 'Welcome to Auralis', 10000);
       await waitModals(page, 0);
 
       const profile = await bodyText(page);
@@ -440,23 +445,20 @@ describe('accounts: email and password, nothing else', () => {
     }
   });
 
-  it('every mistake gets a short, plain sentence next to the field it is about', async () => {
+  it('validates credentials before advancing and rejects weak passwords after consent', async () => {
     const { page, done } = await fresh();
     try {
       await openAuth(page, 'register');
-      await clickText(page, `${dialog('Account')} button`, 'Create account');
+      await clickText(page, `${dialog('Account')} button[type=submit]`, 'Continue');
       assert.match(await page.$eval(dialog('Account'), (d) => d.textContent), /valid email/i);
-      await page.type(`${dialog('Account')} input[type=email]`, EMAIL);
-      await page.type(`${dialog('Account')} input[autocomplete$="password"]`, 'short');
-      await clickText(page, `${dialog('Account')} button`, 'Create account');
+      await fill(page, address('weak'), 'short');
+      await clickText(page, `${dialog('Account')} button[type=submit]`, 'Continue');
       assert.match(await page.$eval(dialog('Account'), (d) => d.textContent), /at least 8/i);
       await replaceText(page, `${dialog('Account')} input[autocomplete$="password"]`, 'password');
-      await clickText(page, `${dialog('Account')} button`, 'Create account');
+      await completeRegistration(page);
       await page.waitForFunction(() => /too easy to guess/i.test(document.querySelector('.modal [role=dialog]').textContent), { timeout: 8000 });
       assert.doesNotMatch(await page.$eval(dialog('Account'), (d) => d.textContent), TECHNICAL);
-    } finally {
-      await done();
-    }
+    } finally { await done(); }
   });
 
   it('sign out, sign in again, a wrong password, and switching between the two forms keeps history clean', async () => {
@@ -464,7 +466,7 @@ describe('accounts: email and password, nothing else', () => {
     try {
       await openAuth(page, 'register');
       await fill(page, address('grace.hopper'), PASSWORD);
-      await clickText(page, `${dialog('Account')} button`, 'Create account');
+      await completeRegistration(page);
       await waitModals(page, 0);
 
       await clickText(page, 'main button', 'Sign out');
@@ -483,7 +485,7 @@ describe('accounts: email and password, nothing else', () => {
       await clickText(page, `${dialog('Account')} button`, 'Create an account');
       await onlyForm('Create your account');
       assert.equal((await state(page)).idx, idx, 'switching forms replaces the history entry instead of adding one');
-      await clickText(page, `${dialog('Account')} button`, 'Sign in');
+      await clickText(page, `${dialog('Account')} button`, 'Already have an account?');
       await onlyForm('Sign in');
 
       await fill(page, address('grace.hopper'), 'definitely the wrong one');
@@ -491,7 +493,7 @@ describe('accounts: email and password, nothing else', () => {
       await page.waitForFunction(() => /don't match/i.test(document.querySelector('.modal [role=dialog]').textContent), { timeout: 8000 });
       await replaceText(page, `${dialog('Account')} input[autocomplete$="password"]`, PASSWORD);
       await clickText(page, `${dialog('Account')} button[type=submit]`, 'Sign in');
-      await waitToast(page, 'Welcome back, grace.hopper', 10000);
+      await waitToast(page, 'Welcome to Auralis', 10000);
     } finally {
       await done();
     }
@@ -503,7 +505,7 @@ describe('accounts: email and password, nothing else', () => {
       await seed(page, data, { queue: false });
       await openAuth(page, 'register');
       await fill(page, address('sync.user'), PASSWORD);
-      await clickText(page, `${dialog('Account')} button`, 'Create account');
+      await completeRegistration(page);
       await waitToast(page, 'Welcome', 10000);
       await sleep(1500); // the first sync
 
@@ -519,7 +521,7 @@ describe('accounts: email and password, nothing else', () => {
       await openAuth(page, 'login');
       await fill(page, address('sync.user'), PASSWORD);
       await clickText(page, `${dialog('Account')} button[type=submit]`, 'Sign in');
-      await waitToast(page, 'Welcome back', 10000);
+      await waitToast(page, 'Welcome to Auralis', 10000);
       await visit(page, '/library?tab=likes');
       await page.waitForFunction(() => document.querySelectorAll('[role=listitem] [data-testid="play-row"]').length >= 3, { timeout: 15000 });
     } finally {
@@ -532,7 +534,7 @@ describe('accounts: email and password, nothing else', () => {
     try {
       await openAuth(page, 'register');
       await fill(page, address('listener'), PASSWORD);
-      await clickText(page, `${dialog('Account')} button`, 'Create account');
+      await completeRegistration(page);
       await waitModals(page, 0);
       await startPlaying(page);
       await page.waitForFunction(() => window.__auralis_audio__.currentTime > 4.5, { timeout: 12000 });
@@ -554,7 +556,7 @@ describe('accounts: email and password, nothing else', () => {
     try {
       await openAuth(page, 'register');
       await fill(page, address('leaving'), PASSWORD);
-      await clickText(page, `${dialog('Account')} button`, 'Create account');
+      await completeRegistration(page);
       await waitModals(page, 0);
       await clickText(page, 'main button', 'Delete my account');
       await waitModals(page, 1);

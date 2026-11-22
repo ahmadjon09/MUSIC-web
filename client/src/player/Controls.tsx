@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { LoaderCircle, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward } from 'lucide-react';
 import { cn } from '../lib/cn';
 import { IconButton } from '../ui/Button';
@@ -14,7 +15,7 @@ export function PlayPauseButton({ size = 'lg', className }: { size?: 'sm' | 'md'
     <button
       type="button"
       onClick={toggle}
-      aria-label={isPlaying ? 'Pause' : 'Play'}
+      aria-label={isPlaying ? t("Pause") : t("Play")}
       className={cn(
         'grid shrink-0 place-items-center rounded-full bg-accent text-accent-ink shadow-2 transition-transform duration-150 active:scale-90',
         dimension,
@@ -44,20 +45,20 @@ export function Transport({ size = 'lg', extras = true }: { size?: 'sm' | 'md' |
   return (
     <div className="flex items-center justify-between gap-1">
       {extras && (
-        <IconButton label={shuffle ? 'Shuffle on' : 'Shuffle off'} pressed={shuffle} onClick={toggleShuffle} className={shuffle ? 'text-accent-text' : ''}>
+        <IconButton label={shuffle ? t("Shuffle on") : t("Shuffle off")} pressed={shuffle} onClick={toggleShuffle} className={shuffle ? 'text-accent-text' : ''}>
           <Shuffle size={22} aria-hidden />
         </IconButton>
       )}
-      <IconButton label="Previous track" onClick={previous}>
+      <IconButton label={t("Previous track")} onClick={previous}>
         <SkipBack size={icon} fill="currentColor" aria-hidden />
       </IconButton>
       <PlayPauseButton size={size} />
-      <IconButton label="Next track" onClick={() => next()}>
+      <IconButton label={t("Next track")} onClick={() => next()}>
         <SkipForward size={icon} fill="currentColor" aria-hidden />
       </IconButton>
       {extras && (
         <IconButton
-          label={repeat === 'off' ? 'Repeat off' : repeat === 'all' ? 'Repeat all' : 'Repeat one'}
+          label={repeat === 'off' ? t("Repeat off") : repeat === 'all' ? t("Repeat all") : t("Repeat one")}
           pressed={repeat !== 'off'}
           onClick={cycleRepeat}
           className={repeat !== 'off' ? 'text-accent-text' : ''}

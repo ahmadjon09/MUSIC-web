@@ -75,7 +75,7 @@ class FakeD1:
         rows = self.tables.setdefault(table, [])
         if sql.upper().startswith("SELECT"):
             if table in ("status_probe", "status_daily", "status_incident", "acct_user", "acct_token",
-                         "acct_like", "acct_play", "acct_search", "acct_photo", "mirror_state"):
+                         "acct_like", "acct_play", "acct_search", "acct_photo", "acct_document", "acct_consent", "acct_feed", "acct_access", "acct_audit", "status_restart", "mirror_state"):
                 return [dict(row) for row in rows]
             return []
         if sql.upper().startswith("DELETE"):
@@ -462,7 +462,7 @@ class TestD1Client:
 
 
 def test_every_kind_the_mirror_knows_is_reachable() -> None:
-    assert KINDS == {"user", "tokens", "likes", "plays", "searches", "photo", "delete", "status"}
+    assert KINDS == {"user", "tokens", "likes", "plays", "searches", "photo", "documents", "delete", "status"}
 
 
 def test_the_schema_covers_every_table_a_snapshot_writes() -> None:
@@ -473,3 +473,50 @@ def test_the_schema_covers_every_table_a_snapshot_writes() -> None:
     }
     assert {"acct_user", "acct_token", "acct_like", "acct_play", "acct_search", "acct_photo",
             "status_probe", "status_daily", "status_incident", "mirror_state", "mirror_outbox"} <= created
+
+
+async def test_documents_consent_feeds_and_restarts_survive_rebuild(tmp_path):
+    from src.services.account_documents import AccountDocuments
+    fake = FakeD1()
+    first, accounts, db = make_mirror(tmp_path / "first", fake)
+    user, _, _ = await accounts.register("documents@example.com", "correct horse battery", display_name="Listener", terms_accepted=True)
+    documents = AccountDocuments(db, first)
+    await documents.patch(user.id, {"playlist:pl_saved": {"value": {"name": "Saved"}, "revision": 0}})
+    await documents.patch(user.id, {"playlist:pl_saved": {"value": None, "revision": 1}})
+    await db.write(lambda c: c.execute("INSERT INTO recommendation_feed(user_id,items,generated_at) VALUES (?,?,?)", (user.id, '[{"id":"saved"}]', 123)))
+    await StatusStore(db, Settings(session_secret="test")).bootstrap()
+    first.queue("documents", user.id)
+    first.queue("status", "record")
+    await first.flush(limit=100)
+    assert fake.tables["acct_document"][0]["revision"] == 2
+    assert fake.tables["acct_document"][0]["value"] == "null"
+    second, _, restored = make_mirror(tmp_path / "second", fake)
+    counts = await second.restore()
+    assert counts["account_document"] == counts["account_consent"] == counts["recommendation_feed"] == counts["restarts"] == 1
+    assert (await AccountDocuments(restored).read(user.id))["playlist:pl_saved"] == {"value": None, "revision": 2}
+    assert restored.read_sync(lambda c: c.execute("SELECT version FROM account_consent").fetchone()[0]) == "2026-11"
+    await first.client.close()
+    await second.client.close()
+    db.close()
+    restored.close()
+
+
+async def test_access_and_audit_survive_rebuild(tmp_path):
+    from src.services.admin import AdminService
+    fake = FakeD1()
+    first, accounts, db = make_mirror(tmp_path / 'one', fake)
+    admin, _, _ = await accounts.register('operator@example.com', 'correct horse battery')
+    user, _, _ = await accounts.register('listener@example.com', 'correct horse battery')
+    await db.write(lambda c: c.execute("INSERT INTO account_access(user_id,role,updated_at) VALUES (?,'admin',1)", (admin.id,)))
+    first.queue('documents', admin.id)
+    await AdminService(db, accounts, first).change(admin.id, user.id, 'ban', 'Abuse')
+    await first.flush(limit=100)
+    second, restored_accounts, restored = make_mirror(tmp_path / 'two', fake)
+    await second.restore()
+    assert (await restored_accounts.fresh(admin.id)).role == 'admin'
+    assert (await restored_accounts.fresh(user.id)).banned
+    assert (await AdminService(restored).audit())[0]['action'] == 'ban'
+    await first.client.close()
+    await second.client.close()
+    db.close()
+    restored.close()

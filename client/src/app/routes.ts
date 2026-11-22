@@ -23,6 +23,7 @@ const LOADERS: Record<string, Loader> = {
   playlist: () => import('../pages/Playlist'),
   profile: () => import('../pages/Profile'),
   status: () => import('../pages/Status'),
+  admin: () => import('../pages/Admin'),
   about: () => import('../pages/Legal').then((m) => ({ default: m.About })),
   privacy: () => import('../pages/Legal').then((m) => ({ default: m.Privacy })),
   terms: () => import('../pages/Legal').then((m) => ({ default: m.Terms })),

@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { ChevronRight } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -25,7 +26,7 @@ export function Shelf({ title, to, children, className }: ShelfProps) {
         </h2>
         {to && (
           <Link to={to} className="-mr-2 inline-flex min-h-11 items-center gap-0.5 rounded-full px-2 text-[14px] font-semibold text-ink-1 hover:text-ink-0">
-            See all <ChevronRight size={16} aria-hidden />
+            {t("See all")}<ChevronRight size={16} aria-hidden />
           </Link>
         )}
       </div>

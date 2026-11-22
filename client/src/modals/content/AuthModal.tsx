@@ -1,6 +1,8 @@
 import { Eye, EyeOff } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { displayNameFromEmail, initialsOf, isEmail, MAX_PASSWORD, MIN_PASSWORD } from '../../lib/account';
+import { Link } from 'react-router';
+import { isEmail, MAX_PASSWORD, MIN_PASSWORD } from '../../lib/account';
+import { t, useLocale } from '../../lib/i18n';
 import { AccountFormError, useAccount } from '../../stores/account';
 import { toast } from '../../stores/toast';
 import { Button, IconButton } from '../../ui/Button';
@@ -9,116 +11,60 @@ import { ModalHeader } from '../ModalRoute';
 import { useModals } from '../useModals';
 import type { ModalContentProps } from '../registry';
 
-interface Problem {
-  field?: 'email' | 'password';
-  message: string;
-}
-
-/**
- * Sign in or create an account. Only an email and a password are asked for: no name
- * (it is taken from the email), no avatar (one is generated), no code to confirm.
- */
 export default function AuthModal({ args }: ModalContentProps) {
+  useLocale((s) => s.language);
   const mode = args[0] === 'register' ? 'register' : 'login';
   const { close, replaceTop } = useModals();
-  const busy = useAccount((state) => state.status === 'busy');
+  const busy = useAccount((s) => s.status === 'busy');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [step, setStep] = useState(0);
+  const [accepted, setAccepted] = useState(false);
   const [reveal, setReveal] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const [problem, setProblem] = useState('');
+  const registering = mode === 'register';
 
-  const validEmail = isEmail(email);
-  const name = displayNameFromEmail(email);
-
-  const submit = async (event: FormEvent) => {
+  async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!validEmail) return setProblem({ field: 'email', message: 'Enter a valid email address.' });
-    if (mode === 'register' && password.length < MIN_PASSWORD) return setProblem({ field: 'password', message: `Use at least ${MIN_PASSWORD} characters.` });
-    if (password.length === 0) return setProblem({ field: 'password', message: 'Enter your password.' });
-    setProblem(null);
+    if (busy) return;
+    setProblem('');
+    if (!isEmail(email)) return setProblem(t('Enter a valid email address.'));
+    if (!password || (registering && password.length < MIN_PASSWORD)) return setProblem(t('Use at least {count} characters.', { count: MIN_PASSWORD }));
+    if (registering && !name.trim()) return setProblem(t('Enter your display name.'));
+    if (registering && step === 0) { setStep(1); return; }
+    if (registering && !accepted) return setProblem(t('Accept the Terms of Service and Privacy Policy.'));
     try {
-      const { register, login } = useAccount.getState();
-      await (mode === 'register' ? register : login)(email, password);
-      toast.success(mode === 'register' ? `Welcome, ${name}` : `Welcome back, ${name}`);
+      const account = useAccount.getState();
+      if (registering) await account.register(email, password, name.trim(), accepted);
+      else await account.login(email, password);
+      toast.success(t('Welcome to Auralis'));
       close();
     } catch (error) {
-      const failure = error instanceof AccountFormError ? error : new AccountFormError("We couldn't do that right now. Try again in a moment.");
-      const field = failure.field === 'email' || failure.field === 'password' ? failure.field : undefined;
-      setProblem({ field, message: failure.message });
+      setProblem(t(error instanceof AccountFormError ? error.message : t("That didn’t work. Try again.")));
     }
-  };
-
-  const other = mode === 'register' ? 'login' : 'register';
-
+  }
   return (
     <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
-      <ModalHeader title={mode === 'register' ? 'Create your account' : 'Sign in'} onClose={close} />
-      <div className="scroller min-h-0 flex-1 px-5 pb-5 pt-1">
-        <p className="mb-4 text-[14px] leading-relaxed text-ink-1">
-          {mode === 'register'
-            ? 'An email and a password is all it takes. No verification step: you are in straight away.'
-            : 'Welcome back. Your likes, history and recommendations follow you to every device.'}
-        </p>
-
-        <Field
-          label="Email"
-          type="email"
-          inputMode="email"
-          autoComplete={mode === 'register' ? 'email' : 'username'}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="next"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          error={problem?.field === 'email' ? problem.message : null}
-          data-autofocus
-          hint={
-            validEmail && mode === 'register' ? (
-              <span className="flex items-center gap-2">
-                <span aria-hidden className="grid size-5 place-items-center rounded-full bg-accent text-[10px] font-bold text-accent-ink">
-                  {initialsOf(name)}
-                </span>
-                You&apos;ll appear as <strong className="font-semibold text-ink-1">{name}</strong>
-              </span>
-            ) : undefined
-          }
-        />
-
-        <Field
-          className="mt-4"
-          label="Password"
-          type={reveal ? 'text' : 'password'}
-          autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-          enterKeyHint="go"
-          maxLength={MAX_PASSWORD}
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          error={problem?.field === 'password' ? problem.message : null}
-          hint={mode === 'register' ? `At least ${MIN_PASSWORD} characters.` : undefined}
-          trailing={
-            <IconButton label={reveal ? 'Hide password' : 'Show password'} pressed={reveal} onClick={() => setReveal((v) => !v)}>
-              {reveal ? <EyeOff size={20} aria-hidden /> : <Eye size={20} aria-hidden />}
-            </IconButton>
-          }
-        />
-
-        {problem && !problem.field && (
-          <p role="alert" className="mt-4 rounded-lg bg-surface-2 px-3 py-2.5 text-[14px] leading-snug text-danger">
-            {problem.message}
-          </p>
-        )}
-
-        <Button type="submit" variant="primary" block loading={busy} className="mt-6">
-          {mode === 'register' ? 'Create account' : 'Sign in'}
-        </Button>
-
-        <p className="mt-4 text-center text-[14px] text-ink-1">
-          {mode === 'register' ? 'Already have an account?' : 'New to Auralis?'}{' '}
-          <button type="button" onClick={() => replaceTop('auth', other)} className="inline-flex min-h-11 items-center px-1 font-semibold text-accent-text hover:underline">
-            {mode === 'register' ? 'Sign in' : 'Create an account'}
-          </button>
-        </p>
+      <ModalHeader title={t(registering ? t("Create your account") : t("Sign in"))} onClose={close} />
+      <div className="scroller min-h-0 flex-1 space-y-4 px-5 pb-5 pt-1">
+        {registering && <p className="text-sm text-ink-2">{t('Step {current} of {total}', { current: step + 1, total: 2 })}</p>}
+        {(!registering || step === 0) ? <>
+          {registering && <Field label={t('Full name / Display name')} autoComplete="name" maxLength={64} value={name} onChange={(e) => setName(e.target.value)} required />}
+          <Field label={t('Email')} type="email" inputMode="email" autoComplete={registering ? 'email' : 'username'} autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <Field label={t('Password')} type={reveal ? 'text' : 'password'} autoComplete={registering ? 'new-password' : 'current-password'} maxLength={MAX_PASSWORD} value={password} onChange={(e) => setPassword(e.target.value)} required trailing={<IconButton label={t(reveal ? t("Hide password") : t("Show password"))} onClick={() => setReveal(!reveal)}>{reveal ? <EyeOff size={20} /> : <Eye size={20} />}</IconButton>} />
+        </> : <>
+          <p>{t('Review the terms before creating your account.')}</p>
+          <div className="flex flex-wrap gap-4 text-accent-text underline">
+            <Link to="/terms" target="_blank" rel="noopener">{t('Terms of Service')}</Link>
+            <Link to="/privacy" target="_blank" rel="noopener">{t('Privacy Policy')}</Link>
+          </div>
+          <label className="flex min-h-12 cursor-pointer items-center gap-3"><input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} className="size-5 shrink-0" />{t('I accept the Terms of Service and Privacy Policy.')}</label>
+          <Button onClick={() => setStep(0)} disabled={busy}>{t('Back')}</Button>
+        </>}
+        {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
+        <Button type="submit" variant="primary" block loading={busy} disabled={registering && step === 1 && !accepted}>{t(registering ? step === 0 ? t("Continue") : t("Create account") : t("Sign in"))}</Button>
+        <Button block onClick={() => { setStep(0); setProblem(''); setAccepted(false); replaceTop('auth', registering ? 'login' : 'register'); }}>{t(registering ? t("Already have an account?") : t("Create an account"))}</Button>
       </div>
     </form>
   );

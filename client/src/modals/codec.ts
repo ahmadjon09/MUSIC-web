@@ -1,20 +1,4 @@
-/**
- * Modals are history entries, and their state is the URL.
- *
- * Everything that overlays a page (the full player, the queue, a track's menu, a
- * form dialog, the search overlay …) is one `?modal=` value. Stacked modals repeat
- * the parameter in order, bottom first:
- *
- *     /library?tab=likes&modal=player&modal=track.p0123456789abcdef
- *
- * Because the whole state is in the address, refreshing and following a shared link
- * restore exactly what was on screen, and the browser's Back button, which walks
- * history entries, closes the topmost modal and nothing else.
- *
- * Nothing from the URL is trusted: a value is shown only if its kind is known and
- * every argument matches that kind's pattern. Anything else is dropped, which is how
- * an invalid modal route "falls back gracefully to the parent page".
- */
+/** Validated URL state for the independent player and one standard overlay. */
 
 export const MODAL_PARAM = 'modal';
 /** Deeper than this is never legitimate; it is how a malicious link would try to stack the screen. */
@@ -30,6 +14,8 @@ interface Spec {
 }
 
 const SPECS = {
+  language: { args: [], required: 0 },
+  consent: { args: [], required: 0 },
   /** The full-screen player. */
   player: { args: [], required: 0 },
   /** The play queue. */
@@ -114,12 +100,12 @@ function paramsOf(search: string | URLSearchParams): URLSearchParams {
 /** The valid modals in `search`, bottom of the stack first. Never throws. */
 export function parseModals(search: string | URLSearchParams): ModalEntry[] {
   const out: ModalEntry[] = [];
-  for (const raw of paramsOf(search).getAll(MODAL_PARAM)) {
-    const entry = parseToken(raw);
+  for (const [key, raw] of paramsOf(search)) {
+    const entry = key === 'player' && raw === 'open' ? parseToken('player') : key === MODAL_PARAM ? parseToken(raw) : null;
     if (!entry) continue;
-    if (out[out.length - 1]?.token === entry.token) continue; // the same sheet twice in a row is a mistake
+    const previous = out.findIndex((item) => entry.kind === 'player' ? item.kind === 'player' : item.kind !== 'player');
+    if (previous >= 0) out.splice(previous, 1);
     out.push(entry);
-    if (out.length >= MAX_DEPTH) break;
   }
   return out;
 }
@@ -128,8 +114,8 @@ export function parseModals(search: string | URLSearchParams): ModalEntry[] {
 export function withModals(search: string | URLSearchParams, entries: readonly ModalEntry[]): string {
   const source = paramsOf(search);
   const params = new URLSearchParams();
-  for (const [key, value] of source) if (key !== MODAL_PARAM) params.append(key, value);
-  for (const entry of entries) params.append(MODAL_PARAM, entry.token);
+  for (const [key, value] of source) if (key !== MODAL_PARAM && key !== 'player') params.append(key, value);
+  for (const entry of entries) params.append(entry.kind === 'player' ? 'player' : MODAL_PARAM, entry.kind === 'player' ? 'open' : entry.token);
   const text = params.toString();
   return text ? `?${text}` : '';
 }
@@ -140,7 +126,7 @@ export const stripModals = (search: string | URLSearchParams): string => withMod
 export function pushModal(search: string | URLSearchParams, token: string): string {
   const entry = parseToken(token);
   const stack = parseModals(search);
-  return withModals(search, entry ? [...stack, entry].slice(-MAX_DEPTH) : stack);
+  return withModals(search, entry ? [...stack.filter((item) => entry.kind === 'player' ? item.kind !== 'player' : item.kind === 'player'), entry] : stack);
 }
 
 /** `search` without its topmost modal. */
@@ -155,7 +141,7 @@ export function popModal(search: string | URLSearchParams): string {
  */
 export function tidySearch(search: string): string | null {
   const raw = paramsOf(search).getAll(MODAL_PARAM);
-  if (raw.length === 0) return null;
+  if (raw.length === 0 && !paramsOf(search).has('player')) return null;
   const clean = withModals(search, parseModals(search));
   const normalised = paramsOf(search).toString();
   return clean === (normalised ? `?${normalised}` : '') ? null : clean;

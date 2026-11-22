@@ -1,3 +1,4 @@
+import { initAccountSync } from './lib/accountSync';
 import { createRoot } from 'react-dom/client';
 import './styles/index.css';
 import { App } from './app/App';
@@ -22,6 +23,7 @@ initTheme();
 migrateLegacyStorage();
 useLibrary.getState().hydrate();
 useAccount.getState().hydrate();
+initAccountSync();
 restoreQueries(queryClient);
 persistQueries(queryClient);
 captureInstallPrompt();

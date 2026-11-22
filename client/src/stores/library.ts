@@ -1,3 +1,4 @@
+import { t, useLocale } from '../lib/i18n';
 /**
  * The listener's library: likes, playlists, history, recent searches.
  *
@@ -9,6 +10,7 @@
  * device.
  */
 
+import { syncGuard } from '../lib/syncGuard';
 import { create } from 'zustand';
 import { outbox } from '../lib/outbox';
 import { sanitizeTrack } from '../lib/sanitize';
@@ -38,6 +40,7 @@ export interface LibraryState {
 }
 
 export interface LibraryActions {
+  persist: () => void;
   hydrate: () => void;
   toggleLike: (track: Track) => boolean;
   isLiked: (id: string) => boolean;
@@ -118,6 +121,7 @@ function trimTracks(tracks: Record<string, Track>, keep: Set<string>): Record<st
 
 export const useLibrary = create<LibraryStore>()((set, get) => ({
   ...empty,
+  persist: () => persist(get()),
 
   hydrate: () => {
     if (typeof window === 'undefined' || get().hydrated) return;
@@ -191,7 +195,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => ({
     const now = Date.now();
     const playlist: PlaylistLocal = {
       id: newId(),
-      name: name.trim().slice(0, 60) || 'New playlist',
+      name: name.trim().slice(0, 60) || t("New playlist"),
       trackIds: firstTrack ? [firstTrack.id] : [],
       createdAt: now,
       updatedAt: now,
@@ -332,7 +336,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => ({
 
   importJson: (json) => {
     const parsed = JSON.parse(json) as Record<string, unknown>;
-    if (parsed.format && parsed.format !== 'auralis-library') throw new Error('That file is not an Auralis library export.');
+    if (parsed.format && parsed.format !== 'auralis-library') throw new Error(t("That file is not an Auralis library export."));
     const state = get();
     const incomingLiked = cleanTracks(parsed.liked);
     const liked = { ...state.liked };
@@ -398,16 +402,41 @@ export const useLibrary = create<LibraryStore>()((set, get) => ({
   },
 
   wipe: () => {
+    syncGuard.localOnly = true;
     try {
       window.localStorage.removeItem(STORAGE_KEY);
     } catch {
       /* nothing to remove */
     }
     set({ ...empty, hydrated: true });
+    syncGuard.localOnly = false;
   },
 }));
 
 export function playlistTracks(playlist: PlaylistLocal | undefined, tracks: Record<string, Track>): Track[] {
   if (!playlist) return [];
   return playlist.trackIds.map((id) => tracks[id]).filter((track): track is Track => Boolean(track));
+}
+
+/** Keep a previous account's device copy out of a different account's first sync. */
+export function claimLibrary(owner: string): void {
+  useLibrary.getState().hydrate();
+  try {
+    const prior = localStorage.getItem('auralis.library.owner');
+    if (prior && prior !== owner) {
+      localStorage.setItem(`auralis.library.saved.${prior}`, localStorage.getItem(STORAGE_KEY) ?? '{}');
+      const saved = localStorage.getItem(`auralis.library.saved.${owner}`);
+      localStorage.setItem(`auralis.interests.${prior}`, JSON.stringify(useLocale.getState().interests));
+      const interests: unknown = JSON.parse(localStorage.getItem(`auralis.interests.${owner}`) ?? '[]');
+      syncGuard.localOnly = true;
+      try {
+        useLocale.getState().setInterests(Array.isArray(interests) ? interests.filter((v): v is string => typeof v === 'string') : []);
+        useLibrary.setState({ ...empty });
+        if (saved) localStorage.setItem(STORAGE_KEY, saved);
+        else localStorage.removeItem(STORAGE_KEY);
+        useLibrary.getState().hydrate();
+      } finally { syncGuard.localOnly = false; }
+    }
+    localStorage.setItem('auralis.library.owner', owner);
+  } catch { /* Storage may be unavailable; the current device copy still works. */ }
 }

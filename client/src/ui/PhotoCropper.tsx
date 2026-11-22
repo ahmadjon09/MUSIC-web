@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { Minus, Move, Plus } from 'lucide-react';
 import {
   useCallback,
@@ -37,7 +38,7 @@ export function PhotoCropper({
   crop,
   onChange,
   className,
-  label = 'Photo',
+  label = t("Photo"),
 }: {
   /** Object URL of the picked file. */
   src: string;
@@ -153,7 +154,7 @@ export function PhotoCropper({
       <div
         ref={frame}
         role="application"
-        aria-label={`${label}: drag to reposition, pinch or use the slider to zoom`}
+        aria-label={t("{label}: drag to reposition, pinch or use the slider to zoom", { label })}
         tabIndex={0}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -175,14 +176,13 @@ export function PhotoCropper({
         <span aria-hidden className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-white/15" />
         <span className="pointer-events-none absolute bottom-2 left-1/2 inline-flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white">
           <Move size={12} aria-hidden />
-          Drag to move
-        </span>
+          {t("Drag to move")}</span>
       </div>
 
       <div className="mt-4 flex items-center gap-2">
         <button
           type="button"
-          aria-label="Zoom out"
+          aria-label={t("Zoom out")}
           onClick={() => setZoom(zoom / 1.2)}
           disabled={zoom <= MIN_ZOOM + 0.001}
           className="grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 text-ink-0 transition-colors hover:bg-surface-3 disabled:opacity-40"
@@ -196,12 +196,12 @@ export function PhotoCropper({
           step={0.01}
           value={Math.min(MAX_ZOOM, zoom)}
           onChange={(event) => setZoom(Number(event.target.value))}
-          aria-label="Zoom"
+          aria-label={t("Zoom")}
           className="h-10 flex-1 accent-accent"
         />
         <button
           type="button"
-          aria-label="Zoom in"
+          aria-label={t("Zoom in")}
           onClick={() => setZoom(zoom * 1.2)}
           disabled={zoom >= MAX_ZOOM - 0.001}
           className="grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 text-ink-0 transition-colors hover:bg-surface-3 disabled:opacity-40"

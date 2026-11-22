@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import type { UseInfiniteQueryResult, InfiniteData } from '@tanstack/react-query';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { flattenTracks } from '../data/queries';
@@ -62,8 +63,7 @@ export function TrackList({ tracks, label, href, hasMore = false, fetchingMore =
         // anyone who cannot scroll (keyboard, switch access) and a fallback if it stalls.
         <div className="grid place-items-center py-4">
           <button type="button" onClick={onMore} className="min-h-11 rounded-full px-5 text-[14px] font-semibold text-accent-text hover:bg-surface-2">
-            Show more
-          </button>
+            {t("Show more")}</button>
         </div>
       )}
       {!hasMore && tracks.length > 0 && footer}

@@ -17,14 +17,15 @@
     "binding": "ASSETS",
     // Deep links and refreshes on any route (/playlist/…, /library, …) get index.html.
     "not_found_handling": "single-page-application",
-    // Everything else bypasses the Worker entirely.
-    "run_worker_first": ["/api/*"]
+    // API and public metadata routes run in the Worker; other assets bypass it.
+    "run_worker_first": ["/api/*", "/track/*", "/playlist/*", "/robots.txt", "/sitemap.xml", "/", "/charts", "/genres", "/about", "/terms", "/privacy", "/status"]
   },
 
   // One Worker, one hostname. Preview URLs mint a separate deployment URL for every
   // upload, which is the fastest way to end up with a long list of workers you never
   // open. Test with `wrangler dev --local`.
   "workers_dev": true,
+  "routes": [{ "pattern": "auralis.vebox.uz", "custom_domain": true }],
   "preview_urls": false,
 
   // Smart Placement moves the isolate next to the API host it waits on, instead of

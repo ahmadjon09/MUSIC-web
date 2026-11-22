@@ -11,8 +11,8 @@ describe('wrangler.jsonc routing rules', () => {
     expect(base.assets.not_found_handling).toBe('single-page-application');
   });
 
-  it('runs the Worker only for the API, so pages and assets cost no CPU or subrequests', () => {
-    expect(base.assets.run_worker_first).toEqual(['/api/*']);
+  it('runs the Worker for API, public share metadata and crawler files only', () => {
+    expect(base.assets.run_worker_first).toEqual(['/api/*', '/track/*', '/playlist/*', '/robots.txt', '/sitemap.xml', '/', '/charts', '/genres', '/about', '/terms', '/privacy', '/status']);
   });
 
   it('keeps the asset binding so the Worker can fall through safely', () => {
@@ -38,7 +38,7 @@ describe('the dashboard-compatible config (dist/server/wrangler.json)', () => {
       directory: '../client',
       binding: 'ASSETS',
       not_found_handling: 'single-page-application',
-      run_worker_first: ['/api/*'],
+      run_worker_first: ['/api/*', '/track/*', '/playlist/*', '/robots.txt', '/sitemap.xml', '/', '/charts', '/genres', '/about', '/terms', '/privacy', '/status'],
     });
     expect(out.vars.API_ORIGIN).toBe('https://api.example.test');
     expect(out).not.toHaveProperty('$schema');

@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 /**
  * Audio engine.
  *
@@ -514,30 +515,30 @@ export class AudioEngine {
     if (error instanceof ApiError) {
       console.warn(`[Auralis] Stream resolve failed for ${trackId} (${error.status} ${error.code}): ${error.message}`);
       if (error.code === 'drm_protected' || error.code === 'track_unavailable' || error.status === 404) {
-        this.state._setError("This track isn't available. Skipping…");
+        this.state._setError(t("This track isn't available. Skipping…"));
         window.setTimeout(() => this.state.next({ auto: true }), 1800);
         return;
       }
       if (error.code === 'rate_limited') {
-        this.state._setError('Too many requests. Pausing for a moment.');
+        this.state._setError(t("Too many requests. Pausing for a moment."));
         window.setTimeout(() => void this.load(trackId, { autoplay: true }), (error.retryAfter ?? 10) * 1000);
         return;
       }
       if (error.code === 'overloaded') {
-        this.state._setError('The server is busy. Retrying…');
+        this.state._setError(t("The server is busy. Retrying…"));
         window.setTimeout(() => void this.load(trackId, { autoplay: true }), 3000);
         return;
       }
       if (error.code === 'network_error' || error.status === 0) {
         // Offline is not a reason to burn through the queue: wait here and resume on reconnect.
-        this.state._setError("No connection. Playback will resume when you're back online.");
+        this.state._setError(t("No connection. Playback will resume when you're back online."));
         this.state._setPlaying(false);
         return;
       }
     } else {
       console.warn(`[Auralis] Stream load failed for ${trackId}:`, error);
     }
-    this.state._setError("Couldn't start this track. Skipping to the next.");
+    this.state._setError(t("Couldn't start this track. Skipping to the next."));
     window.setTimeout(() => this.state.next({ auto: true }), 2200);
   }
 
@@ -564,7 +565,7 @@ export class AudioEngine {
     }
     console.warn(`[Auralis] Audio playback failed for ${this.activeTrackId ?? 'unknown'} (media error code ${audio.error.code}).`);
     this.state._setBuffering(false);
-    this.state._setError('Playback failed. Moving to the next track.');
+    this.state._setError(t("Playback failed. Moving to the next track."));
     window.setTimeout(() => this.state.next({ auto: true }), 1500);
   }
 

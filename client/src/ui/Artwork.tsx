@@ -1,3 +1,4 @@
+import { cachedArtwork, rememberArtwork } from '../lib/artworkCache';
 import { memo, useEffect, useRef, useState } from 'react';
 import { generateArtworkDataUrl } from '../lib/artwork';
 import { ownImage } from '../lib/sanitize';
@@ -31,21 +32,18 @@ export const Artwork = memo(function Artwork({ art, seed, alt = '', sizes, prior
   const small = ownImage(art?.small);
   const medium = ownImage(art?.medium);
   const large = ownImage(art?.large);
-  const primary = medium ?? small ?? large;
+  const cached = cachedArtwork(seed);
+  const primary = cached ?? medium ?? small ?? large;
   const srcSet = [small && `${small} 120w`, medium && `${medium} 300w`, large && `${large} 600w`].filter(Boolean).join(', ');
 
   const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(Boolean(cached));
   const img = useRef<HTMLImageElement | null>(null);
 
-  // A cached image can finish before React attaches onLoad.
-  useEffect(() => {
-    if (img.current?.complete && img.current.naturalWidth > 0) setLoaded(true);
-  }, [primary]);
   useEffect(() => {
     setFailed(false);
-    setLoaded(false);
-  }, [primary]);
+    setLoaded(Boolean(cached) || Boolean(img.current?.complete && img.current.naturalWidth > 0));
+  }, [primary, cached]);
 
   const src = failed || !primary ? generateArtworkDataUrl(seed) : primary;
   const ready = loaded || failed || !primary;
@@ -56,7 +54,7 @@ export const Artwork = memo(function Artwork({ art, seed, alt = '', sizes, prior
       <img
         ref={img}
         src={src}
-        srcSet={failed || !primary ? undefined : srcSet || undefined}
+        srcSet={cached || failed || !primary ? undefined : srcSet || undefined}
         sizes={failed || !primary ? undefined : sizes}
         alt={alt}
         width={300}
@@ -65,7 +63,10 @@ export const Artwork = memo(function Artwork({ art, seed, alt = '', sizes, prior
         decoding="async"
         fetchPriority={priority ? 'high' : 'auto'}
         draggable={false}
-        onLoad={() => setLoaded(true)}
+        onLoad={(event) => {
+          if (!failed) rememberArtwork(seed, event.currentTarget.currentSrc || primary || '');
+          setLoaded(true);
+        }}
         onError={() => setFailed(true)}
         className={cn('absolute inset-0 size-full object-cover transition-opacity duration-200', ready ? 'opacity-100' : 'opacity-0')}
       />

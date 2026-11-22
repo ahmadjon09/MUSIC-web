@@ -103,11 +103,11 @@ export function tabbables(root: HTMLElement): HTMLElement[] {
  * Keep Tab inside `ref` while `active`, move focus in when it activates, and give it
  * back to whatever had it (the button that opened the modal) when it deactivates.
  */
-export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean): void {
+export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean, opener?: HTMLElement): void {
   useEffect(() => {
     const root = ref.current;
     if (!root || !active) return;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previous = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
 
     const frame = requestAnimationFrame(() => {
       const target = root.querySelector<HTMLElement>('[data-autofocus]') ?? tabbables(root)[0] ?? root;
@@ -147,7 +147,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
         if (previous?.isConnected && !previous.closest('[inert]')) previous.focus({ preventScroll: true });
       }, 0);
     };
-  }, [ref, active]);
+  }, [ref, active, opener]);
 }
 
 /* ---------------------------------------------------------------- gestures */

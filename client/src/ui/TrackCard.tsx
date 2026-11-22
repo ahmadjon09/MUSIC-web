@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { Pause, Play } from 'lucide-react';
 import { memo } from 'react';
 import { Link } from 'react-router';
@@ -31,7 +32,7 @@ export const TrackCard = memo(function TrackCard({ track, onPlay, priority = fal
         onClick={onPlay}
         disabled={!track.playable}
         data-testid="play-card"
-        aria-label={`${isCurrent && isPlaying ? 'Pause' : 'Play'} ${track.title} by ${track.artist.username}`}
+        aria-label={t("{action} {title} by {artist}", { action: isCurrent && isPlaying ? t("Pause") : t("Play"), title: track.title, artist: track.artist.username })}
         className="group relative block w-full overflow-hidden rounded-md text-left shadow-1"
       >
         <Artwork art={track.artwork} seed={track.id} priority={priority} sizes="(min-width: 1024px) 200px, (min-width: 768px) 170px, 160px" className="w-full" />

@@ -22,8 +22,10 @@ from ..services.audio import AudioCache
 from ..services.catalog.catalog import Catalog
 from ..services.catalog.directory import TrackDirectory
 from ..services.catalog.primary import PrimarySource
+from ..services.catalog.extended import ExtendedSource
 from ..services.catalog.recommend import Recommender
 from ..services.discovery import DiscoveryClient
+from ..services.feeds import FeedWorker
 from ..services.mirror import Mirror
 from ..services.lyrics import LyricsService
 from ..services.recognize import Recognizer
@@ -58,6 +60,7 @@ class Services:
     primary: PrimarySource | None = None
     catalog: Catalog | None = None
     recommender: Recommender | None = None
+    feeds: FeedWorker | None = None
     artwork: ArtworkService | None = None
     accounts: AccountService | None = None
     auth_limiter: TokenBucketLimiter | None = None
@@ -75,6 +78,7 @@ class Services:
         discovery = DiscoveryClient(settings)
         primary = PrimarySource(settings)
         catalog = Catalog(settings, discovery=discovery, primary=primary, directory=directory)
+        catalog.extended = ExtendedSource()
         accounts = AccountService(db, settings)
         status = StatusStore(db, settings)
         mirror = Mirror(db, settings=settings, photos=accounts.photos)
@@ -82,6 +86,7 @@ class Services:
         # durable copy; the services themselves only say what changed.
         accounts.mirror = mirror
         status.mirror = mirror
+        recommender = Recommender(catalog, accounts)
         return cls(
             settings=settings,
             discovery=discovery,
@@ -103,7 +108,8 @@ class Services:
             directory=directory,
             primary=primary,
             catalog=catalog,
-            recommender=Recommender(catalog, accounts),
+            recommender=recommender,
+            feeds=FeedWorker(db, recommender, mirror),
             artwork=ArtworkService(settings, directory),
             accounts=accounts,
             auth_limiter=TokenBucketLimiter(settings.rate_auth),

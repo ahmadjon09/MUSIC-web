@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { Clock, Search as SearchIcon, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -31,7 +32,7 @@ function GridResults<T extends { id: string }>({ query, render, empty }: { query
     );
   }
   if (query.isError && items.length === 0) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
-  if (items.length === 0) return <EmptyState title="No matches" body={empty} />;
+  if (items.length === 0) return <EmptyState title={t("No matches")} body={empty} />;
   return (
     <div className="px-4">
       <ul className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
@@ -44,7 +45,7 @@ function GridResults<T extends { id: string }>({ query, render, empty }: { query
       {query.hasNextPage && (
         <div className="grid place-items-center py-6">
           <button type="button" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage} className="min-h-11 rounded-full px-6 text-[14px] font-semibold text-accent-text hover:bg-surface-2 disabled:opacity-50">
-            {query.isFetchingNextPage ? 'Loading…' : 'Show more'}
+            {query.isFetchingNextPage ? t("Loading…") : t("Show more")}
           </button>
         </div>
       )}
@@ -58,11 +59,11 @@ function Results({ q, kind }: { q: string; kind: Kind }) {
   const playlists = useSearchPlaylists(kind === 'playlists' ? q : '');
   if (kind === 'tracks') {
     return (
-      <TrackQueryList query={tracks} label={`Search: ${q}`} href={`/search?q=${encodeURIComponent(q)}`} empty={{ title: `Nothing for “${q}”`, body: 'Check the spelling, try fewer words, or look under Artists and Playlists.' }} />
+      <TrackQueryList query={tracks} label={t("Search: {v0}", { v0: q })} href={`/search?q=${encodeURIComponent(q)}`} empty={{ title: t("Nothing for “{v0}”", { v0: q }), body: t("Check the spelling, try fewer words, or look under Artists and Playlists.") }} />
     );
   }
-  if (kind === 'artists') return <GridResults query={artists} render={(a) => <ArtistCard artist={a} />} empty={`No artists matched “${q}”.`} />;
-  return <GridResults query={playlists} render={(p) => <PlaylistCard playlist={p} />} empty={`No playlists matched “${q}”.`} />;
+  if (kind === 'artists') return <GridResults query={artists} render={(a) => <ArtistCard artist={a} />} empty={t("No artists matched “{v0}”.", { v0: q })} />;
+  return <GridResults query={playlists} render={(p) => <PlaylistCard playlist={p} />} empty={t("No playlists matched “{v0}”.", { v0: q })} />;
 }
 
 export default function Search() {
@@ -74,7 +75,7 @@ export default function Search() {
   const [draft, setDraft] = useState(q);
   const recent = useLibrary((s) => s.searches);
   const genres = useGenres();
-  usePageTitle(q ? `“${q}”` : 'Search');
+  usePageTitle(q ? `“${q}”` : t("Search"));
 
   useEffect(() => setDraft(q), [q]);
 
@@ -112,7 +113,7 @@ export default function Search() {
 
   return (
     <div>
-      <PageHeader title="Search" />
+      <PageHeader title={t("Search")} />
       <form role="search" onSubmit={submit} className="sticky top-0 z-header bg-bg/90 px-4 pb-3 pt-1 backdrop-blur">
         <div className="relative">
           <SearchIcon size={20} aria-hidden className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-2" />
@@ -121,8 +122,8 @@ export default function Search() {
             name="q"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            aria-label="Search songs, artists and playlists"
-            placeholder="Songs, artists, playlists"
+            aria-label={t("Search songs, artists and playlists")}
+            placeholder={t("Songs, artists, playlists")}
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
@@ -131,14 +132,14 @@ export default function Search() {
             className="h-12 w-full rounded-full bg-surface-2 pl-12 pr-12 text-[16px] placeholder:text-ink-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 [&::-webkit-search-cancel-button]:hidden"
           />
           {draft && (
-            <button type="button" aria-label="Clear search" onClick={() => { setDraft(''); go(''); }} className="absolute right-0 top-0 grid size-12 place-items-center text-ink-2 hover:text-ink-0">
+            <button type="button" aria-label={t("Clear search")} onClick={() => { setDraft(''); go(''); }} className="absolute right-0 top-0 grid size-12 place-items-center text-ink-2 hover:text-ink-0">
               <X size={20} aria-hidden />
             </button>
           )}
         </div>
         {q && (
           <div className="mt-3 overflow-x-auto">
-            <Segmented label="Result type" options={KINDS} value={kind} onChange={(next) => go(q, next)} />
+            <Segmented label={t("Result type")} options={KINDS} value={kind} onChange={(next) => go(q, next)} />
           </div>
         )}
       </form>
@@ -151,11 +152,9 @@ export default function Search() {
             <section className="px-4 pb-2" aria-labelledby="recent-title">
               <div className="flex items-center justify-between">
                 <h2 id="recent-title" className="text-[16px] font-bold">
-                  Recent searches
-                </h2>
+                  {t("Recent searches")}</h2>
                 <button type="button" onClick={() => useLibrary.getState().clearSearches()} className="min-h-11 rounded-full px-3 text-[13px] font-semibold text-ink-1 hover:text-ink-0">
-                  Clear
-                </button>
+                  {t("Clear")}</button>
               </div>
               <ul className="flex flex-wrap gap-2">
                 {recent.slice(0, 8).map((term) => (
@@ -171,8 +170,7 @@ export default function Search() {
           )}
           <section className="mt-5 px-4" aria-labelledby="browse-title">
             <h2 id="browse-title" className="mb-3 text-[20px] font-bold tracking-tight">
-              Browse all
-            </h2>
+              {t("Browse all")}</h2>
             {genres.isPending ? (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                 {Array.from({ length: 8 }, (_, i) => (

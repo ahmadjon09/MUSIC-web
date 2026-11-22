@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n';
 import { Copy, Share2 } from 'lucide-react';
 import { playlistPath, trackPath, artistPath } from '../../lib/nav';
 import { toast } from '../../stores/toast';
@@ -33,15 +34,15 @@ export default function ShareModal({ args }: ModalContentProps) {
   const { track } = useKnownTrack(type === 'track' ? id : undefined);
   const path = type === 'playlist' ? playlistPath(id) : type === 'artist' ? artistPath({ id }) : trackPath({ id });
   const url = `${window.location.origin}${path}`;
-  const text = track ? `${track.title} — ${track.artist.username}` : 'Listen on Auralis';
+  const text = track ? `${track.title} — ${track.artist.username}` : t("Listen on Auralis");
   const canShare = typeof navigator.share === 'function';
 
   return (
     <>
-      <ModalHeader title="Share" onClose={close} />
+      <ModalHeader title={t("Share")} onClose={close} />
       <ModalBody>
         {track && <TrackSummary track={track} />}
-        <div className="selectable mb-4 break-all rounded-lg bg-surface-2 px-4 py-3 text-[14px] text-ink-1" aria-label="Link">
+        <div className="selectable mb-4 break-all rounded-lg bg-surface-2 px-4 py-3 text-[14px] text-ink-1" aria-label={t("Link")}>
           {url}
         </div>
         <div className="flex flex-col gap-3">
@@ -58,21 +59,19 @@ export default function ShareModal({ args }: ModalContentProps) {
                 }
               }}
             >
-              Share…
-            </Button>
+              {t("Share…")}</Button>
           )}
           <Button
             variant={canShare ? 'secondary' : 'primary'}
             icon={<Copy size={20} aria-hidden />}
             onClick={async () => {
               if (await copyText(url)) {
-                toast.success('Link copied');
+                toast.success(t("Link copied"));
                 close();
-              } else toast.error("Couldn't copy the link. Select it above instead.");
+              } else toast.error(t("Couldn't copy the link. Select it above instead."));
             }}
           >
-            Copy link
-          </Button>
+            {t("Copy link")}</Button>
         </div>
       </ModalBody>
     </>

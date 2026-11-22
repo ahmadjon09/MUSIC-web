@@ -23,6 +23,9 @@ describe('what may be cached', () => {
       '/api/v1/auth/register',
       '/api/v1/auth/logout',
       '/api/v1/me',
+      '/api/v1/admin/dashboard',
+      '/api/v1/admin/users',
+      '/api/v1/admin/audit',
       '/api/v1/me/events',
       '/api/v1/me/sync',
     ]) {

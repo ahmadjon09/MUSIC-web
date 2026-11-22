@@ -1,4 +1,6 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { takeOpener } from './focus';
+import { t } from '../lib/i18n';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { IconButton } from '../ui/Button';
@@ -8,6 +10,7 @@ import { cn } from '../lib/cn';
 export type Presentation = 'sheet' | 'dialog' | 'fullscreen' | 'overlay';
 
 export interface ModalRouteProps {
+  focusToken?: string;
   /** Spoken name of the dialog for screen readers. */
   label: string;
   presentation: Presentation;
@@ -39,7 +42,8 @@ export interface ModalRouteProps {
  *    all three go through `onClose`, which walks browser history back one entry.
  *  - The on-screen keyboard lifts it instead of covering its inputs.
  */
-export function ModalRoute({ label, presentation, size = 'auto', depth, isTop, covered, closing, dismissible = true, onClose, children }: ModalRouteProps) {
+export function ModalRoute({ focusToken, label, presentation, size = 'auto', depth, isTop, covered, closing, dismissible = true, onClose, children }: ModalRouteProps) {
+  const [opener] = useState(() => focusToken ? takeOpener(focusToken) : undefined);
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const wide = useIsWide();
@@ -51,14 +55,14 @@ export function ModalRoute({ label, presentation, size = 'auto', depth, isTop, c
     if (closing) return;
     return lockScroll();
   }, [closing]);
-  useFocusTrap(panel, isTop && !closing);
+  useFocusTrap(panel, isTop && !closing, opener);
   useDragDismiss(panel, root, {
-    enabled: isTop && !closing && ((presentation === 'sheet' && !wide) || presentation === 'fullscreen'),
+    enabled: dismissible && isTop && !closing && ((presentation === 'sheet' && !wide) || presentation === 'fullscreen'),
     onDismiss: onClose,
   });
 
   useEffect(() => {
-    if (!isTop || closing) return;
+    if (!isTop || closing || !dismissible) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
@@ -66,9 +70,9 @@ export function ModalRoute({ label, presentation, size = 'auto', depth, isTop, c
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [isTop, closing, onClose]);
+  }, [isTop, closing, dismissible, onClose]);
 
-  const style = { zIndex: (presentation === 'fullscreen' ? 80 : 70) + depth, '--kb': `${keyboard}px` } as CSSProperties;
+  const style = { zIndex: 100 + depth * 2, '--kb': `${keyboard}px` } as CSSProperties;
 
   return createPortal(
     <div
@@ -110,7 +114,7 @@ export function ModalHeader({ title, onClose, leading, trailing, drag = false, c
       {leading}
       <h2 className="min-w-0 flex-1 truncate px-2 text-[17px] font-semibold">{title}</h2>
       {trailing}
-      <IconButton label="Close" onClick={onClose} data-autofocus={undefined}>
+      <IconButton label={t("Close")} onClick={onClose} data-autofocus={undefined}>
         <X size={22} aria-hidden />
       </IconButton>
     </header>

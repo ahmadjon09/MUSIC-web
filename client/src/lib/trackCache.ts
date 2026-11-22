@@ -12,7 +12,9 @@ const LIMIT = 600;
 const seen = new Map<string, Track>();
 
 export function rememberTracks(tracks: readonly Track[]): void {
-  for (const track of tracks) {
+  for (let track of tracks) {
+    const previous = seen.get(track.id);
+    if (previous) track = { ...track, artwork: { ...previous.artwork, ...Object.fromEntries(Object.entries(track.artwork ?? {}).filter(([, value]) => Boolean(value))) } };
     seen.delete(track.id); // re-insert so it counts as recent
     seen.set(track.id, track);
   }

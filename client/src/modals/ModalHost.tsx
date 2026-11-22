@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { type ModalEntry } from './codec';
 import { ModalRoute } from './ModalRoute';
@@ -22,11 +23,18 @@ interface Item {
  */
 export function useLeaving(stack: readonly ModalEntry[]): Item[] {
   const [items, setItems] = useState<Item[]>([]);
+  const sequence = useRef(0);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
 
   useEffect(() => {
     setItems((previous) => {
-      const live: Item[] = stack.map((entry, depth) => ({ key: `${depth}:${entry.token}`, entry, depth, closing: false }));
+      let floor = -1;
+      const live: Item[] = stack.map((entry) => {
+        let depth = previous.find((item) => item.key === entry.token && !item.closing)?.depth ?? ++sequence.current;
+        if (depth <= floor) depth = ++sequence.current;
+        floor = depth;
+        return { key: entry.token, entry, depth, closing: false };
+      });
       const keys = new Set(live.map((item) => item.key));
       const leaving = previous.filter((item) => !keys.has(item.key)).map((item) => ({ ...item, closing: true }));
       if (leaving.some((item) => !previous.find((p) => p.key === item.key && p.closing))) {
@@ -61,7 +69,8 @@ export function ModalHost() {
         return (
           <ModalRoute
             key={item.key}
-            label={def.label}
+            focusToken={item.key}
+            label={t(def.label)}
             presentation={def.presentation}
             size={def.size}
             dismissible={def.dismissible}

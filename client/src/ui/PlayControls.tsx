@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { Pause, Play, Shuffle } from 'lucide-react';
 import type { Track } from '../lib/types';
 import { usePlayer } from '../stores/player';
@@ -24,7 +25,7 @@ export function PlayControls({ tracks, label, href, disabled }: { tracks: readon
           else player.playQueue([...tracks], 0, { label, href });
         }}
       >
-        {sameContext && isPlaying ? 'Pause' : sameContext ? 'Resume' : 'Play'}
+        {sameContext && isPlaying ? t("Pause") : sameContext ? t("Resume") : t("Play")}
       </Button>
       <Button
         variant="secondary"
@@ -36,8 +37,7 @@ export function PlayControls({ tracks, label, href, disabled }: { tracks: readon
           player.playQueue([...tracks], Math.floor(Math.random() * tracks.length), { label, href });
         }}
       >
-        Shuffle
-      </Button>
+        {t("Shuffle")}</Button>
     </div>
   );
 }

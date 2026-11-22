@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n';
 import { ArrowLeft, Clock, Search, X } from 'lucide-react';
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { useSuggestions } from '../../data/queries';
@@ -42,9 +43,9 @@ export default function SearchModal() {
 
   const items = useMemo<Item[]>(() => {
     if (!q) return recent.slice(0, 8).map((term) => ({ id: `r:${term}`, label: term, icon: 'recent' as const, go: () => search(term) }));
-    const out: Item[] = [{ id: 'q', label: `Search for “${q}”`, icon: 'search', go: () => search(q) }];
+    const out: Item[] = [{ id: 'q', label: t("Search for “{v0}”", { v0: q }), icon: 'search', go: () => search(q) }];
     for (const artist of suggestions.data?.artists.slice(0, 3) ?? []) {
-      out.push({ id: `a:${artist.id}`, label: artist.username, hint: 'Artist', icon: 'artist', go: () => goTo(artistPath(artist)), seed: artist.id, track: { medium: artist.avatar_url, small: artist.avatar_url } });
+      out.push({ id: `a:${artist.id}`, label: artist.username, hint: t("Artist"), icon: 'artist', go: () => goTo(artistPath(artist)), seed: artist.id, track: { medium: artist.avatar_url, small: artist.avatar_url } });
     }
     for (const track of suggestions.data?.tracks.slice(0, 6) ?? []) {
       out.push({ id: `t:${track.id}`, label: track.title, hint: track.artist.username, icon: 'track', go: () => goTo(trackPath(track)), seed: track.id, track: track.artwork });
@@ -69,7 +70,7 @@ export default function SearchModal() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-14 flex-none items-center gap-1 px-2 pt-[var(--sat)] md:pt-0">
-        <IconButton label="Close search" onClick={close}>
+        <IconButton label={t("Close search")} onClick={close}>
           <ArrowLeft size={24} aria-hidden />
         </IconButton>
         <div className="relative min-w-0 flex-1">
@@ -80,8 +81,8 @@ export default function SearchModal() {
             aria-expanded={items.length > 0}
             aria-controls="quick-results"
             aria-activedescendant={active >= 0 && items[active] ? `qs-${items[active]!.id}` : undefined}
-            aria-label="Search songs, artists and playlists"
-            placeholder="Songs, artists, playlists"
+            aria-label={t("Search songs, artists and playlists")}
+            placeholder={t("Songs, artists, playlists")}
             autoComplete="off"
             autoCorrect="off"
             autoCapitalize="none"
@@ -98,7 +99,7 @@ export default function SearchModal() {
             className="h-11 w-full rounded-full bg-surface-2 pl-10 pr-10 text-[16px] placeholder:text-ink-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 [&::-webkit-search-cancel-button]:hidden"
           />
           {text && (
-            <button type="button" aria-label="Clear" onClick={() => { setText(''); setActive(-1); }} className="absolute right-0 top-0 grid size-11 place-items-center text-ink-2 hover:text-ink-0">
+            <button type="button" aria-label={t("Clear")} onClick={() => { setText(''); setActive(-1); }} className="absolute right-0 top-0 grid size-11 place-items-center text-ink-2 hover:text-ink-0">
               <X size={18} aria-hidden />
             </button>
           )}
@@ -108,14 +109,13 @@ export default function SearchModal() {
       <div className="scroller min-h-0 flex-1 px-2 pb-[calc(var(--sab)+12px)]" data-scroll>
         {!q && recent.length > 0 && (
           <div className="flex items-center justify-between px-3 pb-1 pt-3">
-            <h2 className="text-[13px] font-semibold uppercase tracking-[0.1em] text-ink-2">Recent searches</h2>
+            <h2 className="text-[13px] font-semibold uppercase tracking-[0.1em] text-ink-2">{t("Recent searches")}</h2>
             <button type="button" onClick={() => useLibrary.getState().clearSearches()} className="min-h-11 rounded-full px-3 text-[13px] font-semibold text-ink-1 hover:text-ink-0">
-              Clear
-            </button>
+              {t("Clear")}</button>
           </div>
         )}
-        {!q && recent.length === 0 && <p className="px-4 py-10 text-center text-[15px] leading-relaxed text-ink-2">Search for a song, an artist or a mood.</p>}
-        <ul id="quick-results" role="listbox" aria-label="Suggestions">
+        {!q && recent.length === 0 && <p className="px-4 py-10 text-center text-[15px] leading-relaxed text-ink-2">{t("Search for a song, an artist or a mood.")}</p>}
+        <ul id="quick-results" role="listbox" aria-label={t("Suggestions")}>
           {items.map((item, i) => (
             <li key={item.id} role="presentation">
               <button
@@ -142,7 +142,7 @@ export default function SearchModal() {
         </ul>
         {q && suggestions.isFetching && (
           <div className="grid place-items-center py-4">
-            <Spinner size={20} label="Searching" />
+            <Spinner size={20} label={t("Searching")} />
           </div>
         )}
       </div>

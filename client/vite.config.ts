@@ -58,7 +58,7 @@ export default defineConfig(({ mode }) => {
                   {
                     // Covers never change under the same address and cost the API a wake-up.
                     urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/art/'),
-                    handler: 'CacheFirst',
+                    handler: 'StaleWhileRevalidate',
                     options: {
                       cacheName: 'auralis-art-v1',
                       expiration: { maxEntries: 500, maxAgeSeconds: 30 * 24 * 3600 },

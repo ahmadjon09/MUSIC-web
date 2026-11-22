@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { CloudOff, Music2, RefreshCw, TriangleAlert, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { TROUBLE_COPY, troubleOf, type Trouble } from '../lib/query';
@@ -31,11 +32,10 @@ export function ErrorState({ error, onRetry, compact = false }: { error: unknown
     return (
       <div role="alert" className="flex items-center gap-3 rounded-lg bg-surface-2 px-4 py-3 text-[14px]">
         <Icon size={20} className="shrink-0 text-ink-2" aria-hidden />
-        <span className="min-w-0 flex-1 text-ink-1">{copy.title}. {copy.body}</span>
+        <span className="min-w-0 flex-1 text-ink-1">{t(copy.title)}. {t(copy.body)}</span>
         {onRetry && (
           <Button variant="ghost" onClick={onRetry} className="px-3">
-            Retry
-          </Button>
+            {t("Retry")}</Button>
         )}
       </div>
     );
@@ -44,13 +44,12 @@ export function ErrorState({ error, onRetry, compact = false }: { error: unknown
     <div role="alert">
       <EmptyState
         icon={Icon}
-        title={copy.title}
-        body={copy.body}
+        title={t(copy.title)}
+        body={t(copy.body)}
         action={
           onRetry && trouble !== 'missing' ? (
             <Button variant="secondary" onClick={onRetry} icon={<RefreshCw size={18} aria-hidden />}>
-              Try again
-            </Button>
+              {t("Try again")}</Button>
           ) : undefined
         }
       />

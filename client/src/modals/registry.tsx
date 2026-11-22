@@ -27,6 +27,8 @@ interface Def {
 }
 
 const DEFS: Record<ModalKind, Def> = {
+  language: { label: 'Choose language', presentation: 'dialog', load: () => import('./content/LanguageModal') },
+  consent: { label: 'Terms and privacy', presentation: 'dialog', dismissible: false, load: () => import('./content/ConsentModal') },
   player: { label: 'Now playing', presentation: 'fullscreen', load: () => import('./content/PlayerModal') },
   queue: { label: 'Play queue', presentation: 'sheet', size: 'tall', load: () => import('./content/QueueModal') },
   lyrics: { label: 'Lyrics', presentation: 'fullscreen', load: () => import('./content/LyricsModal') },

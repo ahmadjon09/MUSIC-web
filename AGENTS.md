@@ -3,8 +3,8 @@
 ## Layout and commands
 
 * `client/` — a Vite + React 19 single-page app (React Router, TanStack Query and Virtual,
-  zustand, Tailwind 4). Cloudflare serves it as static files; a small Worker handles only
-  `/api/*`. `npm ci`, `npm run dev`, `npm run typecheck`, `npm test`, `npm run build`,
+  zustand, Tailwind 4). Cloudflare serves it as static files; a small Worker handles
+  `/api/*` and public page metadata. `npm ci`, `npm run dev`, `npm run typecheck`, `npm test`, `npm run build`,
   `npm run build:cf`, `npm run check:cf`. How it is put together: `docs/CLIENT.md`.
 * `client/e2e/` — the real-browser suites, in their own package so a deploy never
   downloads a browser: `cd client/e2e && npm ci && cd .. && npm run build && node e2e/run.mjs [suite]`.
@@ -41,11 +41,14 @@ run blind on files that contain tool names.
 4. **The browser's library is what is on screen; an account mirrors it.** Likes,
    playlists, history and searches live in `localStorage`, so they are instant and work
    offline. An anonymous visitor's activity never reaches the server. A signed-in
-   listener's likes, plays and searches go through the outbox; signing in merges both ways
-   as a union and signing out empties the outbox. Playlists stay on the device.
+   listener's events go through the event outbox; playlists, likes, history, searches,
+   interests and preferences also use versioned account documents. Signing in merges
+   anonymous activity, while switching accounts isolates the previous device library.
+   Device-only clearing must never become cloud tombstones. See `docs/UPGRADE.md`.
 5. **Every overlay is history.** A modal, sheet, the full-screen player, the queue, a menu,
-   the search overlay is a value in the address (`?modal=…`) rendered by `ModalRoute`,
-   never component state. A new kind goes in three places (`codec.ts`, `modals/content/`,
+   the search overlay is a value in the address rendered by `ModalRoute`, never component
+   state. The independent player uses `?player=open`; one standard overlay uses `?modal=…`.
+   A new kind goes in three places (`codec.ts`, `modals/content/`,
    `registry.tsx`), and `client/e2e/back-button.test.mjs` fails until it is tested.
 6. **The product names nothing behind it.** No catalogue, lyrics, artwork or fingerprint
    service, address or exception text may reach the UI, source, comments, docs, metadata,

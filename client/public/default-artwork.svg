@@ -1,44 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="100%" height="100%" role="img" aria-label="Default Artwork">
-  <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#26221c"/>
-      <stop offset="50%" stop-color="#171513"/>
-      <stop offset="100%" stop-color="#0e0d0c"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#e8a33d" stop-opacity="0.25"/>
-      <stop offset="60%" stop-color="#e8a33d" stop-opacity="0.05"/>
-      <stop offset="100%" stop-color="#e8a33d" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#f7c873"/>
-      <stop offset="100%" stop-color="#e8a33d"/>
-    </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000" flood-opacity="0.5"/>
-    </filter>
-  </defs>
-
-  <!-- Background -->
-  <rect width="400" height="400" fill="url(#bg)"/>
-
-  <!-- Subtle ambient glow -->
-  <circle cx="200" cy="200" r="160" fill="url(#glow)"/>
-
-  <!-- Vinyl grooves (decorative concentric circles) -->
-  <circle cx="200" cy="200" r="140" fill="none" stroke="#ffffff" stroke-opacity="0.03" stroke-width="2"/>
-  <circle cx="200" cy="200" r="115" fill="none" stroke="#ffffff" stroke-opacity="0.04" stroke-width="1.5"/>
-  <circle cx="200" cy="200" r="90" fill="none" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1.5"/>
-
-  <!-- Center emblem plate -->
-  <circle cx="200" cy="200" r="64" fill="#1c1916" stroke="#ffffff" stroke-opacity="0.08" stroke-width="2" filter="url(#shadow)"/>
-
-  <!-- Soundwave / Music icon in center -->
-  <g fill="none" stroke="url(#gold)" stroke-width="6" stroke-linecap="round">
-    <path d="M164 195v10"/>
-    <path d="M182 178v44"/>
-    <path d="M200 162v76"/>
-    <path d="M218 182v36"/>
-    <path d="M236 195v10"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">
+<defs><radialGradient id="b"><stop stop-color="#282722"/><stop offset="1" stop-color="#0d1015"/></radialGradient><linearGradient id="a" x2="0" y2="1"><stop stop-color="#f7db9c"/><stop offset="1" stop-color="#8c7248"/></linearGradient></defs>
+<rect width="600" height="600" fill="url(#b)"/>
+<g fill="none" stroke="#eed8a6"><circle cx="300" cy="300" r="218" opacity=".05"/><circle cx="300" cy="300" r="175" opacity=".08"/><circle cx="300" cy="300" r="128" opacity=".12"/></g>
+<g stroke="url(#a)" stroke-width="10" stroke-linecap="round"><path d="M228 287v26m24-58v90m24-120v150m24-180v210m24-180v150m24-120v90m24-58v26"/></g>
+<circle cx="300" cy="300" r="258" fill="none" stroke="#fff" opacity=".03"/>
 </svg>

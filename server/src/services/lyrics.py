@@ -137,7 +137,7 @@ class LyricsService:
         for frame in tags.getall("SYLT"):
             lines = self._parse_sylt(frame)
             if lines:
-                return {"type": "synced", "lines": lines, "source": "id3:sylt", "plain": "\n".join(l["text"] for l in lines), "instrumental": False}
+                return {"type": "synced", "lines": lines, "source": "id3:sylt", "plain": "\n".join(line["text"] for line in lines), "instrumental": False}
 
         for frame in tags.getall("USLT"):
             text = (frame.text or "").strip()

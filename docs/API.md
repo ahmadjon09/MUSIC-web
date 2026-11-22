@@ -118,3 +118,38 @@ comes back with its data instead of an empty database.
 
 States: `ok | degraded | down | unknown`. Day state `s`: `none | ok | degraded | down`.
 Components: `api`, `search`, `playback`, `discovery`, `artwork`, `accounts`.
+
+
+## Account documents, feeds and public shares
+
+These endpoints are additive. Existing authentication and event-library endpoints retain their contracts. Account routes require the usual account token and return `private, no-store`.
+
+| Endpoint | Shape |
+| --- | --- |
+| `POST /auth/register-v2` | `{email, password, display_name, terms_accepted: true}`; returns the existing authentication envelope |
+| `GET /me/state?version=N` | Object keyed by document key, each `{value, revision}`. Optional `version` is the sum of known revisions; returns `{}` if unchanged |
+| `PATCH /me/state` | `{changes: {"playlist:ID": {value, revision}}}`; returns current document state, including conflicting keys. Null values are deletion tombstones |
+| `GET /me/feed` | `{items, next_cursor, generated_at}` from the durable twelve-hour recommendation feed |
+| `POST /me/feed/refresh` | Same shape; explicitly schedules and waits for a refresh |
+| `GET /seo/track/{id}` | Public `{title, artist, cover_id, duration_ms}` |
+| `GET /seo/playlist/{id}` | Public catalogue playlist `{title, artist, cover_id}`; not a device playlist |
+| `GET /seo/sitemap` | Recent public track paths and modification times |
+| `GET /og.png?kind=track&id=ID` | Branded 1200×630 PNG; kinds: `site`, `track`, `playlist` |
+
+Document keys use `playlist`, `track`, `preference`, `interest`, `like`, `history` or `search` prefixes. Updates use optimistic revisions: new keys start at revision zero; stale revisions do not overwrite stored values. Limits are 300 keys per patch, 600 KB per value, 2 MB per patch and 12,000 stored keys per account.
+
+Status snapshots add `restarts` (epoch-second start times), and daily status rows may carry `synthetic: true`. Migration 5 removes old synthetic rows; new status data contains actual measurements only. See [upgrade behavior](UPGRADE.md) for migration and lifecycle details.
+
+
+## Operator API
+
+All routes require an account token with the `admin` role, are origin-gated and return `private, no-store`. No operator role can be assigned during registration.
+
+| Endpoint | Shape |
+| --- | --- |
+| `GET /admin/dashboard` | Current process uptime, user/session counts, measured telemetry samples, services, incidents and restarts |
+| `GET /admin/users?q=&offset=0&limit=30` | `{items, total}`; searches literal name/email, maximum limit 100 |
+| `POST /admin/users/{id}/action` | `{action, reason}`; action is `ban`, `unban`, `promote`, `demote` or `revoke-sessions`; ban requires a reason |
+| `GET /admin/audit` | Most recent 100 operator actions |
+
+The account envelope adds `role: user|admin`. Ban, demotion and session-revocation operations invalidate existing account tokens immediately. The server checks current authority again inside the write transaction and rejects self-modification. Initial operator access is granted with `python -m src.manage_admin EMAIL` on the API host, not a public bootstrap endpoint.

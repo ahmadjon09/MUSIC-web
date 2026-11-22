@@ -158,6 +158,15 @@ class StatusStore:
             self._streaks[row["component"]] = {"bad": 99, "good": 0, "open": row["id"]}
         self._loaded = True
 
+    async def bootstrap(self) -> None:
+        """Record actual starts and remove the retired illustrative baseline."""
+        now = int(self._clock())
+        def tx(conn):
+            conn.execute("DELETE FROM status_daily WHERE synthetic=1")
+            conn.execute("INSERT INTO server_restart(started_at) VALUES (?)", (now,))
+        await self.db.write(tx)
+        self.forget()
+
     async def record(
         self, component: str, state: str, latency_ms: float, code: str = "", *, at: float | None = None
     ) -> None:
@@ -250,7 +259,10 @@ class StatusStore:
 
     @staticmethod
     def _bump_day(conn: sqlite3.Connection, component: str, day: str, state: str, ms: int) -> None:
-        row = conn.execute("SELECT hist FROM status_daily WHERE component = ? AND day = ?", (component, day)).fetchone()
+        row = conn.execute("SELECT hist, synthetic FROM status_daily WHERE component = ? AND day = ?", (component, day)).fetchone()
+        if row is not None and row["synthetic"]:
+            conn.execute("DELETE FROM status_daily WHERE component=? AND day=?", (component, day))
+            row = None
         hist = json.loads(row["hist"]) if row else [0] * (len(LATENCY_BUCKETS_MS) + 1)
         if len(hist) != len(LATENCY_BUCKETS_MS) + 1:
             hist = [0] * (len(LATENCY_BUCKETS_MS) + 1)
@@ -321,6 +333,7 @@ class StatusStore:
             return daily, raw, incidents
 
         daily, raw, incidents = await self.db.read(read)
+        restarts = await self.db.read(lambda c: c.execute("SELECT started_at FROM server_restart ORDER BY id DESC LIMIT 100").fetchall())
         by_key = {(row["component"], row["day"]): row for row in daily}
         series: dict[str, list[sqlite3.Row]] = {}
         for row in raw:
@@ -337,11 +350,13 @@ class StatusStore:
                 if row is None:
                     day_cells.append({"d": day, "u": None, "s": "none", "ms": None, "p95": None})
                     continue
-                checks += row["checks"]
-                down += row["down"]
+                if not row["synthetic"]:
+                    checks += row["checks"]
+                    down += row["down"]
                 hist = json.loads(row["hist"])
                 day_cells.append({
                     "d": day,
+                    "synthetic": bool(row["synthetic"]),
                     "u": uptime_percent(row["checks"], row["down"]),
                     "s": judge_day(row["checks"], row["degraded"], row["down"]),
                     "ms": round(row["sum_ms"] / row["checks"]) if row["checks"] else None,
@@ -376,6 +391,8 @@ class StatusStore:
         return {
             "generated_at": int(now),
             "retention_days": self.retention_days,
+            "restarts": [row["started_at"] for row in restarts],
+            "history_note": "Generated baseline is illustrative; uptime totals include measured samples only.",
             "overall": {
                 "state": worst if any(c["state"] != "unknown" for c in components) else "unknown",
                 "message": message,

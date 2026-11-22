@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n';
 import { ChevronDown, Ellipsis, Gauge, ListMusic, ListPlus, Mic2, Share2 } from 'lucide-react';
 import { Link } from 'react-router';
 import { artistPath } from '../../lib/nav';
@@ -15,7 +16,7 @@ import { useModals } from '../useModals';
 
 function Seek({ title }: { title: string }) {
   const { position, duration, buffered } = usePosition();
-  return <Scrubber value={position} max={duration} buffered={buffered} onSeek={seekTo} label={`Seek in ${title}`} />;
+  return <Scrubber value={position} max={duration} buffered={buffered} onSeek={seekTo} label={t("Seek in {v0}", { v0: title })} />;
 }
 
 /**
@@ -35,7 +36,7 @@ export default function PlayerModal() {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <Header onClose={close} origin="" onMore={null} />
-        <EmptyState title="Nothing playing" body="Pick a song and it will show up here." />
+        <EmptyState title={t("Nothing playing")} body={t("Pick a song and it will show up here.")} />
       </div>
     );
   }
@@ -52,7 +53,7 @@ export default function PlayerModal() {
 
       <div className="relative flex min-h-0 flex-1 flex-col gap-4 px-6 pb-[calc(var(--sab)+16px)] pl-[calc(1.5rem+var(--sal))] pr-[calc(1.5rem+var(--sar))] md:flex-row md:items-center md:gap-10 md:px-10 short:flex-row short:items-center short:gap-6">
         <div data-drag-handle className="grid min-h-0 flex-1 touch-none place-items-center md:flex-[1.1] short:flex-1" style={{ touchAction: 'none' }}>
-          <button type="button" onClick={() => open('image', track.id)} aria-label="View cover full size" className="aspect-square max-h-full w-full max-w-[min(100%,460px)] overflow-hidden rounded-xl shadow-3">
+          <button type="button" onClick={() => open('image', track.id)} aria-label={t("View cover full size")} className="aspect-square max-h-full w-full max-w-[min(100%,460px)] overflow-hidden rounded-xl shadow-3">
             <Artwork art={track.artwork} seed={track.id} priority sizes="(min-width: 768px) 460px, 86vw" className="size-full rounded-xl" />
           </button>
         </div>
@@ -85,25 +86,25 @@ export default function PlayerModal() {
           <Transport size="lg" />
 
           <div className="mt-1 flex items-center justify-between">
-            <IconButton label={`Playback speed, ${rate}×`} onClick={() => open('speed')} className={rate !== 1 ? 'text-accent-text' : ''}>
+            <IconButton label={t("Playback speed, {v0}×", { v0: rate })} onClick={() => open('speed')} className={rate !== 1 ? 'text-accent-text' : ''}>
               <Gauge size={22} aria-hidden />
             </IconButton>
-            <IconButton label="Lyrics" onClick={() => open('lyrics')}>
+            <IconButton label={t("Lyrics")} onClick={() => open('lyrics')}>
               <Mic2 size={22} aria-hidden />
             </IconButton>
-            <IconButton label="Add to a playlist" onClick={() => open('add', track.id)}>
+            <IconButton label={t("Add to a playlist")} onClick={() => open('add', track.id)}>
               <ListPlus size={22} aria-hidden />
             </IconButton>
-            <IconButton label="Share" onClick={() => open('share', track.id)}>
+            <IconButton label={t("Share")} onClick={() => open('share', track.id)}>
               <Share2 size={22} aria-hidden />
             </IconButton>
-            <IconButton label="Queue" onClick={() => open('queue')}>
+            <IconButton label={t("Queue")} onClick={() => open('queue')}>
               <ListMusic size={22} aria-hidden />
             </IconButton>
           </div>
           {(extending || autoplay) && (
             <p className="text-center text-[12px] text-ink-2" aria-live="polite">
-              {extending ? 'Finding more music like this…' : 'Autoplay is on: the music keeps going.'}
+              {extending ? t("Finding more music like this…") : t("Autoplay is on: the music keeps going.")}
             </p>
           )}
         </div>
@@ -119,15 +120,15 @@ function Header({ onClose, origin, onMore }: { onClose: () => void; origin: stri
       className="relative flex min-h-14 shrink-0 touch-none items-center gap-1 px-2 pt-[var(--sat)] pl-[calc(0.5rem+var(--sal))] pr-[calc(0.5rem+var(--sar))]"
       style={{ touchAction: 'none' }}
     >
-      <IconButton label="Collapse player" onClick={onClose}>
+      <IconButton label={t("Collapse player")} onClick={onClose}>
         <ChevronDown size={28} aria-hidden />
       </IconButton>
       <div className="min-w-0 flex-1 text-center">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-2">Playing from</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-2">{t("Playing from")}</p>
         <p className="truncate text-[13px] font-semibold">{origin || 'Auralis'}</p>
       </div>
       {onMore ? (
-        <IconButton label="More options" onClick={onMore}>
+        <IconButton label={t("More options")} onClick={onMore}>
           <Ellipsis size={24} aria-hidden />
         </IconButton>
       ) : (

@@ -36,7 +36,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import json
 import logging
 import sqlite3
 import time
@@ -50,10 +49,10 @@ from .mirror_schema import SCHEMA, SCHEMA_VERSION, split
 
 log = logging.getLogger("auralis.mirror")
 
-KINDS = frozenset({"user", "tokens", "likes", "plays", "searches", "photo", "delete", "status"})
+KINDS = frozenset({"user", "tokens", "likes", "plays", "searches", "photo", "documents", "delete", "status"})
 #: Kinds whose key is an account id, so a queue row can be validated (and counted per
 #: account) without guessing from a string that might be ``record``.
-ACCOUNT_KINDS = frozenset({"user", "tokens", "likes", "plays", "searches", "photo", "delete"})
+ACCOUNT_KINDS = frozenset({"user", "tokens", "likes", "plays", "searches", "photo", "documents", "delete"})
 #: Raw probes are a rolling 48 hours; older ones are not worth a round trip.
 PROBE_WINDOW_SECONDS = 48 * 3600
 #: How many jobs one drain takes. A backlog is worked off over several intervals.
@@ -185,6 +184,10 @@ class Mirror:
                 Statement("DELETE FROM acct_play WHERE user_id = ?", (key,)),
                 Statement("DELETE FROM acct_search WHERE user_id = ?", (key,)),
                 Statement("DELETE FROM acct_photo WHERE user_id = ?", (key,)),
+                Statement("DELETE FROM acct_document WHERE user_id = ?", (key,)),
+                Statement("DELETE FROM acct_access WHERE user_id = ?", (key,)),
+                Statement("DELETE FROM acct_consent WHERE user_id = ?", (key,)),
+                Statement("DELETE FROM acct_feed WHERE user_id = ?", (key,)),
             ])
         reader = {
             "user": self._user_statements,
@@ -194,6 +197,7 @@ class Mirror:
             "searches": self._search_statements,
             "photo": self._photo_statements,
             "status": self._status_statements,
+            "documents": self._document_statements,
         }.get(kind)
         if reader is None:
             raise ValueError(f"unknown mirror job {kind!r}")
@@ -242,7 +246,7 @@ class Mirror:
     def _token_statements(self, user_id: str) -> Snapshot:
         now = int(self._clock())
         return Snapshot(self.db.read_sync(
-            lambda conn: self._tokens(conn, user_id, now=now) + [Statement("SELECT 1")]
+            lambda conn: [Statement("DELETE FROM acct_token WHERE user_id = ?", (user_id,))] + self._tokens(conn, user_id, now=now) + [Statement("SELECT 1")]
         ))
 
     def _like_statements(self, user_id: str) -> Snapshot:
@@ -315,6 +319,27 @@ class Mirror:
             (user_id, row["digest"], int(row["uploaded_at"] or now), payload),
         ), Statement("SELECT 1")])
 
+    def _document_statements(self, user_id: str) -> Snapshot:
+        statements = []
+        specs = [
+            ("account_access", "acct_access", "user_id,role,banned,reason,updated_at", "user_id", "updated_at"),
+            ("account_document", "acct_document", "user_id,key,value,revision,updated_at", "user_id,key", "revision"),
+            ("account_consent", "acct_consent", "user_id,version,accepted_at", "user_id", "accepted_at"),
+            ("recommendation_feed", "acct_feed", "user_id,items,generated_at", "user_id", "generated_at"),
+        ]
+        for local, remote, columns, conflict, version in specs:
+            rows = self.db.read_sync(lambda c: c.execute(f"SELECT {columns} FROM {local} WHERE user_id=?", (user_id,)).fetchall())
+            names = columns.split(",")
+            assignments = ",".join(f"{name}=excluded.{name}" for name in names if name not in conflict.split(","))
+            statements.extend(Statement(
+                f"INSERT INTO {remote}({columns}) VALUES ({','.join('?' for _ in names)}) "
+                f"ON CONFLICT({conflict}) DO UPDATE SET {assignments} WHERE excluded.{version}>={remote}.{version}",
+                tuple(row[name] for name in names),
+            ) for row in rows)
+        audit = self.db.read_sync(lambda c: c.execute("SELECT id,actor_id,target_id,action,reason,at FROM admin_audit WHERE target_id=?", (user_id,)).fetchall())
+        statements.extend(Statement("INSERT INTO acct_audit(id,actor_id,target_id,action,reason,at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING", tuple(row)) for row in audit)
+        return Snapshot(statements or [Statement("SELECT 1")])
+
     def _status_statements(self, _key: str = "record") -> Snapshot:
         """The status record, in one go: 24 hours of raw samples plus every rollup."""
         def read(conn: sqlite3.Connection) -> list[Statement]:
@@ -330,9 +355,11 @@ class Mirror:
                 "latency_ms = excluded.latency_ms, code = excluded.code",
                 (r["component"], int(r["at"]), r["state"], int(r["latency_ms"]), r["code"]),
             ) for r in probes)
+            restarts = conn.execute("SELECT DISTINCT started_at FROM server_restart WHERE started_at>=?", (int(self._clock()) - 95 * 86400,)).fetchall()
+            statements.extend(Statement("INSERT INTO status_restart(started_at) VALUES (?) ON CONFLICT(started_at) DO NOTHING", (r["started_at"],)) for r in restarts)
             daily = _rows(conn.execute(
                 "SELECT component, day, checks, ok, degraded, down, sum_ms, max_ms, hist FROM status_daily "
-                "WHERE day >= date('now', '-95 days')"
+                "WHERE day >= date('now', '-95 days') AND synthetic = 0"
             ))
             statements.extend(Statement(
                 "INSERT INTO status_daily(component, day, checks, ok, degraded, down, sum_ms, max_ms, hist) "
@@ -507,6 +534,25 @@ class Mirror:
                  if _has_user(c, str(r["user_id"]))],
             ).rowcount)
             counts["photo_bytes"] = await self._adopt_photos(photos)
+        for local, remote, columns, conflict in [
+            ("account_access", "acct_access", "user_id,role,banned,reason,updated_at", "user_id"),
+            ("account_document", "acct_document", "user_id,key,value,revision,updated_at", "user_id,key"),
+            ("account_consent", "acct_consent", "user_id,version,accepted_at", "user_id"),
+            ("recommendation_feed", "acct_feed", "user_id,items,generated_at", "user_id"),
+        ]:
+            rows = await self.client.query(f"SELECT {columns} FROM {remote}")
+            if rows:
+                names = columns.split(",")
+                counts[local] = self.db.write_sync(lambda c: c.executemany(
+                    f"INSERT INTO {local}({columns}) VALUES ({','.join('?' for _ in names)}) ON CONFLICT({conflict}) DO NOTHING",
+                    [tuple(row[name] for name in names) for row in rows if _has_user(c, str(row["user_id"]))],
+                ).rowcount)
+        audit = await self.client.query("SELECT id,actor_id,target_id,action,reason,at FROM acct_audit")
+        if audit:
+            counts["audit"] = self.db.write_sync(lambda c: c.executemany(
+                "INSERT INTO admin_audit(id,actor_id,target_id,action,reason,at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                [(row["id"], row["actor_id"], row["target_id"], row["action"], row["reason"], row["at"]) for row in audit],
+            ).rowcount)
         probes = await self.client.query(
             "SELECT component, at, state, latency_ms, code FROM status_probe WHERE at >= ?",
             (int(self._clock()) - PROBE_WINDOW_SECONDS,),
@@ -531,6 +577,12 @@ class Mirror:
                 [(r["component"], r["day"], int(r["checks"]), int(r["ok"]), int(r["degraded"]), int(r["down"]),
                   int(r["sum_ms"]), int(r["max_ms"]), r["hist"]) for r in daily],
             ).rowcount)
+        restarts = await self.client.query("SELECT started_at FROM status_restart")
+        if restarts:
+            counts["restarts"] = self.db.write_sync(lambda c: sum(c.execute(
+                "INSERT INTO server_restart(started_at) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM server_restart WHERE started_at=?)",
+                (int(row["started_at"]), int(row["started_at"])),
+            ).rowcount for row in restarts))
         incidents = await self.client.query(
             "SELECT id, component, started_at, resolved_at, severity, title FROM status_incident"
         )

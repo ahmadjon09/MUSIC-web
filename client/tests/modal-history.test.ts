@@ -37,13 +37,13 @@ const key = () => `k${(n += 1)}`;
 
 describe('landing on a modal link', () => {
   it('puts the page underneath and the modals on top, so Back closes them one by one', () => {
-    const h = new FakeHistory('/library?tab=likes&modal=player&modal=queue');
+    const h = new FakeHistory('/library?tab=likes&player=open&modal=queue');
     expect(structureModalHistory(h, split(h.entries[0]!.url), key)).toBe('synthesized');
-    expect(h.urls()).toEqual(['/library?tab=likes', '/library?tab=likes&modal=player', '/library?tab=likes&modal=player&modal=queue']);
+    expect(h.urls()).toEqual(['/library?tab=likes', '/library?tab=likes&player=open', '/library?tab=likes&player=open&modal=queue']);
     expect(h.index).toBe(2);
     // Back closes the queue, then the player. A third Back would leave the app, as it should.
     h.back();
-    expect(h.urls()[h.index]).toBe('/library?tab=likes&modal=player');
+    expect(h.urls()[h.index]).toBe('/library?tab=likes&player=open');
     h.back();
     expect(h.urls()[h.index]).toBe('/library?tab=likes');
   });
@@ -56,8 +56,8 @@ describe('landing on a modal link', () => {
   });
 
   it('keeps the router bookkeeping consistent: idx counts up from the landing entry', () => {
-    const h = new FakeHistory('/a?modal=queue&modal=player', { usr: null, key: 'landing', idx: 4 });
-    structureModalHistory(h, split('/a?modal=queue&modal=player'), key);
+    const h = new FakeHistory('/a?modal=queue&player=open', { usr: null, key: 'landing', idx: 4 });
+    structureModalHistory(h, split('/a?modal=queue&player=open'), key);
     expect(h.entries.map((e) => (e.state as { idx: number }).idx)).toEqual([4, 5, 6]);
     expect((h.entries[0]!.state as { key: string }).key).toBe('landing');
   });
@@ -94,8 +94,8 @@ describe('landing on a modal link', () => {
   });
 
   it('never creates a loop: running it twice on the result changes nothing', () => {
-    const h = new FakeHistory('/library?modal=player');
-    structureModalHistory(h, split('/library?modal=player'), key);
+    const h = new FakeHistory('/library?player=open');
+    structureModalHistory(h, split('/library?player=open'), key);
     const before = h.urls();
     const top = split(h.entries[h.index]!.url);
     expect(structureModalHistory(h, top, key)).toBe('none');
