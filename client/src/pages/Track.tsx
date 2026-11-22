@@ -1,3 +1,5 @@
+import { useTrackMetadata } from '../lib/seo';
+import { t } from '../lib/i18n';
 import { ListPlus, Mic2, Share2 } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router';
@@ -24,17 +26,18 @@ export default function TrackPage() {
   const id = idFromParam(useParams().id);
   const trackQuery = useTrack(id);
   const track = trackQuery.data;
+  useTrackMetadata(track);
   const related = useRelated(id);
   const { open } = useModals();
   const isCurrent = usePlayer((s) => s.queue[s.index]?.id === id);
   const isPlaying = usePlayer((s) => s.isPlaying);
   const relatedTracks = useMemo(() => flattenTracks(related.data), [related.data]);
-  usePageTitle(track ? `${track.title} — ${track.artist.username}` : 'Track');
+  usePageTitle(track ? `${track.title} — ${track.artist.username}` : t("Track"));
 
   if (trackQuery.isError && !track) {
     return (
       <div>
-        <DetailBar title="Track" />
+        <DetailBar title={t("Track")} />
         <ErrorState error={trackQuery.error} onRetry={() => void trackQuery.refetch()} />
       </div>
     );
@@ -54,17 +57,17 @@ export default function TrackPage() {
 
   const genreSlug = genreSlugFor(track.genre);
   const backdrop = ownImage(track.artwork.small) ?? ownImage(track.artwork.medium) ?? generateArtworkDataUrl(track.id);
-  const facts: [string, string][] = [['Length', formatDuration(track.duration_ms)]];
-  if (track.album) facts.push(['Album', track.album]);
-  if (track.genre) facts.push(['Genre', track.genre]);
-  if (track.playback_count > 0) facts.push(['Plays', formatCount(track.playback_count)]);
-  if (track.likes_count > 0) facts.push(['Likes', formatCount(track.likes_count)]);
+  const facts: [string, string][] = [[t("Length"), formatDuration(track.duration_ms)]];
+  if (track.album) facts.push([t("Album"), track.album]);
+  if (track.genre) facts.push([t("Genre"), track.genre]);
+  if (track.playback_count > 0) facts.push([t("Plays"), formatCount(track.playback_count)]);
+  if (track.likes_count > 0) facts.push([t("Likes"), formatCount(track.likes_count)]);
 
   const play = () => {
     const player = usePlayer.getState();
     if (isCurrent) return player.toggle();
     // What plays is what the page shows: this track, then the related list as far as it has loaded.
-    player.playQueue([track, ...relatedTracks.filter((t) => t.id !== track.id)], 0, { label: `${track.title}: more like this`, href: trackPath(track) });
+    player.playQueue([track, ...relatedTracks.filter((t) => t.id !== track.id)], 0, { label: t("More like {v0}", { v0: track.title }), href: trackPath(track) });
   };
 
   return (
@@ -76,9 +79,9 @@ export default function TrackPage() {
         <div className="relative">
           <DetailBar title={track.title} />
           <div className="px-4 pb-2 pt-1 md:flex md:items-end md:gap-6 md:px-6">
-            <Artwork art={track.artwork} seed={track.id} priority alt={`${track.title} cover`} sizes="(min-width: 768px) 240px, 280px" className="mx-auto w-full max-w-[280px] shrink-0 shadow-3 md:mx-0 md:max-w-[240px]" />
+            <Artwork art={track.artwork} seed={track.id} priority alt={t("Cover: {title}", { title: track.title })} sizes="(min-width: 768px) 240px, 280px" className="mx-auto w-full max-w-[280px] shrink-0 shadow-3 md:mx-0 md:max-w-[240px]" />
             <div className="mt-5 min-w-0 md:mt-0">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">Song</p>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{t("Song")}</p>
               <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-tight md:text-[40px]">{track.title}</h1>
               <Link to={artistPath(track.artist)} className="mt-1 inline-flex min-h-11 items-center gap-2 text-[16px] font-semibold hover:underline">
                 <Artwork art={{ small: track.artist.avatar_url, medium: track.artist.avatar_url }} seed={`artist-${track.artist.id}`} round sizes="28px" className="size-7" />
@@ -86,7 +89,7 @@ export default function TrackPage() {
               </Link>
               <p className="text-[13.5px] text-ink-1">
                 {formatDuration(track.duration_ms)}
-                {track.playback_count > 0 && ` · ${formatCount(track.playback_count)} plays`}
+                {track.playback_count > 0 && ` · ${t("{count} plays", { count: formatCount(track.playback_count) })}`}
                 {genreSlug && (
                   <>
                     {' · '}
@@ -103,21 +106,21 @@ export default function TrackPage() {
 
       <div className="flex flex-wrap items-center gap-2 px-4 pb-1 pt-3 md:px-6">
         <Button variant="primary" disabled={!track.playable} onClick={play} icon={isCurrent && isPlaying ? <Pause size={20} fill="currentColor" aria-hidden /> : <Play size={20} fill="currentColor" aria-hidden />}>
-          {isCurrent && isPlaying ? 'Pause' : isCurrent ? 'Resume' : 'Play'}
+          {isCurrent && isPlaying ? t("Pause") : isCurrent ? t("Resume") : t("Play")}
         </Button>
         <LikeButton track={track} size={26} />
-        <IconButton label="Add to a playlist" onClick={() => open('add', track.id)}>
+        <IconButton label={t("Add to a playlist")} onClick={() => open('add', track.id)}>
           <ListPlus size={24} aria-hidden />
         </IconButton>
         {isCurrent && (
-          <IconButton label="Lyrics" onClick={() => open('lyrics')}>
+          <IconButton label={t("Lyrics")} onClick={() => open('lyrics')}>
             <Mic2 size={24} aria-hidden />
           </IconButton>
         )}
-        <IconButton label="Share" onClick={() => open('share', track.id)}>
+        <IconButton label={t("Share")} onClick={() => open('share', track.id)}>
           <Share2 size={24} aria-hidden />
         </IconButton>
-        <IconButton label="More options" onClick={() => open('track', track.id)}>
+        <IconButton label={t("More options")} onClick={() => open('track', track.id)}>
           <Ellipsis size={24} aria-hidden />
         </IconButton>
       </div>
@@ -150,15 +153,14 @@ export default function TrackPage() {
 
       <section className="mt-8" aria-labelledby="related-title">
         <h2 id="related-title" className="px-4 pb-1 text-[20px] font-bold tracking-tight md:px-6">
-          More like this
-        </h2>
-        <p className="px-4 pb-2 text-[13px] text-ink-2 md:px-6">It keeps going: scroll and more music like this loads.</p>
+          {t("More like this")}</h2>
+        <p className="px-4 pb-2 text-[13px] text-ink-2 md:px-6">{t("It keeps going: scroll and more music like this loads.")}</p>
         <TrackQueryList
           query={related}
-          label={`${track.title}: more like this`}
+          label={t("More like {v0}", { v0: track.title })}
           href={trackPath(track)}
-          empty={{ title: 'No similar tracks yet', body: 'We could not find music like this right now.' }}
-          footer={<p className="px-4 py-6 text-center text-[13px] text-ink-2">You&apos;ve reached the end of what we found.</p>}
+          empty={{ title: t("No similar tracks yet"), body: t("We could not find music like this right now.") }}
+          footer={<p className="px-4 py-6 text-center text-[13px] text-ink-2">{t("You've reached the end of what we found.")}</p>}
         />
       </section>
     </div>

@@ -23,6 +23,8 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
         except Exception:
+            metrics.incr("http_requests")
+            metrics.incr("http_errors")
             elapsed_ms = (time.perf_counter() - started) * 1000
             log.exception(
                 "request failed",
@@ -35,6 +37,10 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             )
             raise
         elapsed_ms = (time.perf_counter() - started) * 1000
+        metrics.incr("http_requests")
+        if response.status_code >= 500:
+            metrics.incr("http_errors")
+        metrics.observe("http_all", elapsed_ms / 1000)
         response.headers["X-Request-Id"] = request_id
         response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.1f}"
         if request.url.path.startswith("/api/"):

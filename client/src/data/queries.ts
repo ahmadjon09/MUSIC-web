@@ -10,6 +10,7 @@
  * at once and refreshes behind it. That is also what makes "Back" feel instant.
  */
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
+import { useAccount } from '../stores/account';
 import { api } from '../lib/api';
 import { listeningSnapshot, LISTENING_TTL } from '../lib/listening-cache';
 import { rememberTracks, knownTrack } from '../lib/trackCache';
@@ -98,13 +99,13 @@ export const useGenreTracks = (slug: string) =>
   useCursorQuery<TrackList>(qk.genre(slug), (cursor) => api.genre(slug, PAGE, cursor));
 
 export const useSearchTracks = (q: string) =>
-  useCursorQuery<TrackList>(qk.search('tracks', q), (cursor, signal) => api.searchTracks(q, cursor, PAGE, signal), { enabled: q.length > 0 });
+  useCursorQuery<TrackList>(qk.search('tracks', q), (cursor, signal) => api.searchTracks(q, cursor, PAGE, signal), { enabled: q.trim().length > 0, staleTime: 300_000 });
 
 export const useSearchArtists = (q: string) =>
-  useCursorQuery<ArtistList>(qk.search('artists', q), (cursor) => api.searchArtists(q, cursor, PAGE), { enabled: q.length > 0 });
+  useCursorQuery<ArtistList>(qk.search('artists', q), (cursor) => api.searchArtists(q, cursor, PAGE), { enabled: q.trim().length > 0, staleTime: 300_000 });
 
 export const useSearchPlaylists = (q: string) =>
-  useCursorQuery<PlaylistList>(qk.search('playlists', q), (cursor) => api.searchPlaylists(q, cursor, PAGE), { enabled: q.length > 0 });
+  useCursorQuery<PlaylistList>(qk.search('playlists', q), (cursor) => api.searchPlaylists(q, cursor, PAGE), { enabled: q.trim().length > 0, staleTime: 300_000 });
 
 /** A track by id. Whatever a list already loaded is used at once; the page refreshes it behind. */
 export function useTrack(id: string, enabled = true) {
@@ -192,19 +193,20 @@ export interface PickSignals {
 }
 
 /**
- * "Picked for you". The shelf is a snapshot kept for eight hours so it does not
+ * "Picked for you". The shelf is a snapshot kept for twelve hours so it does not
  * reshuffle on every visit (a refresh button asks for a new one), and a failed
  * refresh keeps the previous picks. Signing in or out clears it, because for a signed-in
  * listener the picks also draw on what the account has stored.
  */
 export function usePicks(signals: PickSignals, enabled: boolean) {
+  const owner = useAccount((s) => s.user?.id ?? 'guest');
   return useQuery({
-    queryKey: qk.picks,
+    queryKey: [...qk.picks, owner],
     enabled,
     staleTime: LISTENING_TTL,
     queryFn: () =>
-      listeningSnapshot('auralis.picks.v1', async () => {
-        const page = await api.recommendations({ ...signals, limit: 18 });
+      listeningSnapshot(`auralis.picks.v1.${owner}`,  async () => {
+        const page = useAccount.getState().user ? await api.feed() : await api.recommendations({ ...signals, limit: 18 });
         rememberTracks(page.items);
         return page.items.slice(0, 12);
       }),

@@ -2,9 +2,9 @@
  * The Auralis edge Worker.
  *
  * The web app is a static single-page build that Cloudflare serves straight from
- * its asset layer: no Worker runs for pages, scripts, icons or the service worker,
- * so they cost no CPU time and no subrequests. This Worker is only invoked for
- * `/api/*` (see `run_worker_first` in wrangler.jsonc), where it does three jobs:
+ * its asset layer. Scripts, icons and the service worker bypass this Worker.
+ * Public share pages, robots and the sitemap also run here to receive metadata.
+ * API requests (see `run_worker_first` in wrangler.jsonc) have three jobs:
  *
  *  1. Forward the call to the API origin. The browser only ever talks to its own
  *     origin, so there is no CORS, no second host to trust and no address to leak.
@@ -24,6 +24,7 @@
  * the client maps those to friendly states and never shows them verbatim.
  */
 
+import { seoResponse } from './seo';
 import { cacheControl, cacheKey, cacheRule, storable, NO_STORE } from './cache-policy';
 
 export interface Env {
@@ -54,6 +55,7 @@ const FORWARD_REQUEST = new Set([
   'user-agent',
   'x-auth-token',
   'x-session-token',
+  'x-device-id',
   'origin',
 ]);
 
@@ -217,6 +219,8 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return handleApi(request, env, ctx);
+    const seo = await seoResponse(request, env);
+    if (seo) return seo;
     // Not an API call. In production assets never reach us; this is the safety net
     // for a routing change, and it still gets the single-page fallback.
     if (env.ASSETS) return env.ASSETS.fetch(request);

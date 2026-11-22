@@ -61,16 +61,16 @@ describe('parsing one modal value', () => {
 
 describe('the modal stack in a query string', () => {
   it('reads stacked modals bottom first, and ignores other parameters', () => {
-    const stack = parseModals(`?tab=likes&modal=player&modal=track.${TRACK}&q=lofi`);
+    const stack = parseModals(`?tab=likes&player=open&modal=track.${TRACK}&q=lofi`);
     expect(stack.map((m) => m.token)).toEqual(['player', `track.${TRACK}`]);
   });
 
   it('drops invalid values and keeps the valid ones around them', () => {
-    expect(parseModals('?modal=bogus&modal=queue&modal=track&modal=lyrics').map((m) => m.token)).toEqual(['queue', 'lyrics']);
+    expect(parseModals('?modal=bogus&modal=queue&modal=track&modal=lyrics').map((m) => m.token)).toEqual(['lyrics']);
   });
 
   it('refuses a link that tries to stack the screen deeper than any real flow', () => {
-    const search = '?' + Array.from({ length: 20 }, () => 'modal=queue&modal=player').join('&');
+    const search = '?' + Array.from({ length: 20 }, () => 'modal=queue&player=open').join('&');
     expect(parseModals(search).length).toBeLessThanOrEqual(MAX_DEPTH);
   });
 
@@ -97,13 +97,13 @@ describe('the modal stack in a query string', () => {
   });
 
   it('strips every modal and returns an empty string when nothing else is left', () => {
-    expect(stripModals('?modal=player&modal=queue')).toBe('');
-    expect(stripModals('?x=1&modal=player')).toBe('?x=1');
+    expect(stripModals('?player=open&modal=queue')).toBe('');
+    expect(stripModals('?x=1&player=open')).toBe('?x=1');
   });
 
   it('round-trips through withModals', () => {
-    const entries = parseModals(`?modal=player&modal=add.${TRACK}`);
-    expect(withModals('?x=1', entries)).toBe(`?x=1&modal=player&modal=add.${TRACK}`);
+    const entries = parseModals(`?player=open&modal=add.${TRACK}`);
+    expect(withModals('?x=1', entries)).toBe(`?x=1&player=open&modal=add.${TRACK}`);
   });
 });
 

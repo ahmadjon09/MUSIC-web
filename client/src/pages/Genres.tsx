@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { useGenres } from '../data/queries';
 import { GenreTile } from '../ui/Cards';
 import { PageHeader, usePageTitle } from '../ui/Page';
@@ -5,11 +6,11 @@ import { ErrorState } from '../ui/States';
 import { Skeleton } from '../ui/Spinner';
 
 export default function Genres() {
-  usePageTitle('Genres');
+  usePageTitle(t("Genres"));
   const genres = useGenres();
   return (
     <div>
-      <PageHeader title="Genres" sub="Pick a sound and keep going" />
+      <PageHeader title={t("Genres")} sub={t("Pick a sound and keep going")} />
       <div className="px-4">
         {genres.isPending ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">

@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { useRef, type KeyboardEvent } from 'react';
 import { cn } from '../lib/cn';
 
@@ -43,7 +44,7 @@ export function Segmented<T extends string>({ options, value, onChange, label }:
               active ? 'bg-accent text-accent-ink' : 'text-ink-1 hover:text-ink-0',
             )}
           >
-            {option.label}
+            {t(option.label)}
             {option.count !== undefined && option.count > 0 && <span className={cn('ml-1.5 tabular-nums', active ? 'opacity-80' : 'text-ink-2')}>{option.count}</span>}
           </button>
         );

@@ -1,3 +1,7 @@
+import { t } from '../lib/i18n';
+import { useAccount } from '../stores/account';
+import { CONSENT_KEY, guestAccepted } from '../lib/consent';
+import { useLocale } from '../lib/i18n';
 import { Suspense, useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { MiniPlayer } from '../player/MiniPlayer';
@@ -40,7 +44,7 @@ function useKeyboardOpen(): boolean {
 
 function PageFallback() {
   return (
-    <div aria-busy className="px-4 pt-6" role="status" aria-label="Loading">
+    <div aria-busy className="px-4 pt-6" role="status" aria-label={t("Loading")}>
       <Skeleton className="h-8 w-40" />
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
         {Array.from({ length: 6 }, (_, i) => (
@@ -61,20 +65,32 @@ function PageFallback() {
  * sheet are untouched by moving around.
  */
 export function Shell() {
+  const language = useLocale((s) => s.language);
+  return <ShellContent key={language} />;
+}
+
+function ShellContent() {
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const playerOn = usePlayer((state) => state.queue.length > 0);
   const keyboard = useKeyboardOpen();
   const { pathname } = useLocation();
   // The page behind a modal is inert. Derived from the address, so it lifts in the very
   // commit that closes the modal: focus can then return to the control that opened it.
-  const modalOpen = useModals().stack.length > 0;
+  const modals = useModals();
+  const modalOpen = modals.stack.length > 0;
+  const user = useAccount((s) => s.user);
+  useEffect(() => {
+    document.documentElement.lang = useLocale.getState().language;
+    let accepted = guestAccepted();
+    try { accepted ||= Boolean(sessionStorage.getItem(CONSENT_KEY)); } catch { /* Storage blocked. */ }
+    if (!user && !accepted && !/^\/(terms|privacy|about|dmca)/.test(pathname) && !modalOpen) modals.open('consent');
+  }, [user, pathname, modalOpen, modals]);
 
   return (
     <ScrollerContext.Provider value={scroller}>
       <div id="app" inert={modalOpen || undefined} className="app bg-bg text-ink-0" data-player={playerOn ? 'on' : 'off'} data-keyboard={keyboard ? 'open' : 'closed'}>
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[110] focus:rounded-lg focus:bg-accent focus:px-4 focus:py-3 focus:font-semibold focus:text-accent-ink">
-          Skip to content
-        </a>
+          {t("Skip to content")}</a>
         <SideNav />
         <div className="relative flex min-h-0 min-w-0 flex-col [grid-area:main]">
           <OfflineBanner />

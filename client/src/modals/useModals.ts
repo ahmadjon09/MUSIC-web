@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { makeToken, parseModals, parseToken, pushModal, withModals, type ModalEntry, type ModalKind } from './codec';
+import { rememberOpener } from './focus';
 import { FLAG, modalDepthOf } from './history';
 
 /** How long to wait for the browser to finish walking back before pushing the next page. */
@@ -72,7 +73,10 @@ export function useModals(): Modals {
       const token = makeToken(kind, ...args);
       if (!parseToken(token)) return; // never push something the app would then ignore
       if (stack[stack.length - 1]?.token === token) return;
-      navigate(at(pushModal(location.search, token)), { state: { [FLAG]: stack.length + 1 }, preventScrollReset: true });
+      rememberOpener(token);
+      const search = pushModal(location.search, token);
+      const nextDepth = parseModals(search).length;
+      navigate(at(search), { replace: nextDepth <= stack.length, state: { [FLAG]: nextDepth }, preventScrollReset: true });
     },
     [at, location.search, navigate, stack],
   );
@@ -96,13 +100,18 @@ export function useModals(): Modals {
       if (steps <= 0 || pending.current === stack.length) return;
       pending.current = stack.length;
       if (modalDepthOf(window.history.state) > 0) {
-        window.history.go(-steps);
+        const desired = withModals(location.search, stack.slice(0, Math.max(0, depth)));
+        popThen(steps, () => {
+          if (window.location.pathname === location.pathname && window.location.search !== desired) {
+            navigate(at(desired), { replace: true, state: { [FLAG]: Math.max(0, depth) }, preventScrollReset: true });
+          }
+        });
       } else {
         // No entry beneath this one (should not happen once history is structured): replace instead.
         navigate(at(withModals(location.search, stack.slice(0, Math.max(0, depth)))), { replace: true, preventScrollReset: true });
       }
     },
-    [at, location.search, navigate, stack],
+    [at, location.pathname, location.search, navigate, stack],
   );
 
   const close = useCallback(() => closeTo(stack.length - 1), [closeTo, stack.length]);

@@ -35,8 +35,8 @@ def _bytes(seed: str) -> list[int]:
     return [int(padded[i : i + 2], 16) for i in range(0, 64, 2)]
 
 
-def _hsl(h: float, s: float, l: float) -> str:
-    return f"hsl({h % 360:.0f} {s:.0f}% {l:.0f}%)"
+def _hsl(h: float, s: float, lightness: float) -> str:
+    return f"hsl({h % 360:.0f} {s:.0f}% {lightness:.0f}%)"
 
 
 def _bars(b: list[int]) -> str:

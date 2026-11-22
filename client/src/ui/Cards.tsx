@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { Link } from 'react-router';
 import { cn } from '../lib/cn';
 import { formatCount } from '../lib/format';
@@ -14,7 +15,7 @@ export function ArtistCard({ artist, className }: { artist: Artist; className?: 
         <span className="truncate">{artist.username}</span>
       </span>
       <span className="truncate text-[12.5px] text-ink-2">
-        {artist.followers_count > 0 ? `${formatCount(artist.followers_count)} followers` : 'Artist'}
+        {artist.followers_count > 0 ? t("{count} followers", { count: formatCount(artist.followers_count) }) : t("Artist")}
       </span>
     </Link>
   );
@@ -29,7 +30,7 @@ export function PlaylistCard({ playlist, className }: { playlist: Playlist; clas
         <span className="line-clamp-2">{playlist.title}</span>
       </span>
       <span className="block truncate text-[13px] text-ink-1">
-        {playlist.artist.username} · {playlist.track_count} {playlist.track_count === 1 ? 'track' : 'tracks'}
+        {playlist.artist.username} · {t("{count} tracks", { count: playlist.track_count })}
       </span>
     </Link>
   );
@@ -52,7 +53,7 @@ export function GenreTile({ genre, className, to }: { genre: Genre; className?: 
       style={{ backgroundImage: `linear-gradient(135deg, ${start}, ${end})` }}
     >
       <span aria-hidden className="absolute -right-5 -top-5 size-20 rounded-full bg-white/10" />
-      <span className="relative text-[18px] font-bold leading-tight">{genre.name}</span>
+      <span className="relative text-[18px] font-bold leading-tight">{t(genre.name)}</span>
     </Link>
   );
 }

@@ -57,6 +57,7 @@ DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
     "http://localhost:4173",
     "http://127.0.0.1:4173",
     "https://auralis-client.maxmudov8883.workers.dev",
+    "https://auralis.vebox.uz",
     "https://ahmadjon09-fd33d.hf.space",
 )
 

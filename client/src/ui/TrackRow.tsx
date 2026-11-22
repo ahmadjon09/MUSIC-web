@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { Ellipsis } from 'lucide-react';
 import { memo } from 'react';
 import { cn } from '../lib/cn';
@@ -74,7 +75,7 @@ export const TrackRow = memo(function TrackRow({ track, onPlay, rank, trailing }
       {trailing ?? (
         <>
           <LikeButton track={track} />
-          <IconButton label={`More options for ${track.title}`} onClick={() => open('track', track.id)}>
+          <IconButton label={t("More options for {v0}", { v0: track.title })} onClick={() => open('track', track.id)}>
             <Ellipsis size={22} aria-hidden />
           </IconButton>
         </>

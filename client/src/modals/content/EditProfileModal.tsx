@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n';
 import { Check, ImagePlus, RefreshCw, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import {
@@ -52,16 +53,14 @@ export default function EditProfileModal(_props: ModalContentProps) {
   if (!user) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <ModalHeader title="Edit profile" onClose={close} />
+        <ModalHeader title={t("Edit profile")} onClose={close} />
         <div className="px-5 pb-6 pt-2 text-center">
-          <p className="text-[15px] text-ink-1">Sign in to edit your display name and avatar.</p>
+          <p className="text-[15px] text-ink-1">{t("Sign in to edit your display name and avatar.")}</p>
           <div className="mt-5 flex gap-3">
             <Button variant="secondary" className="flex-1" onClick={close}>
-              Close
-            </Button>
+              {t("Close")}</Button>
             <Button variant="primary" className="flex-1" onClick={() => replaceTop('auth', 'login')}>
-              Sign in
-            </Button>
+              {t("Sign in")}</Button>
           </div>
         </div>
       </div>
@@ -94,7 +93,7 @@ export default function EditProfileModal(_props: ModalContentProps) {
       file: picked,
       commit: async (crop) => {
         await useAccount.getState().uploadPhoto(picked, crop);
-        toast.success('Photo updated');
+        toast.success(t("Photo updated"));
         close();
       },
     });
@@ -106,9 +105,9 @@ export default function EditProfileModal(_props: ModalContentProps) {
     setProblem(null);
     try {
       await useAccount.getState().deletePhoto();
-      toast.success('Back to the generated avatar');
+      toast.success(t("Back to the generated avatar"));
     } catch (error) {
-      const failure = error instanceof AccountFormError ? error : new AccountFormError("We couldn't remove the photo right now. Try again in a moment.");
+      const failure = error instanceof AccountFormError ? error : new AccountFormError(t("We couldn't remove the photo right now. Try again in a moment."));
       setProblem({ field: 'photo', message: failure.message });
     } finally {
       setRemovingPhoto(false);
@@ -125,7 +124,7 @@ export default function EditProfileModal(_props: ModalContentProps) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!validName) {
-      setProblem({ field: 'display_name', message: `Enter a display name of 1 to ${MAX_DISPLAY_NAME} characters.` });
+      setProblem({ field: 'display_name', message: t("Enter a display name of 1 to {v0} characters.", { v0: MAX_DISPLAY_NAME }) });
       return;
     }
     if (!hasChanges) {
@@ -139,10 +138,10 @@ export default function EditProfileModal(_props: ModalContentProps) {
       if (nameChanged) patch.display_name = clean;
       if (seedChanged && selectedSeed) patch.avatar_seed = selectedSeed;
       await useAccount.getState().updateProfile(patch);
-      toast.success('Profile updated');
+      toast.success(t("Profile updated"));
       close();
     } catch (error) {
-      const failure = error instanceof AccountFormError ? error : new AccountFormError("We couldn't update your profile right now. Try again in a moment.");
+      const failure = error instanceof AccountFormError ? error : new AccountFormError(t("We couldn't update your profile right now. Try again in a moment."));
       const field = failure.field === 'display_name' || failure.field === 'avatar_seed' ? failure.field : undefined;
       setProblem({ field, message: failure.message });
     } finally {
@@ -152,7 +151,7 @@ export default function EditProfileModal(_props: ModalContentProps) {
 
   return (
     <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
-      <ModalHeader title="Edit profile" onClose={close} />
+      <ModalHeader title={t("Edit profile")} onClose={close} />
       <ModalBody className="px-5 pb-5 pt-1">
         <div className="flex items-center gap-4 rounded-xl bg-surface-2 p-3.5">
           <Avatar size={64} src={previewUrl} name={previewName} className="shadow-2" />
@@ -164,21 +163,20 @@ export default function EditProfileModal(_props: ModalContentProps) {
 
         <div className="mt-4">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[14px] font-medium text-ink-1">Avatar</span>
+            <span className="text-[14px] font-medium text-ink-1">{t("Avatar")}</span>
             <button
               type="button"
               onClick={shuffleChoices}
               className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-surface-2 px-3 text-[13px] font-semibold text-ink-1 transition-colors hover:bg-surface-3 hover:text-ink-0 active:scale-95"
             >
               <RefreshCw size={14} aria-hidden />
-              Shuffle
-            </button>
+              {t("Shuffle")}</button>
           </div>
-          <div className="flex items-center gap-2.5 overflow-x-auto py-1" role="group" aria-label="Avatar choices">
+          <div className="flex items-center gap-2.5 overflow-x-auto py-1" role="group" aria-label={t("Avatar choices")}>
             {currentSeed && (
               <button
                 type="button"
-                aria-label="Keep current avatar"
+                aria-label={t("Keep current avatar")}
                 aria-pressed={!seedChanged}
                 onClick={() => {
                   setSelectedSeed(null);
@@ -203,7 +201,7 @@ export default function EditProfileModal(_props: ModalContentProps) {
                 <button
                   key={seed}
                   type="button"
-                  aria-label={`Avatar option ${idx + 1}`}
+                  aria-label={t("Avatar option {v0}", { v0: idx + 1 })}
                   aria-pressed={active}
                   onClick={() => {
                     setSelectedSeed(seed);
@@ -232,7 +230,7 @@ export default function EditProfileModal(_props: ModalContentProps) {
         </div>
 
         <div className="mt-4">
-          <span className="mb-2 block text-[14px] font-medium text-ink-1">Your photo</span>
+          <span className="mb-2 block text-[14px] font-medium text-ink-1">{t("Your photo")}</span>
           <div className="flex gap-2">
             <Button
               type="button"
@@ -241,7 +239,7 @@ export default function EditProfileModal(_props: ModalContentProps) {
               onClick={() => photoInput.current?.click()}
               icon={<ImagePlus size={18} aria-hidden />}
             >
-              {hasPhoto ? 'Replace photo' : 'Upload a photo'}
+              {hasPhoto ? t("Replace photo") : t("Upload a photo")}
             </Button>
             {hasPhoto && (
               <Button
@@ -249,18 +247,18 @@ export default function EditProfileModal(_props: ModalContentProps) {
                 variant="ghost"
                 onClick={() => void removePhoto()}
                 loading={removingPhoto}
-                aria-label="Remove photo"
+                aria-label={t("Remove photo")}
                 className="shrink-0 px-4 text-danger"
               >
                 <Trash2 size={18} aria-hidden />
-                <span aria-hidden>Remove</span>
+                <span aria-hidden>{t("Remove")}</span>
               </Button>
             )}
           </div>
           <p className="mt-1.5 text-[13px] leading-snug text-ink-2">
             {hasPhoto
-              ? 'Your photo is shown instead of the generated avatar. Pick a new one to reframe it.'
-              : 'JPEG, PNG or WebP. You can move and zoom it before it is saved.'}
+              ? t("Your photo is shown instead of the generated avatar. Pick a new one to reframe it.")
+              : t("JPEG, PNG or WebP. You can move and zoom it before it is saved.")}
           </p>
           {problem?.field === 'photo' && (
             <p role="alert" className="mt-1.5 text-[13px] leading-snug text-danger">
@@ -271,19 +269,19 @@ export default function EditProfileModal(_props: ModalContentProps) {
 
         <Field
           className="mt-4"
-          label="Display name"
+          label={t("Display name")}
           type="text"
           autoComplete="name"
           enterKeyHint="done"
           maxLength={MAX_DISPLAY_NAME}
-          placeholder="Your name"
+          placeholder={t("Your name")}
           value={name}
           onChange={(event) => {
             setName(event.target.value);
             if (problem?.field === 'display_name') setProblem(null);
           }}
           error={problem?.field === 'display_name' ? problem.message : null}
-          hint={`${clean.length}/${MAX_DISPLAY_NAME} characters`}
+          hint={t("{count}/{max} characters", { count: clean.length, max: MAX_DISPLAY_NAME })}
           data-autofocus
         />
 
@@ -306,11 +304,9 @@ export default function EditProfileModal(_props: ModalContentProps) {
 
         <div className="mt-5 flex gap-3">
           <Button type="button" variant="secondary" className="flex-1" onClick={close} disabled={saving}>
-            Cancel
-          </Button>
+            {t("Cancel")}</Button>
           <Button type="submit" variant="primary" className="flex-1" disabled={!hasChanges || !validName} loading={saving}>
-            Save changes
-          </Button>
+            {t("Save changes")}</Button>
         </div>
       </ModalBody>
     </form>

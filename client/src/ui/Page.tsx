@@ -1,10 +1,32 @@
 import { useEffect, type ReactNode } from 'react';
+import { t } from '../lib/i18n';
 import { cn } from '../lib/cn';
 
 /** The browser tab / task switcher title: what screen this is. */
 export function usePageTitle(title: string): void {
   useEffect(() => {
-    document.title = title ? `${title} · Auralis` : 'Auralis — music, everywhere';
+    const fullTitle = title ? `${title} · Auralis` : t('Auralis — music, everywhere');
+    document.title = fullTitle;
+    const canonical = `${location.origin}${location.pathname}`;
+    const ensureMeta = (key: string, value: string, property = false) => {
+      const attr = property ? 'property' : 'name';
+      const element = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`) ?? document.head.appendChild(document.createElement('meta'));
+      element.setAttribute(attr, key); element.content = value;
+    };
+    const description = t('Listen on Auralis') + (title ? ` · ${title}` : '');
+    ensureMeta('description', description);
+    ensureMeta('og:title', fullTitle, true);
+    ensureMeta('og:description', description, true);
+    ensureMeta('og:url', canonical, true);
+    const match = /^\/(track|playlist)\/([A-Za-z0-9_-]+)$/.exec(location.pathname);
+    const image = `${location.origin}/api/v1/og.png${match && !match[2]!.startsWith('pl_') ? `?kind=${match[1]}&id=${match[2]}&v=2` : '?v=2'}`;
+    ensureMeta('og:image', image, true);
+    ensureMeta('twitter:card', 'summary_large_image');
+    ensureMeta('twitter:title', fullTitle);
+    ensureMeta('twitter:image', image);
+    ensureMeta('robots', /^\/(profile|library|admin)/.test(location.pathname) || match?.[2]?.startsWith('pl_') ? 'noindex,follow' : 'index,follow');
+    const link = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]') ?? document.head.appendChild(document.createElement('link'));
+    link.rel = 'canonical'; link.href = canonical;
   }, [title]);
 }
 

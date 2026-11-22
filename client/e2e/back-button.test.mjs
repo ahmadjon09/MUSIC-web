@@ -89,6 +89,7 @@ function png(width, height) {
 
 /** Each modal: where it lives, what the listener taps to open it, and what it is called. */
 const MODALS = [
+  { kind: 'language', name: 'language picker', label: 'Choose language', path: '/profile', trigger: 'button[aria-label="Choose language"]', open: (p) => click(p, 'button[aria-label="Choose language"]') },
   { kind: 'player', name: 'full-screen player', label: 'Now playing', path: '/', play: true, trigger: '[data-testid="open-player"]', open: (p) => click(p, '[data-testid="open-player"]') },
   { kind: 'queue', name: 'queue', label: 'Play queue', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label="Queue"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label="Queue"]`) },
   { kind: 'lyrics', name: 'lyrics', label: 'Lyrics', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label="Lyrics"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label="Lyrics"]`) },
@@ -146,7 +147,7 @@ async function arrange(page, spec) {
 describe('every modal is a history entry', () => {
   it('covers every kind of modal the app defines', () => {
     assert.ok(DEFINED_KINDS.length >= 16, `could not read the modal kinds from codec.ts (${DEFINED_KINDS.join(', ')})`);
-    const tested = new Set(MODALS.map((m) => m.kind));
+    const tested = new Set([...MODALS.map((m) => m.kind), 'consent']); // Consent acceptance is covered in upgrades.test.mjs.
     const missing = DEFINED_KINDS.filter((kind) => !tested.has(kind));
     assert.deepEqual(missing, [], `modal kinds with no Back-button test: ${missing.join(', ')}`);
     const unknown = [...tested].filter((kind) => !DEFINED_KINDS.includes(kind));
@@ -177,7 +178,7 @@ describe('every modal is a history entry', () => {
         await waitModals(page, baseModals + 1);
 
         const open = await state(page);
-        assert.ok(open.path.includes('modal='), `${spec.name}: the URL should name the modal, got ${open.path}`);
+        assert.ok(open.path.includes(spec.kind === 'player' ? 'player=open' : 'modal='), `${spec.name}: the URL should name the modal, got ${open.path}`);
         assert.equal(open.modals.at(-1), spec.label);
         assert.equal(open.locked, true, 'the page behind must be scroll-locked while a modal is open');
         assert.equal(open.inert, true, 'the page behind must be inert while a modal is open');
@@ -202,7 +203,7 @@ describe('every modal is a history entry', () => {
 });
 
 describe('a modal opened from inside another modal', () => {
-  it('the cropper sits above the profile form, and Back closes only the cropper', async () => {
+  it('the cropper replaces the profile form, and Back returns to the profile page', async () => {
     const { page, problems, done } = await fresh();
     try {
       await signIn(page);
@@ -213,19 +214,12 @@ describe('a modal opened from inside another modal', () => {
 
       const input = await page.$('[data-testid="photo-input"]');
       await input.uploadFile(PHOTO_PATH);
-      await waitModals(page, 2);
+      await waitModals(page, 1);
 
       const cropping = await state(page);
-      assert.deepEqual(cropping.modals, ['Edit profile', 'Position photo'], 'the cropper opens on top of the form');
-      assert.ok(cropping.path.includes('modal=edit-profile'), 'the address keeps both modals, bottom first');
+      assert.deepEqual(cropping.modals, ['Position photo'], 'only one standard modal is open');
+      assert.ok(!cropping.path.includes('modal=edit-profile'), 'the cropper replaces the standard modal');
       assert.ok(cropping.path.includes('modal=crop.avatar'));
-
-      await back(page);
-      await waitModals(page, 1);
-      const afterCrop = await state(page);
-      assert.deepEqual(afterCrop.modals, ['Edit profile'], 'one Back closes the cropper, not the form');
-      assert.equal(afterCrop.pathname, form.pathname);
-      assert.equal(afterCrop.idx, form.idx, 'closing the cropper leaves history exactly where the form was');
 
       await back(page);
       await waitModals(page, 0);
@@ -443,7 +437,7 @@ describe('deep links and refresh restore the same modal', () => {
   it('a link to stacked modals unwinds one at a time', async () => {
     const { page, done } = await fresh();
     try {
-      await visit(page, '/library?modal=player&modal=queue');
+      await visit(page, '/library?player=open&modal=queue');
       await waitModals(page, 2);
       await back(page);
       await waitModals(page, 1);

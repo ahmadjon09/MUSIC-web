@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { ChevronLeft } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
@@ -22,7 +23,7 @@ export function useGoBack(fallback = '/') {
 export function BackButton({ fallback = '/', className }: { fallback?: string; className?: string }) {
   const goBack = useGoBack(fallback);
   return (
-    <IconButton label="Back" onClick={goBack} className={className}>
+    <IconButton label={t("Back")} onClick={goBack} className={className}>
       <ChevronLeft size={26} aria-hidden />
     </IconButton>
   );

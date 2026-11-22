@@ -20,3 +20,6 @@ test-results/
 
 # Wrangler local state
 .wrangler/
+
+# Local validation logs and browser captures
+.cache/

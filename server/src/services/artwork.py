@@ -23,12 +23,13 @@ import base64
 import contextlib
 import hashlib
 import hmac
-import html
 import logging
 import os
 import re
 import time
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -119,29 +120,34 @@ def initials(text: str) -> str:
 
 
 def placeholder_svg(seed_text: str, label: str = "") -> bytes:
-    """A deterministic abstract cover: two-colour gradient, soft shapes, initials."""
+    """A dark symmetric sound sculpture, stable for each recording."""
     digest = hashlib.sha256(seed_text.encode("utf-8")).digest()
-    hue = (digest[0] * 256 + digest[1]) % 360
-    hue2 = (hue + 40 + digest[2] % 80) % 360
-    c1 = f"hsl({hue} {62 + digest[3] % 20}% {34 + digest[4] % 10}%)"
-    c2 = f"hsl({hue2} {64 + digest[5] % 18}% {22 + digest[6] % 10}%)"
-    shapes = []
-    for i in range(3):
-        cx = 40 + digest[8 + i * 3] / 255 * 220
-        cy = 40 + digest[9 + i * 3] / 255 * 220
-        r = 60 + digest[10 + i * 3] / 255 * 90
-        shapes.append(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="{r:.0f}" fill="#fff" fill-opacity="{0.05 + i * 0.03:.2f}"/>')
-    text = html.escape(initials(label or seed_text))
-    gid = f"cv{digest[:4].hex()}"
+    hue = 30 + digest[0] % 30
+    heights = [18 + digest[1] % 18, 45 + digest[2] % 20, 70 + digest[3] % 24, 110]
+    heights += heights[-2::-1]
+    bars = "".join(f'<path d="M{96+i*18} {150-height/2}v{height}"/>' for i, height in enumerate(heights))
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="300" height="300">'
-        f'<defs><linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{c1}"/>'
-        f'<stop offset="1" stop-color="{c2}"/></linearGradient></defs>'
-        f'<rect width="300" height="300" fill="url(#{gid})"/>{"".join(shapes)}'
-        f'<text x="150" y="176" text-anchor="middle" font-family="Inter,system-ui,sans-serif" font-size="96" '
-        f'font-weight="700" fill="#fff" fill-opacity="0.88">{text}</text></svg>'
+        '<defs><radialGradient id="b"><stop stop-color="#282722"/><stop offset="1" stop-color="#0d1015"/></radialGradient>'
+        f'<linearGradient id="a" x2="0" y2="1"><stop stop-color="hsl({hue} 64% 78%)"/>'
+        f'<stop offset="1" stop-color="hsl({hue} 28% 42%)"/></linearGradient></defs>'
+        '<rect width="300" height="300" fill="url(#b)"/>'
+        '<g fill="none" stroke="#eed8a6"><circle cx="150" cy="150" r="109" opacity=".05"/>'
+        '<circle cx="150" cy="150" r="87" opacity=".08"/><circle cx="150" cy="150" r="64" opacity=".12"/></g>'
+        f'<g stroke="url(#a)" stroke-width="5" stroke-linecap="round">{bars}</g></svg>'
     )
+    suffix = digest[:5].hex()
+    svg = svg.replace('id="a"', f'id="a{suffix}"').replace('id="b"', f'id="b{suffix}"').replace("url(#a)", f"url(#a{suffix})").replace("url(#b)", f"url(#b{suffix})")
     return svg.encode("utf-8")
+
+
+@lru_cache(maxsize=1)
+def generated_cover() -> ArtResult:
+    try:
+        body = (Path(__file__).resolve().parents[2] / 'assets' / 'default-track.jpg').read_bytes()
+        return ArtResult(body, "image/jpeg", False)
+    except OSError:
+        return ArtResult(placeholder_svg("default"), "image/svg+xml", False)
 
 
 # --------------------------------------------------------------------------- #
@@ -386,7 +392,7 @@ class ArtworkService:
         entry = await self.directory.track(track_id) if self.directory else None
         if entry is None:
             self.fallbacks += 1
-            return ArtResult(placeholder_svg(track_id), "image/svg+xml", False)
+            return generated_cover()
         miss_key = f"t-{track_id}"
         if entry.art_url:
             result = await self._download(self._sized(entry.art_url, size))
@@ -407,7 +413,7 @@ class ArtworkService:
                     return artist
             self._miss(miss_key)
         self.fallbacks += 1
-        return ArtResult(placeholder_svg(f"{entry.artist}|{entry.title}", entry.title or entry.artist), "image/svg+xml", False)
+        return generated_cover()
 
     async def _resolve_artist(self, artist_id: str, size: str, *, allow_placeholder: bool = True) -> ArtResult | None:
         entry = await self.directory.artist(artist_id) if self.directory else None
@@ -427,7 +433,7 @@ class ArtworkService:
         if not allow_placeholder:
             return None
         self.fallbacks += 1
-        return ArtResult(placeholder_svg(f"artist|{artist_id}|{name}", name), "image/svg+xml", False)
+        return generated_cover()
 
     async def remote_art(self, url: str, size: str = "md") -> ArtResult:
         size = size if size in SIZES else "md"
@@ -438,7 +444,7 @@ class ArtworkService:
             if result is not None:
                 return result
             self.fallbacks += 1
-            return ArtResult(placeholder_svg(url), "image/svg+xml", False)
+            return generated_cover()
 
         return await self._single_flight(key, resolve)
 

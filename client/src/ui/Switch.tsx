@@ -12,7 +12,7 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
     >
       <span className={cn('block h-7 w-12 rounded-full transition-colors duration-200', checked ? 'bg-accent' : 'bg-surface-4')} />
       <span
-        className={cn('absolute left-[5px] top-1/2 size-6 -translate-y-1/2 rounded-full bg-white shadow-1 transition-transform duration-200', checked && 'translate-x-5')}
+        className={cn('absolute left-1.5 top-1/2 size-6 -translate-y-1/2 rounded-full bg-white shadow-1 transition-transform duration-200', checked && 'translate-x-5')}
       />
     </button>
   );

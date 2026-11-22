@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { Component, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/States';
@@ -32,9 +33,9 @@ export class ErrorBoundary extends Component<Props, { failed: boolean }> {
     if (!this.state.failed) return this.props.children;
     return (
       <EmptyState
-        title="Off-beat"
-        body="Something went wrong showing this screen. The music is still playing."
-        action={<Button onClick={() => this.setState({ failed: false })}>Try again</Button>}
+        title={t("Off-beat")}
+        body={t("Something went wrong showing this screen. The music is still playing.")}
+        action={<Button onClick={() => this.setState({ failed: false })}>{t("Try again")}</Button>}
       />
     );
   }

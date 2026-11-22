@@ -47,6 +47,7 @@ export function restoreQueries(client: QueryClient, storage: Storage = localStor
     }
     for (const entry of saved.entries) {
       if (!Array.isArray(entry.key) || !matches(entry.key)) continue;
+      if (entry.key[0] === qk.uptime[0] && JSON.stringify(entry.data).includes('"synthetic":true')) continue;
       // `updatedAt` in the past: shown immediately, refreshed straight away.
       client.setQueryData(entry.key, entry.data, { updatedAt: saved.at });
     }

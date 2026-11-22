@@ -22,7 +22,7 @@ os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("LOG_JSON", "false")
 os.environ.setdefault("ENFORCE_ORIGIN", "false")
 
-from src.api import deps, routes_account, routes_art, routes_catalog, routes_media, routes_system  # noqa: E402
+from src.api import deps, routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_admin, routes_seo  # noqa: E402
 from src.core.config import Settings  # noqa: E402
 from src.core.db import Database  # noqa: E402
 from src.core.errors import register_error_handlers  # noqa: E402
@@ -130,7 +130,7 @@ def stack(tmp_path: Any) -> Stack:
     )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     register_error_handlers(app)
-    for router in (routes_system, routes_catalog, routes_media, routes_art, routes_account):
+    for router in (routes_system, routes_catalog, routes_media, routes_art, routes_account, routes_admin, routes_seo):
         app.include_router(router.router, prefix="/api/v1")
     app.state.services = services
     client = TestClient(app)

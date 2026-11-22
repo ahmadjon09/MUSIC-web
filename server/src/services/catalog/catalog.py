@@ -43,6 +43,7 @@ from ..audio import AudioCache, AudioEntry
 from ..discovery import DiscoveryClient, decode_cursor, encode_cursor
 from .directory import DirTrack, TrackDirectory
 from .genres import engagement_score, genre_by_slug, genre_slug_for
+from .extended import query_variants
 from .ids import is_primary_artist, is_primary_track, validate_artist_id
 from .parser import Row
 from .primary import PrimarySource
@@ -166,6 +167,7 @@ class Catalog:
     ) -> None:
         self.settings = settings or get_settings()
         self.discovery = discovery
+        self.extended: Any = None
         self.primary = primary
         self.directory = directory
         self._sign = sign or (lambda url: sign_remote(url, self.settings.session_secret))
@@ -218,11 +220,38 @@ class Catalog:
 
     # ------------------------------------------------------------------ source wrappers
     async def _primary_rows(self, query: str, *, budget: float | None = None) -> list[Row]:
+        async def extra() -> list[Row]:
+            if self.extended is None:
+                return []
+            task = asyncio.create_task(self.extended.search(query))
+            try:
+                return await asyncio.wait_for(asyncio.shield(task), min(budget or 1.5, 1.5))
+            except asyncio.TimeoutError:
+                task.add_done_callback(lambda t: t.cancelled() or t.exception())
+                return []
+            except Exception:
+                return []
+        primary, extended = await asyncio.gather(self._primary_only_rows(query, budget=budget), extra())
+        keys = {norm_key(row.artist, row.title) for row in primary}
+        return primary + [row for row in extended if norm_key(row.artist, row.title) not in keys]
+
+    async def _primary_only_rows(self, query: str, *, budget: float | None = None) -> list[Row]:
         if self.primary is None or not self.primary.enabled or not query.strip():
             if self.primary is None or not self.primary.enabled:
                 self.last_primary_status = "disabled"
             return []
-        task = asyncio.ensure_future(self.primary.search(query))
+        async def variants():
+            result = await self.primary.search(query)
+            if result:
+                return result
+            for variant in query_variants(query):
+                if variant.casefold() == query.casefold():
+                    continue
+                result = await self.primary.search(variant)
+                if result:
+                    return result
+            return []
+        task = asyncio.ensure_future(variants())
         try:
             rows = await asyncio.wait_for(asyncio.shield(task), budget) if budget else await task
             self.last_primary_status = "ok" if rows else "empty"
@@ -306,8 +335,23 @@ class Catalog:
 
         async def run() -> tuple[list[dict[str, Any]], str | None, int]:
             discovery_task = asyncio.ensure_future(self._discovery_search(query, limit, d_off))
-            rows = await self._primary_rows(query, budget=PRIMARY_BUDGET)
+            extra_task = asyncio.create_task(self.extended.search(query)) if self.extended is not None else None
+            rows = await self._primary_only_rows(query, budget=PRIMARY_BUDGET)
             d_items, d_next, d_total = await discovery_task
+            if extra_task is not None:
+                extras = []
+                try:
+                    if extra_task.done() or (not rows and not d_items):
+                        extras = await asyncio.wait_for(asyncio.shield(extra_task), 3)
+                    else:
+                        hit, value, _stale = self.extended.cache.get(query.casefold())
+                        extras = value if hit else []
+                except Exception:
+                    pass
+                if not extra_task.done():
+                    extra_task.add_done_callback(lambda task: task.cancelled() or task.exception())
+                keys = {norm_key(row.artist, row.title) for row in rows}
+                rows.extend(row for row in extras if norm_key(row.artist, row.title) not in keys)
 
             page_rows = rows[p_off : p_off + limit]
             page = await self.publish_rows(page_rows)

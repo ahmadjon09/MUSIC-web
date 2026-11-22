@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n';
 import { Check, Plus } from 'lucide-react';
 import { useLibrary } from '../../stores/library';
 import { toast } from '../../stores/toast';
@@ -18,27 +19,27 @@ export default function AddModal({ args }: ModalContentProps) {
 
   return (
     <ModalBody className="px-2">
-      <SheetTitle>Add to playlist</SheetTitle>
+      <SheetTitle>{t("Add to playlist")}</SheetTitle>
       <TrackSummary track={track} />
       <div className="px-1 pb-2">
-        <MenuRow icon={Plus} tone="accent" label="New playlist" onClick={() => replaceTop('new-playlist', track.id)} />
-        {playlists.length === 0 && <p className="px-3 py-4 text-[14px] text-ink-2">You have no playlists yet. Make one above and this track goes straight in.</p>}
-        <div role="group" aria-label="Your playlists">
+        <MenuRow icon={Plus} tone="accent" label={t("New playlist")} onClick={() => replaceTop('new-playlist', track.id)} />
+        {playlists.length === 0 && <p className="px-3 py-4 text-[14px] text-ink-2">{t("You have no playlists yet. Make one above and this track goes straight in.")}</p>}
+        <div role="group" aria-label={t("Your playlists")}>
           {playlists.map((playlist) => {
             const contains = playlist.trackIds.includes(track.id);
             return (
               <MenuRow
                 key={playlist.id}
                 label={playlist.name}
-                hint={`${playlist.trackIds.length} ${playlist.trackIds.length === 1 ? 'track' : 'tracks'}`}
-                trailing={contains ? <Check size={22} className="text-accent-text" aria-label="Already in this playlist" /> : undefined}
+                hint={t("{count} tracks", { count: playlist.trackIds.length })}
+                trailing={contains ? <Check size={22} className="text-accent-text" aria-label={t("Already in this playlist")} /> : undefined}
                 onClick={() => {
                   if (contains) {
                     useLibrary.getState().removeFromPlaylist(playlist.id, track.id);
-                    toast.info(`Removed from ${playlist.name}`);
+                    toast.info(t("Removed from {v0}", { v0: playlist.name }));
                   } else {
                     useLibrary.getState().addToPlaylist(playlist.id, track);
-                    toast.success(`Added to ${playlist.name}`);
+                    toast.success(t("Added to {v0}", { v0: playlist.name }));
                   }
                   close();
                 }}

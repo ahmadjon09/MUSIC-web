@@ -17,7 +17,7 @@ function read(): Pick<Prefs, 'librarySort'> {
   }
 }
 
-/** Small display preferences that are not worth an account: they live on the device. */
+/** Display preferences persist locally and sync when signed in. */
 export const usePrefs = create<Prefs>()((set) => ({
   ...(typeof localStorage === 'undefined' ? { librarySort: 'recent' as LibrarySort } : read()),
   setLibrarySort: (librarySort) => {

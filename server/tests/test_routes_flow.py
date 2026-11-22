@@ -332,10 +332,9 @@ class TestArtwork:
         found = stack.client.get("/api/v1/search?q=nobody&limit=5", headers=stack.headers).json()["items"]
         primary = next(t for t in found if is_primary_track(t["id"]))
         response = stack.client.get(primary["artwork"]["large"], headers=stack.headers)
-        assert response.status_code == 200 and response.headers["content-type"] == "image/svg+xml"
-        assert response.content.startswith(b"<svg") or b"<svg" in response.content[:200]
+        assert response.status_code == 200 and response.headers["content-type"] == "image/jpeg"
+        assert response.content.startswith(b"\xff\xd8\xff")
         assert "max-age=900" in response.headers["cache-control"] and "immutable" not in response.headers["cache-control"]
-        assert "default-src 'none'" in response.headers["content-security-policy"]
 
     def test_artist_images_and_unknown_ids(self, stack: Stack) -> None:
         stack.primary.set("rayhon", [row("Rayhon", "Song", 1)])
@@ -343,9 +342,9 @@ class TestArtwork:
         artist_url = next(t for t in found if is_primary_track(t["id"]))["artist"]["avatar_url"]
         assert artist_url.startswith("/api/v1/art/artist/q")
         image = stack.client.get(artist_url, headers=stack.headers)
-        assert image.status_code == 200 and image.headers["content-type"] in ("image/svg+xml", "image/png")
+        assert image.status_code == 200 and image.headers["content-type"] in ("image/svg+xml", "image/png", "image/jpeg")
         unknown = stack.client.get("/api/v1/art/p" + "0" * 16, headers=stack.headers)
-        assert unknown.status_code == 200 and unknown.headers["content-type"] == "image/svg+xml"  # a cover, never a 404
+        assert unknown.status_code == 200 and unknown.headers["content-type"] == "image/jpeg"  # a cover, never a 404
         assert stack.client.get("/api/v1/art/..%2Fsecret", headers=stack.headers).status_code in (400, 404)
         assert stack.client.get("/api/v1/art/p" + "0" * 16 + "?s=huge", headers=stack.headers).status_code == 400
 

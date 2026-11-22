@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { cn } from '../lib/cn';
 import { formatDuration } from '../lib/format';
@@ -71,7 +72,7 @@ export function Scrubber({ value, max, buffered = 0, onSeek, label, times = true
         aria-valuemin={0}
         aria-valuemax={Math.round(max)}
         aria-valuenow={Math.round(shown)}
-        aria-valuetext={known ? `${formatDuration(shown * 1000)} of ${formatDuration(max * 1000)}` : 'Loading'}
+        aria-valuetext={known ? t("{current} of {duration}", { current: formatDuration(shown * 1000), duration: formatDuration(max * 1000) }) : t("Loading")}
         aria-disabled={!known}
         onPointerDown={down}
         onPointerMove={move}

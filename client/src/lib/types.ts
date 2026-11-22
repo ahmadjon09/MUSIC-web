@@ -191,6 +191,7 @@ export interface CatalogDiagnostics {
 /* ------------------------------------------------------------------ accounts */
 
 export interface AccountUser {
+  role?: 'user' | 'admin';
   id: string;
   email: string;
   /** The part of the email before the `@` (and before any `+tag`). */
@@ -252,6 +253,7 @@ export type DayState = 'ok' | 'degraded' | 'down' | 'none';
 
 /** One day on a component's 90-day bar. `u` is the uptime percent, null when nothing was measured. */
 export interface UptimeDay {
+  synthetic?: boolean;
   d: string;
   u: number | null;
   s: DayState;
@@ -284,6 +286,7 @@ export interface UptimeIncident {
 }
 
 export interface UptimeSnapshot {
+  restarts?: number[];
   generated_at: number;
   retention_days: number;
   overall: { state: ComponentState; message: string; uptime_90d: number | null };

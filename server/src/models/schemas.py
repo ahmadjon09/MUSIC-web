@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -192,6 +192,20 @@ class Credentials(BaseModel):
     password: str = Field(max_length=128)
 
 
+class Registration(Credentials):
+    display_name: str | None = Field(default=None, min_length=1, max_length=64)
+    terms_accepted: bool | None = None
+
+
+class RegistrationV2(Registration):
+    display_name: str = Field(min_length=1, max_length=64)
+    terms_accepted: Literal[True]
+
+
+class DocumentPatch(BaseModel):
+    changes: dict[str, Any] = Field(default_factory=dict, max_length=300)
+
+
 class ProfileUpdate(BaseModel):
     """Editable profile fields. Unknown fields are rejected."""
 
@@ -202,6 +216,7 @@ class ProfileUpdate(BaseModel):
 
 
 class AccountUser(BaseModel):
+    role: Literal["user", "admin"] = "user"
     id: str
     email: str
     display_name: str

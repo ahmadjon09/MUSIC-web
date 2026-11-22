@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import hashlib
 from typing import Any, Awaitable
 
 from ...core.cache import SwrCache
@@ -92,8 +93,9 @@ class Recommender:
         offset = decode_cursor(cursor)
 
         signature = "|".join([
+            user_id or "guest",
             ",".join(seed_ids), ",".join(slugs), ",".join(terms),
-            ",".join(a[0] for a in artists), str(len(excluded)), ",".join(sorted(affinity.skipped_artists))[:80],
+            ",".join(a[0] for a in artists), hashlib.sha256("|".join(sorted(excluded)).encode()).hexdigest(), ",".join(sorted(affinity.skipped_artists))[:80],
         ])
 
         async def build() -> list[dict[str, Any]]:

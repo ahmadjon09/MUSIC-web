@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { useParams } from 'react-router';
 import { useGenres, useGenreTracks } from '../data/queries';
 import { genreColors } from '../ui/Cards';
@@ -13,7 +14,7 @@ export default function Genre() {
   const slug = id.toLowerCase().replace(/[^a-z0-9-]/g, '');
   const genres = useGenres();
   const info = genres.data?.find((g) => g.slug === slug);
-  const name = info?.name ?? slug.replace(/-/g, ' ');
+  const name = info?.name ? t(info.name) : slug.replace(/-/g, ' ');
   const tracks = useGenreTracks(slug);
   const [from, to] = genreColors(slug);
   usePageTitle(name);
@@ -23,9 +24,9 @@ export default function Genre() {
       <div className="-mb-14" style={{ backgroundImage: `linear-gradient(180deg, ${from}, ${to} 60%, transparent)` }}>
         <DetailBar title={name} fallback="/genres" />
         <header className="px-4 pb-8 pt-4 text-white">
-          <p className="text-[12px] font-semibold uppercase tracking-[0.14em] opacity-80">Genre</p>
+          <p className="text-[12px] font-semibold uppercase tracking-[0.14em] opacity-80">{t("Genre")}</p>
           <h1 className="mt-1 text-[34px] font-bold capitalize leading-tight tracking-tight">{name}</h1>
-          {info?.blurb && <p className="mt-1.5 max-w-prose text-[15px] leading-relaxed opacity-90">{info.blurb}</p>}
+          {info?.blurb && <p className="mt-1.5 max-w-prose text-[15px] leading-relaxed opacity-90">{t(info.blurb)}</p>}
         </header>
       </div>
       <div className="relative">
@@ -33,7 +34,7 @@ export default function Genre() {
           query={tracks}
           label={name}
           href={`/genre/${slug}`}
-          empty={{ title: `Nothing in ${name} yet`, body: 'Try another genre.', action: <Link to="/genres" className={buttonClasses({ variant: 'secondary' })}>Browse genres</Link> }}
+          empty={{ title: t("Nothing in {v0} yet", { v0: name }), body: t("Try another genre."), action: <Link to="/genres" className={buttonClasses({ variant: 'secondary' })}>{t("Browse genres")}</Link> }}
         />
       </div>
     </div>

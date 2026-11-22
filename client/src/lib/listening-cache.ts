@@ -1,4 +1,4 @@
-export const LISTENING_TTL = 8 * 60 * 60 * 1000;
+export const LISTENING_TTL = 12 * 60 * 60 * 1000;
 interface Entry<T> { at: number; value: T }
 const memory = new Map<string, Entry<unknown>>();
 const pending = new Map<string, Promise<unknown>>();

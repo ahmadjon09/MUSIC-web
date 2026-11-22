@@ -34,12 +34,13 @@ Everything that overlays a page (the full-screen player, the queue, a track's me
 dialogs, the search overlay, the cover viewer) is a value in the address:
 
 ```
-/library?tab=likes&modal=player&modal=track.p0123456789abcdef
+/library?tab=likes&player=open&modal=track.p0123456789abcdef
 ```
 
 * **Opening** pushes a history entry. **Closing** (cross, scrim, Escape, swipe down) walks
   history back, so the stack stays clean and Back, swipe-back and the cross all agree.
-* **Stacking** repeats the parameter, bottom first. Back closes the top one only.
+* **Ordering** uses the query order. The player is independent; opening a standard
+  dialog replaces the previous standard dialog. Back closes the top overlay only.
 * **Every value is validated** (`src/modals/codec.ts`): an unknown kind or a bad argument
   is dropped, so an invalid link falls back to the page, and the address is tidied.
 * **Deep links and refresh.** A link that lands on a modal has only one history entry, so

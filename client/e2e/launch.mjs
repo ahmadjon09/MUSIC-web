@@ -47,11 +47,12 @@ export async function launch(viewport = VIEWPORTS['390x844']) {
  * browser context would do the same, but the bundled Chromium runs single-process, which
  * cannot make one.)
  */
-export async function newPage(browser, { theme = 'dark', viewport } = {}) {
+export async function newPage(browser, { theme = 'dark', viewport, acceptConsent = true } = {}) {
   const page = await browser.newPage();
   const cdp = await page.createCDPSession();
   await cdp.send('Storage.clearDataForOrigin', { origin: new URL(BASE).origin, storageTypes: 'all' }).catch(() => undefined);
   await cdp.detach().catch(() => undefined);
+  if (acceptConsent) await page.evaluateOnNewDocument(() => localStorage.setItem('auralis.guest-consent.v1', JSON.stringify({ version: '2026-11', at: Date.now() })));
   if (viewport) await page.setViewport(viewport);
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'no-preference' }]);
   const problems = [];

@@ -1,6 +1,6 @@
 """Genre pages, free-text genre mapping, and the engagement score used to rank lists.
 
-The twelve genre pages are fixed (``GENRES``). Catalogue genre strings are free
+The genre pages are fixed (``GENRES``). Catalogue genre strings are free
 text ("Hip-hop & Rap", "Drum & Bass"), so ``genre_slug_for`` maps one onto the
 other the same way the browser does (``client/src/lib/genre.ts``): exact name or
 alias first, then a substring match that only counts when exactly one genre
@@ -16,6 +16,8 @@ from ...core.errors import NotFound
 from .ids import is_primary_track
 
 GENRES: tuple[dict[str, str], ...] = (
+    {"slug": "uzbek", "name": "Uzbek music", "query": "o'zbek qo'shiqlari", "blurb": "Songs and voices from Uzbekistan, from new releases to familiar favourites."},
+    {"slug": "pop", "name": "Pop", "query": "pop music", "blurb": "Memorable melodies and songs to sing along to."},
     {"slug": "lofi", "name": "Lo-Fi", "query": "lofi hip hop mix", "blurb": "Dusty drums, tape hiss and long study sessions. The genre that made background music a craft again."},
     {"slug": "house", "name": "House", "query": "house music mix", "blurb": "Four-on-the-floor from Chicago basements to festival mainstages, and everything the sound picked up along the way."},
     {"slug": "techno", "name": "Techno", "query": "techno mix", "blurb": "Machine rhythm, patient tension, and a low end that does the talking. Built for long nights and long drives."},
@@ -31,6 +33,8 @@ GENRES: tuple[dict[str, str], ...] = (
 )
 
 _ALIASES: dict[str, tuple[str, ...]] = {
+    "uzbek": ("uzbek", "uzbekistan", "o‘zbek", "o\'zbek", "узбек"),
+    "pop": ("pop", "pop music"),
     "lofi": ("lo-fi", "lofi", "lo fi", "chillhop", "study beats"),
     "house": ("house", "deep house", "tech house", "afro house"),
     "techno": ("techno", "acid", "minimal"),

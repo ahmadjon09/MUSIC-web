@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n';
 import { ImageOff, RotateCcw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { clampCrop, imageSize, initialCrop, WHOLE, type Crop, type Size } from '../../features/crop';
@@ -14,8 +15,8 @@ import { useModals } from '../useModals';
  * Frame a picked photo before it is saved.
  *
  * Shown as a full-screen overlay (`?modal=crop.avatar` or `?modal=crop.playlist`), so
- * Back closes it and returns to the form that asked, with nothing lost — the picture and
- * the crop are state here, and the form underneath has its own.
+ * It replaces the standard dialog that asked for the photo. The picked image and crop
+ * stay here until they are confirmed or dismissed.
  *
  * The confirm button is the only thing that writes anything: it hands the framed square
  * to the job that started the crop, which uploads it (for a profile photo) or stores it
@@ -51,8 +52,8 @@ export default function CropModal({ args }: ModalContentProps) {
     return () => URL.revokeObjectURL(taken.url);
   }, [purpose]);
 
-  const title = purpose === 'playlist' ? 'Playlist cover' : 'Your photo';
-  const confirmLabel = useMemo(() => (purpose === 'playlist' ? 'Use this cover' : 'Save photo'), [purpose]);
+  const title = purpose === 'playlist' ? t("Playlist cover") : t("Your photo");
+  const confirmLabel = useMemo(() => (purpose === 'playlist' ? t("Use this cover") : t("Save photo")), [purpose]);
 
   const reset = () => {
     if (!size) return;
@@ -69,7 +70,7 @@ export default function CropModal({ args }: ModalContentProps) {
       release();
       close();
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : "That photo couldn't be saved. Try again.");
+      setProblem(error instanceof Error ? error.message : t("That photo couldn't be saved. Try again."));
     } finally {
       setSaving(false);
     }
@@ -82,13 +83,11 @@ export default function CropModal({ args }: ModalContentProps) {
         <div className="grid flex-1 place-items-center px-6 pb-10 text-center">
           <div>
             <ImageOff size={40} aria-hidden className="mx-auto text-ink-2" />
-            <p className="mt-4 text-[17px] font-semibold">No photo to position</p>
+            <p className="mt-4 text-[17px] font-semibold">{t("No photo to position")}</p>
             <p className="mt-1 text-[14px] leading-snug text-ink-1">
-              Choose a picture first, then it can be framed here.
-            </p>
+              {t("Choose a picture first, then it can be framed here.")}</p>
             <Button variant="primary" className="mt-5" onClick={close}>
-              Close
-            </Button>
+              {t("Close")}</Button>
           </div>
         </div>
       </div>
@@ -101,13 +100,12 @@ export default function CropModal({ args }: ModalContentProps) {
       <div className="scroller min-h-0 flex-1 px-5 pb-[calc(1.25rem+var(--sab))]">
         {!job || !size ? (
           <div className="grid h-64 place-items-center" aria-busy>
-            <Spinner label="Opening your photo" />
+            <Spinner label={t("Opening your photo")} />
           </div>
         ) : (
           <>
             <p className="mx-auto max-w-[320px] pb-4 text-center text-[13px] leading-snug text-ink-1">
-              Drag to move the photo, pinch or use the slider to zoom. The circle is exactly what gets saved.
-            </p>
+              {t("Drag to move the photo, pinch or use the slider to zoom. The circle is exactly what gets saved.")}</p>
             <PhotoCropper
               src={job.url}
               image={size}
@@ -131,8 +129,7 @@ export default function CropModal({ args }: ModalContentProps) {
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-ink-1 transition-colors hover:bg-surface-2 hover:text-ink-0"
               >
                 <RotateCcw size={14} aria-hidden />
-                Reset
-              </button>
+                {t("Reset")}</button>
             </div>
           </>
         )}
@@ -146,8 +143,7 @@ export default function CropModal({ args }: ModalContentProps) {
 
       <div className="flex gap-3 px-5 pb-[calc(1rem+var(--sab))] pt-2">
         <Button variant="secondary" className="flex-1" onClick={close} disabled={saving}>
-          Cancel
-        </Button>
+          {t("Cancel")}</Button>
         <Button variant="primary" className="flex-1" onClick={() => void confirm()} disabled={!job || !size} loading={saving}>
           {confirmLabel}
         </Button>

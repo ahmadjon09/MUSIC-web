@@ -15,6 +15,7 @@
  * anything already running is left alone.
  */
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +85,8 @@ async function main() {
 
   if (!(await reachable(`${API}/api/v1/healthz`))) {
     const python = [join(server, '.venv', 'bin', 'python'), 'python3'].find((p) => p === 'python3' || existsSync(p));
+    process.env.DEMO_ADMIN_EMAIL ||= 'operator@example.test';
+    process.env.DEMO_ADMIN_PASSWORD ||= randomBytes(24).toString('base64url');
     console.log(`starting the demo API (${python}) on ${new URL(API).port}`);
     start('demo API', python, ['-m', 'tests.demo_server'], { cwd: server, env: { ...process.env, PORT: new URL(API).port } });
     await waitFor(`${API}/api/v1/healthz`, 'the demo API');

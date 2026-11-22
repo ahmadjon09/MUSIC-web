@@ -18,6 +18,8 @@ import re
 from urllib.parse import urlsplit
 
 _DEFAULTS: dict[str, str] = {
+    "PUBLIC_AUDIO_SEARCH": "aHR0cHM6Ly9hcmNoaXZlLm9yZy9hZHZhbmNlZHNlYXJjaC5waHA=",
+    "PUBLIC_AUDIO_ITEM": "aHR0cHM6Ly9hcmNoaXZlLm9yZy9kZXRhaWxzL3tpZH0=",
     "PRIMARY_SOURCE_URL": "aHR0cHM6Ly9keWRraS5uZXQvP21wMz17cXVlcnl9",
     "DISCOVERY_API_BASE": "aHR0cHM6Ly9hcGktdjIuc291bmRjbG91ZC5jb20=",
     "DISCOVERY_SEARCH_PREFIX": "c2NzZWFyY2gxOg==",

@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { ListMusic, Maximize2, Mic2, Volume2, VolumeX } from 'lucide-react';
 import { Link } from 'react-router';
 import { trackPath } from '../lib/nav';
@@ -12,7 +13,7 @@ import { Scrubber } from './Scrubber';
 
 function Seek({ title }: { title: string }) {
   const { position, duration, buffered } = usePosition();
-  return <Scrubber value={position} max={duration} buffered={buffered} onSeek={seekTo} label={`Seek in ${title}`} />;
+  return <Scrubber value={position} max={duration} buffered={buffered} onSeek={seekTo} label={t("Seek in {v0}", { v0: title })} />;
 }
 
 /** The player on a tablet or desktop: a bar across the bottom of the window. */
@@ -27,7 +28,7 @@ export function PlayerBar() {
   if (!track) return null;
 
   return (
-    <div role="group" aria-label="Now playing" className="hidden h-[var(--bar-h)] items-center gap-4 border-t border-line bg-surface-1 px-4 md:grid md:grid-cols-[minmax(0,34fr)_minmax(0,38fr)_minmax(0,28fr)]" style={{ paddingBottom: 'var(--sab)' }}>
+    <div role="group" aria-label={t("Now playing")} className="hidden h-[var(--bar-h)] items-center gap-4 border-t border-line bg-surface-1 px-4 md:grid md:grid-cols-[minmax(0,34fr)_minmax(0,38fr)_minmax(0,28fr)]" style={{ paddingBottom: 'var(--sab)' }}>
       {/*
         Three columns that share the width in proportion. They used to be 1fr / 280-560px / 1fr,
         and a track with a maximum is sized before the fractions get anything: the middle took
@@ -49,13 +50,13 @@ export function PlayerBar() {
       </div>
 
       <div className="flex items-center justify-end gap-1">
-        <IconButton label="Lyrics" onClick={() => open('lyrics')}>
+        <IconButton label={t("Lyrics")} onClick={() => open('lyrics')}>
           <Mic2 size={20} aria-hidden />
         </IconButton>
-        <IconButton label="Queue" onClick={() => open('queue')}>
+        <IconButton label={t("Queue")} onClick={() => open('queue')}>
           <ListMusic size={20} aria-hidden />
         </IconButton>
-        <IconButton label={muted || volume === 0 ? 'Unmute' : 'Mute'} onClick={toggleMute} className="max-lg:hidden">
+        <IconButton label={muted || volume === 0 ? t("Unmute") : t("Mute")} onClick={toggleMute} className="max-lg:hidden">
           {muted || volume === 0 ? <VolumeX size={20} aria-hidden /> : <Volume2 size={20} aria-hidden />}
         </IconButton>
         <input
@@ -65,10 +66,10 @@ export function PlayerBar() {
           step={0.01}
           value={muted ? 0 : volume}
           onChange={(event) => setVolume(Number(event.target.value))}
-          aria-label="Volume"
+          aria-label={t("Volume")}
           className="hidden h-11 w-24 cursor-pointer accent-[var(--c-accent)] xl:block"
         />
-        <IconButton label="Open full-screen player" onClick={() => open('player')}>
+        <IconButton label={t("Open full-screen player")} onClick={() => open('player')}>
           <Maximize2 size={20} aria-hidden />
         </IconButton>
       </div>

@@ -58,11 +58,11 @@ rebuild it. A single page keeps one `<audio>` element alive by construction. The
 no server-rendered HTML for crawlers; a music app behind search and sessions gives that up
 cheaply, and link previews can be added later at the Worker without touching the app.
 
-**Cloudflare serves the app; the Worker only proxies `/api/*`.** Static files are served by
-Cloudflare's asset layer without running any code, so page views cost no CPU time and no
-subrequests (the Workers limits). `run_worker_first: ["/api/*"]` in `client/wrangler.jsonc`
-is what routes only API calls to the Worker. The API origin is a runtime variable
-(`API_ORIGIN`), so it can change in the dashboard without a rebuild.
+**Cloudflare serves assets; the Worker proxies APIs and renders public metadata.**
+Scripts, icons and other static assets bypass the Worker. API calls and the public SEO
+routes listed in `run_worker_first` reach it. The API origin is a runtime variable
+(`API_ORIGIN`), so it can change without a rebuild. Public share pages receive metadata,
+not a second rendering of the application.
 
 **Deep links and refresh use `not_found_handling: "single-page-application"`, not
 `_redirects`.** Tried and measured: Cloudflare's asset layer reports
@@ -81,7 +81,7 @@ hosting layer adds next. The allowlist guarantees no internal host name, replica
 canonical link or cookie ever reaches a page. Compressed bodies lose their encoding and
 length headers because the runtime has already decoded them.
 
-**Modals are history entries, and their state is the address.** `?modal=player&modal=queue`.
+**Modals are history entries, and their state is the address.** `?player=open&modal=queue`. The player is independent; standard dialogs replace one another.
 Back closes the topmost, refresh restores, links share, and an invalid value falls back to
 the page. A link that lands on a modal gets a synthesised stack beneath it
 (`structureModalHistory`) so Back never leaves the app with a modal open. Closing a modal
@@ -93,7 +93,8 @@ not survive a shared link).
 **Local-first library, mirrored to the account.** Likes, playlists, history and searches
 stay in the browser so they are instant and work offline; for a signed-in listener they
 are mirrored through a retrying outbox, and signing in merges both ways as a union.
-Playlists stay on the device (the account stores plays, likes and searches).
+Versioned documents sync playlists, interests and preferences too, with tombstones for
+deletions. Different accounts have separate device copies. See [UPGRADE.md](UPGRADE.md).
 This replaces the earlier rule that "the library is the account".
 
 **Listening time follows the playhead.** Wall-clock between play and stop would count
@@ -181,11 +182,11 @@ DNS-rebinding window; the allow-list of hosts keeps it small. And git history: e
 commits still contain names, and removing them means rewriting history, which this repository
 does not do. The working tree and every artefact built from it are clean.
 
-**Accounts are email and password, nothing else.** scrypt for passwords; 256-bit random
+**Accounts use a display name, email, password and explicit policy consent.** scrypt for passwords; 256-bit random
 sign-in tokens of which only a SHA-256 is stored (30 days, eight per account); lockout per
 address; the same error for an unknown address and a wrong password; deleting the account
-needs the password again and cascades. Display name and avatar are derived from the
-email, so the sign-up form is two fields.
+needs the password again and cascades. The UI collects the name and credentials first,
+then asks for Terms/Privacy acceptance. The older two-field API remains compatible.
 Consequence worth knowing: with no email verification there is no password reset.
 
 **The account token is kept in `localStorage`.** The API lives on another origin from the

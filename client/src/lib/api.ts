@@ -1,3 +1,5 @@
+import { t } from './i18n';
+import type { Documents } from './accountSync';
 import { listeningSnapshot } from './listening-cache';
 import { absolutizeAssets } from './assets';
 /**
@@ -77,6 +79,7 @@ const ACCOUNT_ERROR_CODES = new Set([
   'invalid_credentials',
   'email_taken',
   'account_locked',
+  'account_banned',
 ]);
 
 /**
@@ -119,7 +122,7 @@ export function onAuthInvalid(handler: (() => void) | null): void {
  * the same for every listener, and keeping the header off those calls is what lets
  * the edge cache keep serving them to signed-in listeners too.
  */
-const ACCOUNT_PATHS = ['/api/v1/auth/', '/api/v1/me', '/api/v1/recommendations'];
+const ACCOUNT_PATHS = ['/api/v1/admin/', '/api/v1/auth/', '/api/v1/me', '/api/v1/recommendations'];
 
 export function carriesAccountToken(path: string): boolean {
   return ACCOUNT_PATHS.some((prefix) => path.startsWith(prefix));
@@ -217,7 +220,7 @@ export async function ensureSession(force = false): Promise<SessionState> {
     if (!response.ok) {
       const payload = await safeJson(response);
       throw new ApiError(
-        payload?.error?.message ?? 'Could not open a session.',
+        payload?.error?.message ?? t("Could not open a session."),
         payload?.error?.code ?? 'session_failed',
         response.status,
       );
@@ -286,7 +289,7 @@ export async function apiUpload<T>(path: string, form: FormData, options: Reques
     response = await fetch(`${API_BASE}${path}`, { method: 'POST', headers, body: form, signal: options.signal });
   } catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
-    throw new ApiError('The server is unreachable. Check your connection.', 'network_error', 0);
+    throw new ApiError(t("The server is unreachable. Check your connection."), 'network_error', 0);
   }
   if (response.status === 401) {
     const payload = await safeJson(response);
@@ -297,11 +300,11 @@ export async function apiUpload<T>(path: string, form: FormData, options: Reques
       return apiUpload<T>(path, form, { ...options, _retried: true });
     }
     if (code === 'auth_invalid') authInvalidHandler?.();
-    throw new ApiError(payload?.error?.message ?? 'Sign in to continue.', code || 'unauthorized', 401);
+    throw new ApiError(payload?.error?.message ?? t("Sign in to continue."), code || 'unauthorized', 401);
   }
   if (!response.ok) {
     const payload = await safeJson(response);
-    const message = payload?.error?.message ?? 'That upload failed.';
+    const message = payload?.error?.message ?? t("That upload failed.");
     const error = new ApiError(message, payload?.error?.code ?? 'request_failed', response.status);
     if (response.status >= 500) console.warn(`[Auralis] API POST ${path} failed (${response.status}): ${message}`);
     throw error;
@@ -372,9 +375,9 @@ export async function apiPublicGet<T>(path: string, options: { signal?: AbortSig
     });
   } catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
-    throw new ApiError('The server is unreachable. Check your connection.', 'network_error', 0);
+    throw new ApiError(t("The server is unreachable. Check your connection."), 'network_error', 0);
   }
-  if (!response.ok) throw new ApiError('That request failed.', 'request_failed', response.status);
+  if (!response.ok) throw new ApiError(t("That request failed."), 'request_failed', response.status);
   return absolutizeAssets((await response.json()) as T);
 }
 
@@ -405,7 +408,7 @@ async function request<T>(
     });
   } catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
-    throw new ApiError('The server is unreachable. Check your connection.', 'network_error', 0);
+    throw new ApiError(t("The server is unreachable. Check your connection."), 'network_error', 0);
   }
 
   if (response.status === 401) {
@@ -418,14 +421,14 @@ async function request<T>(
       return request<T>(method, path, body, { ...options, _retried: true });
     }
     if (code === 'auth_invalid') authInvalidHandler?.();
-    throw new ApiError(payload?.error?.message ?? 'Sign in to continue.', code || 'unauthorized', 401);
+    throw new ApiError(payload?.error?.message ?? t("Sign in to continue."), code || 'unauthorized', 401);
   }
 
   if (response.status === 429) {
     const payload = await safeJson(response);
     const retryAfter = Number(response.headers.get('Retry-After') ?? payload?.error?.retry_after ?? 30);
     throw new ApiError(
-      payload?.error?.message ?? 'Slow down a moment.',
+      payload?.error?.message ?? t("Slow down a moment."),
       payload?.error?.code === 'account_locked' ? 'account_locked' : 'rate_limited',
       429,
       retryAfter,
@@ -435,7 +438,7 @@ async function request<T>(
   if (!response.ok) {
     const payload = await safeJson(response);
     const code = payload?.error?.code ?? 'request_failed';
-    const message = payload?.error?.message ?? 'That request failed.';
+    const message = payload?.error?.message ?? t("That request failed.");
     if (response.status >= 500) {
       console.warn(`[Auralis] API ${method} ${path} failed (${response.status} ${code}): ${message}`);
     }
@@ -554,14 +557,17 @@ export const api = {
   recognize: (blob: Blob) => apiPost<RecognitionResponse>('/api/v1/recognize', blob, {}),
 
   /** 90 days of uptime, response times and incidents. Public: needs no session. */
-  uptime: (signal?: AbortSignal) => apiPublicGet<UptimeSnapshot>('/api/v1/uptime', { signal }),
+  uptime: (signal?: AbortSignal) => apiPublicGet<UptimeSnapshot>('/api/v1/uptime?measured=1', { signal }),
 
   /* ------------------------------------------------------------------ accounts */
-  register: (email: string, password: string) =>
-    apiPost<AuthResponse>('/api/v1/auth/register', { email, password }),
+  register: (email: string, password: string, display_name?: string, terms_accepted?: boolean) =>
+    apiPost<AuthResponse>(display_name === undefined ? '/api/v1/auth/register' : '/api/v1/auth/register-v2', { email, password, display_name, terms_accepted }),
   login: (email: string, password: string) =>
     apiPost<AuthResponse>('/api/v1/auth/login', { email, password }),
   logout: () => apiPost<{ ok: boolean }>('/api/v1/auth/logout'),
+  accountState: (version?: number) => apiGet<Documents>(`/api/v1/me/state${version === undefined ? '' : `?version=${version}`}`),
+  patchState: (changes: Documents) => apiPatch<Documents>('/api/v1/me/state', { changes }),
+  feed: (refresh = false) => refresh ? apiPost<TrackList>('/api/v1/me/feed/refresh') : apiGet<TrackList>('/api/v1/me/feed'),
   me: () => apiGet<MeResponse>('/api/v1/me'),
   updateProfile: (patch: { display_name?: string; avatar_seed?: string }) =>
     apiPatch<AccountUser>('/api/v1/me', patch),

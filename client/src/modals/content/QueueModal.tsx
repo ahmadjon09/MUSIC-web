@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n';
 import { ArrowUpToLine, Trash2, X } from 'lucide-react';
 import { formatLongDuration } from '../../lib/format';
 import { usePlayer } from '../../stores/player';
@@ -30,16 +31,16 @@ function Row({ track, index, current, playing, upcoming }: { track: Track; index
         <span className="min-w-0">
           <span className={current ? 'block truncate text-[15px] font-semibold leading-snug text-accent-text' : 'block truncate text-[15px] font-medium leading-snug'}>{track.title}</span>
           <span className="block truncate text-[13px] leading-snug text-ink-1">{track.artist.username}</span>
-          <span className="sr-only">, play</span>
+          <span className="sr-only">{t(", play")}</span>
         </span>
       </button>
       {upcoming && index > queueIndex + 1 && (
-        <IconButton label={`Play ${track.title} next`} onClick={() => moveInQueue(index, queueIndex + 1)}>
+        <IconButton label={t("Play {v0} next", { v0: track.title })} onClick={() => moveInQueue(index, queueIndex + 1)}>
           <ArrowUpToLine size={20} aria-hidden />
         </IconButton>
       )}
       {upcoming && (
-        <IconButton label={`Remove ${track.title} from the queue`} onClick={() => removeFromQueue(index)}>
+        <IconButton label={t("Remove {v0} from the queue", { v0: track.title })} onClick={() => removeFromQueue(index)}>
           <X size={20} aria-hidden />
         </IconButton>
       )}
@@ -65,23 +66,23 @@ export default function QueueModal() {
   return (
     <>
       <ModalHeader
-        title="Queue"
+        title={t("Queue")}
         onClose={close}
         trailing={
           queue.length > 0 ? (
-            <IconButton label="Clear queue" onClick={() => { clearQueue(); close(); }}>
+            <IconButton label={t("Clear queue")} onClick={() => { clearQueue(); close(); }}>
               <Trash2 size={20} aria-hidden />
             </IconButton>
           ) : undefined
         }
       />
       {!current ? (
-        <EmptyState title="Your queue is empty" body="Play something and what comes next shows up here." action={<Button onClick={close}>Close</Button>} />
+        <EmptyState title={t("Your queue is empty")} body={t("Play something and what comes next shows up here.")} action={<Button onClick={close}>{t("Close")}</Button>} />
       ) : (
         <ModalBody className="px-3">
           <section aria-labelledby="queue-now">
             <h3 id="queue-now" className="px-1 pb-1 text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-2">
-              Now playing{origin ? ` · ${origin}` : ''}
+              {t("Now playing")}{origin ? ` · ${origin}` : ''}
             </h3>
             <ul>
               <Row track={current} index={index} current playing={isPlaying} upcoming={false} />
@@ -90,10 +91,10 @@ export default function QueueModal() {
 
           <section aria-labelledby="queue-next" className="mt-3">
             <h3 id="queue-next" className="px-1 pb-1 text-[12px] font-semibold uppercase tracking-[0.1em] text-ink-2">
-              Next up{upcoming.length > 0 ? ` · ${upcoming.length} ${upcoming.length === 1 ? 'track' : 'tracks'} · ${formatLongDuration(remainingMs)}` : ''}
+              {t("Next up")}{upcoming.length > 0 ? ` · ${t("{count} tracks", { count: upcoming.length })} · ${formatLongDuration(remainingMs)}` : ''}
             </h3>
             {upcoming.length === 0 ? (
-              <p className="px-1 py-3 text-[14px] leading-relaxed text-ink-2">{autoplay ? (extending ? 'Finding more music like this…' : 'Nothing queued. Autoplay will find more when this ends.') : 'Nothing queued. Playback stops when this track ends.'}</p>
+              <p className="px-1 py-3 text-[14px] leading-relaxed text-ink-2">{autoplay ? (extending ? t("Finding more music like this…") : t("Nothing queued. Autoplay will find more when this ends.")) : t("Nothing queued. Playback stops when this track ends.")}</p>
             ) : (
               <ul>
                 {upcoming.map((track, i) => (
@@ -105,10 +106,10 @@ export default function QueueModal() {
 
           <div className="mt-4 flex items-center gap-3 rounded-xl bg-surface-2 py-1 pl-4 pr-2">
             <div className="min-w-0 flex-1">
-              <p className="text-[15px] font-medium">Autoplay</p>
-              <p className="text-[13px] leading-snug text-ink-2">Keep playing similar music when the queue ends.</p>
+              <p className="text-[15px] font-medium">{t("Autoplay")}</p>
+              <p className="text-[13px] leading-snug text-ink-2">{t("Keep playing similar music when the queue ends.")}</p>
             </div>
-            <Switch checked={autoplay} onChange={setAutoplay} label="Autoplay" />
+            <Switch checked={autoplay} onChange={setAutoplay} label={t("Autoplay")} />
           </div>
         </ModalBody>
       )}

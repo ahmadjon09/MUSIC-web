@@ -62,8 +62,8 @@ _WEAK = frozenset(
 
 #: An account row plus the version of its uploaded photo, when it has one.
 USER_SELECT = (
-    "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at "
-    "FROM users u LEFT JOIN profile_photo p ON p.user_id = u.id "
+    "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at, a.role, a.banned "
+    "FROM users u LEFT JOIN profile_photo p ON p.user_id = u.id LEFT JOIN account_access a ON a.user_id=u.id "
 )
 
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
@@ -85,6 +85,8 @@ class User:
     #: The uploaded photo's version, or ``None`` while the generated avatar is shown.
     photo: str | None = None
     photo_at: int = 0
+    role: str = "user"
+    banned: bool = False
 
     @property
     def avatar_url(self) -> str:
@@ -97,6 +99,7 @@ class User:
     def public(self) -> dict[str, Any]:
         return {
             "id": self.id,
+            "role": self.role,
             "email": self.email,
             "display_name": self.display_name,
             "avatar_url": self.avatar_url,
@@ -329,6 +332,8 @@ class AccountService:
     def _user(row: sqlite3.Row) -> User:
         keys = row.keys()
         return User(
+            role=(row["role"] or "user") if "role" in keys else "user",
+            banned=bool(row["banned"]) if "banned" in keys else False,
             id=row["id"], email=row["email"], display_name=row["display_name"],
             avatar_seed=row["avatar_seed"], created_at=int(row["created_at"]),
             photo=(row["photo_digest"] if "photo_digest" in keys else None),
@@ -337,15 +342,19 @@ class AccountService:
 
     # ------------------------------------------------------------------ credentials
     async def register(
-        self, email: str, password: str, *, label: str = "", device: str = ""
+        self, email: str, password: str, *, label: str = "", device: str = "",
+        display_name: str | None = None, terms_accepted: bool | None = None,
     ) -> tuple[User, str, int]:
+        if terms_accepted is False or (display_name is not None and terms_accepted is not True):
+            raise InvalidRequest("Accept the Terms of Service and Privacy Policy.")
+        name = normalise_display_name(display_name) if display_name is not None else None
         email = normalise_email(email)
         check_password(password, email)
         stored = await asyncio.to_thread(hash_password, password)
         user_id = secrets.token_hex(8)
         now = int(self._clock())
         user = User(
-            id=user_id, email=email, display_name=display_name_from_email(email),
+            id=user_id, email=email, display_name=name or display_name_from_email(email),
             avatar_seed=make_avatar_seed(user_id, email), created_at=now,
         )
 
@@ -358,12 +367,16 @@ class AccountService:
                 )
             except sqlite3.IntegrityError as exc:
                 raise EmailTaken("An account with this email already exists. Sign in instead.") from exc
+            if terms_accepted:
+                conn.execute("INSERT INTO account_consent(user_id, version, accepted_at) VALUES (?,?,?)", (user.id, "2026-11", now))
             return self._issue_token(conn, user.id, now, label, device)
 
         token, expires = await self.db.write(tx)
         # The account and its first sign-in travel together: a restored Space has to keep
         # the browser that registered signed in.
         self._mirrored(("user", user.id), ("tokens", user.id))
+        if terms_accepted:
+            self._mirrored(("documents", user.id))
         return user, token, expires
 
     async def login(
@@ -384,6 +397,9 @@ class AccountService:
         if row is None or not ok:
             self._note_failure(email)
             raise InvalidCredentials("That email and password do not match.")
+        if row["banned"]:
+            from ..core.errors import AppError
+            raise AppError("This account has been suspended.", status=403, code="account_banned")
         self._failures.pop(email, None)
         now = int(self._clock())
         user = self._user(row)
@@ -475,19 +491,16 @@ class AccountService:
             return None
         digest = token_digest(token)
         now = self._clock()
-        memo = self._memo.get(digest)
-        if memo is not None and now - memo[2] < 60 and memo[1] > now:
-            return memo[0]
         row = await self.db.read(
             lambda c: c.execute(
-                "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at, "
+                "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at, a.role, a.banned, "
                 "t.expires_at AS t_expires, t.last_used_at AS t_used "
                 "FROM auth_tokens t JOIN users u ON u.id = t.user_id "
-                "LEFT JOIN profile_photo p ON p.user_id = u.id WHERE t.token_hash = ?",
+                "LEFT JOIN profile_photo p ON p.user_id = u.id LEFT JOIN account_access a ON a.user_id=u.id WHERE t.token_hash = ?",
                 (digest,),
             ).fetchone()
         )
-        if row is None or int(row["t_expires"]) <= now:
+        if row is None or bool(row["banned"]) or int(row["t_expires"]) <= now:
             self._memo.pop(digest, None)
             return None
         user = self._user(row)

@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { useRef } from 'react';
 import { Artwork } from '../ui/Artwork';
 import { LikeButton } from '../ui/LikeButton';
@@ -31,7 +32,7 @@ export function MiniPlayer() {
     <div className="fixed inset-x-2 z-player md:hidden" style={{ bottom: 'calc(var(--tab-h) + var(--sab) + 8px)' }}>
       <div
         role="group"
-        aria-label="Now playing"
+        aria-label={t("Now playing")}
         className="relative flex h-16 touch-pan-x items-center overflow-hidden rounded-xl bg-surface-3 pr-1 shadow-3"
         onPointerDown={(event) => (start.current = { y: event.clientY, x: event.clientX })}
         onPointerUp={(event) => {
@@ -49,7 +50,7 @@ export function MiniPlayer() {
             <span className={error ? 'block truncate text-[12.5px] leading-snug text-warn' : 'block truncate text-[12.5px] leading-snug text-ink-1'}>
               {error ?? track.artist.username}
             </span>
-            <span className="sr-only">, open player</span>
+            <span className="sr-only">{t(", open player")}</span>
           </span>
         </button>
         <LikeButton track={track} />

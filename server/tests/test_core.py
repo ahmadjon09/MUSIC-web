@@ -626,6 +626,7 @@ class TestOriginPatterns:
     def test_wildcard_subdomain_matches_any_depth(self) -> None:
         cfg = settings(allowed_origins=("https://*.workers.dev",))
         assert origin_allowed(cfg, "https://auralis-client.maxmudov8883.workers.dev", None) is True
+        assert origin_allowed(cfg, "https://auralis.vebox.uz", None) is False
         assert origin_allowed(cfg, "https://a.b.example.workers.dev", None) is True
 
     def test_wildcard_does_not_match_bare_suffix_or_lookalike(self) -> None:
@@ -664,6 +665,7 @@ class TestOriginPatterns:
 
         cfg = settings(allowed_origins=DEFAULT_ALLOWED_ORIGINS, environment="production")
         assert origin_allowed(cfg, "https://auralis-client.maxmudov8883.workers.dev", None) is True
+        assert origin_allowed(cfg, "https://auralis.vebox.uz", None) is True
         assert origin_allowed(cfg, "https://ahmadjon09-fd33d.hf.space", None) is True
         assert origin_allowed(cfg, "https://evil.example", None) is False
 

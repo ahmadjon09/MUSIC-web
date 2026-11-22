@@ -72,20 +72,18 @@ describe('Back closes the topmost modal and nothing else', () => {
   it('opening pushes an entry; the browser Back button closes it and stays on the page', async () => {
     mount('/library');
     await click('open-player');
-    expect(url()).toBe('/library?modal=player');
+    expect(url()).toBe('/library?player=open');
     await back();
     expect(url()).toBe('/library');
     expect(stack()).toBe('');
   });
 
-  it('stacked modals close one at a time, in reverse order', async () => {
+  it('a standard modal replaces the previous one while the player remains open', async () => {
     mount('/library');
     await click('open-player');
     await click('open-queue');
     await click('open-track');
-    expect(stack()).toBe(`player,queue,track.${TRACK}`);
-    await back();
-    expect(stack()).toBe('player,queue');
+    expect(stack()).toBe(`player,track.${TRACK}`);
     await back();
     expect(stack()).toBe('player');
     await back();
@@ -164,7 +162,7 @@ describe('deep links and refreshes restore the modal, with a stack beneath it', 
   });
 
   it('a deep link to stacked modals unwinds one at a time', async () => {
-    mount('/library?modal=player&modal=queue');
+    mount('/library?player=open&modal=queue');
     expect(stack()).toBe('player,queue');
     await back();
     expect(stack()).toBe('player');
@@ -204,7 +202,7 @@ describe('leaving a page from inside a modal', () => {
     await waitFor(() => expect(url()).toBe('/artist/q1'));
     expect(stack()).toBe('');
     await back();
-    expect(url()).toBe('/library'); // not /library?modal=player
+    expect(url()).toBe('/library'); // not /library?player=open
     expect(stack()).toBe('');
   });
 

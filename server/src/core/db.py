@@ -183,6 +183,62 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (user_id, track_id)
     );
     """,
+    # ---- v4: account documents, consent receipts and pre-generated feeds
+    """
+    CREATE TABLE account_document (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY(user_id, key)
+    );
+    CREATE TABLE account_consent (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        version TEXT NOT NULL,
+        accepted_at INTEGER NOT NULL
+    );
+    CREATE TABLE recommendation_feed (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        items TEXT NOT NULL,
+        generated_at INTEGER NOT NULL
+    );
+    CREATE TABLE server_restart (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at INTEGER NOT NULL
+    );
+    ALTER TABLE status_daily ADD COLUMN synthetic INTEGER NOT NULL DEFAULT 0;
+    """,
+    # ---- v5: operator access, audit trail and measured operational samples
+    """
+    CREATE TABLE account_access (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user','admin')),
+        banned INTEGER NOT NULL DEFAULT 0,
+        reason TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE admin_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor_id TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        at INTEGER NOT NULL
+    );
+    CREATE TABLE admin_sample (
+        at INTEGER PRIMARY KEY,
+        cpu_percent REAL,
+        rss_mb REAL,
+        disk_used_percent REAL,
+        requests_per_second REAL,
+        errors_per_second REAL,
+        latency_ms REAL
+    );
+    DELETE FROM status_daily WHERE synthetic=1;
+    """,
+
+
 )
 
 

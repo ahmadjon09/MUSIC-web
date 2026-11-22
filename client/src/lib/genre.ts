@@ -1,10 +1,12 @@
 /**
  * Catalogue genre labels are free text ("Hip-hop", "R&B", "Drum & Bass"),
- * the API's genre pages are twelve fixed slugs. This maps one to the other, so
+ * the API's genre pages use fixed slugs. This maps one to the other, so
  * the library can say "you keep playing hip-hop" without guessing.
  */
 
 export const GENRE_SLUGS = [
+  'uzbek',
+  'pop',
   'lofi',
   'house',
   'techno',
@@ -22,6 +24,8 @@ export const GENRE_SLUGS = [
 export type GenreSlug = (typeof GENRE_SLUGS)[number];
 
 const ALIASES: Record<GenreSlug, string[]> = {
+  uzbek: ['uzbek', 'uzbekistan', 'o‘zbek', "o'zbek", 'узбек'],
+  pop: ['pop', 'pop music'],
   lofi: ['lo-fi', 'lofi', 'lo fi', 'chillhop', 'study beats'],
   house: ['house', 'deep house', 'tech house', 'afro house'],
   techno: ['techno', 'acid', 'minimal'],

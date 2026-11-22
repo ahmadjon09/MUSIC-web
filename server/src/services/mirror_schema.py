@@ -20,6 +20,22 @@ digest the local database already keeps.
 from __future__ import annotations
 
 SCHEMA: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS acct_audit (id INTEGER PRIMARY KEY, actor_id TEXT NOT NULL, target_id TEXT NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS acct_access (user_id TEXT PRIMARY KEY, role TEXT NOT NULL, banned INTEGER NOT NULL, reason TEXT NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS status_restart (started_at INTEGER PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS acct_document (
+        user_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+        revision INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        PRIMARY KEY(user_id,key)
+    );
+    CREATE TABLE IF NOT EXISTS acct_consent (
+        user_id TEXT PRIMARY KEY, version TEXT NOT NULL, accepted_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS acct_feed (
+        user_id TEXT PRIMARY KEY, items TEXT NOT NULL, generated_at INTEGER NOT NULL
+    );
+    """,
     # ---- accounts
     """
     CREATE TABLE IF NOT EXISTS acct_user (
@@ -140,7 +156,7 @@ SCHEMA: tuple[str, ...] = (
 
 #: Bumped when ``SCHEMA`` changes shape; a mirror refuses to run on a lower version so a
 #: half-applied schema cannot look fine while losing writes.
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "4"
 
 
 def split(script: str) -> list[str]:

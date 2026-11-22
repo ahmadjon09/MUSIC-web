@@ -43,7 +43,7 @@ os.environ.setdefault("SESSION_SECRET", "demo-secret")
 os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("LOG_JSON", "false")
 
-from src.api import deps, routes_account, routes_art, routes_catalog, routes_media, routes_system  # noqa: E402
+from src.api import deps, routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_admin, routes_seo  # noqa: E402
 from src.core.config import Settings  # noqa: E402
 from src.core.db import Database  # noqa: E402
 from src.core.errors import NotFound, register_error_handlers  # noqa: E402
@@ -372,6 +372,12 @@ def build_app() -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        # Test-only operator setup; this module is excluded from server deployments.
+        admin_email = os.environ.get('DEMO_ADMIN_EMAIL')
+        admin_password = os.environ.get('DEMO_ADMIN_PASSWORD')
+        if admin_email and admin_password:
+            admin, _, _ = await accounts.register(admin_email, admin_password, display_name='Demo Operator', terms_accepted=True)
+            await db.write(lambda c: c.execute("INSERT INTO account_access(user_id,role,updated_at) VALUES (?,'admin',?)", (admin.id, int(time.time()))))
         # On the serving loop, so nothing loop-bound is created on a throwaway one.
         await backfill_status(status)
 
@@ -383,16 +389,22 @@ def build_app() -> FastAPI:
                     await status.record(component.id, "ok", {"api": 38, "search": 420, "playback": 260, "discovery": 510, "artwork": 150, "accounts": 55}[component.id] * (0.8 + 0.5 * rng.random()))
                 await asyncio.sleep(20)
 
+        from src.services.admin import Sampler
+        sampler = asyncio.create_task(Sampler(services).run())
         beat = asyncio.create_task(heartbeat())
         yield
+        sampler.cancel()
+        await asyncio.gather(sampler, return_exceptions=True)
         beat.cancel()
         shutdown = getattr(services.audio, "shutdown", None)
         if shutdown is not None:
             await shutdown()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    from src.core.middleware import RequestContextMiddleware
+    app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)
-    for router in (routes_system, routes_catalog, routes_media, routes_art, routes_account):
+    for router in (routes_system, routes_catalog, routes_media, routes_art, routes_account, routes_admin, routes_seo):
         app.include_router(router.router, prefix="/api/v1")
     app.state.services = services
     return app

@@ -18,6 +18,7 @@ export const ROUTE_ROOTS = [
   'playlist',
   'profile',
   'status',
+  'admin',
   'about',
   'privacy',
   'terms',

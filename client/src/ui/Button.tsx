@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { cn } from '../lib/cn';
@@ -65,9 +66,9 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
     <button
       ref={ref}
       type={type}
-      aria-label={label}
+      aria-label={t(label)}
       aria-pressed={pressed}
-      title={label}
+      title={t(label)}
       className={cn(
         'inline-grid size-11 shrink-0 select-none place-items-center rounded-full',
         'transition-[background-color,color,transform] duration-150 active:scale-90 disabled:opacity-40',

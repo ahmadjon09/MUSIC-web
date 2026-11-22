@@ -1,6 +1,7 @@
+import { localeTag, useLocale, t } from './i18n';
 /** One place for every number, date and duration the UI shows. */
 
-const numberFormatter = new Intl.NumberFormat('en-US');
+const numberFormatter = { format: (n: number) => new Intl.NumberFormat(localeTag()).format(n) };
 
 export function formatCount(value: number | null | undefined): string {
   const n = Number(value ?? 0);
@@ -31,6 +32,7 @@ export function formatDuration(ms: number | null | undefined): string {
 
 export function formatLongDuration(ms: number | null | undefined): string {
   const totalMinutes = Math.round((ms ?? 0) / 60_000);
+  if (useLocale.getState().language !== 'en') return formatSpan(Math.max(0, totalMinutes) * 60);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (hours === 0) return `${minutes} min`;
@@ -43,6 +45,11 @@ export function formatRelativeDate(iso: string | null | undefined): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const diffDays = Math.round((Date.now() - date.getTime()) / 86_400_000);
+  if (useLocale.getState().language !== 'en') {
+    const unit: Intl.RelativeTimeFormatUnit = diffDays < 7 ? 'day' : diffDays < 30 ? 'week' : diffDays < 365 ? 'month' : 'year';
+    const divisor = unit === 'day' ? 1 : unit === 'week' ? 7 : unit === 'month' ? 30 : 365;
+    return new Intl.RelativeTimeFormat(localeTag(), { numeric: 'auto' }).format(-Math.round(diffDays / divisor), unit);
+  }
   if (diffDays < 1) return 'today';
   if (diffDays === 1) return 'yesterday';
   if (diffDays < 7) return `${diffDays} days ago`;
@@ -62,7 +69,7 @@ export function formatDate(iso: string | null | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  return date.toLocaleDateString(localeTag(), { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
 /** ISO-8601 duration for structured data (MusicRecording.duration). */
@@ -105,9 +112,9 @@ export function truncate(text: string, max = 60): string {
 export function timeAgo(seconds: number | null | undefined, now = Date.now()): string {
   if (!seconds) return '';
   const diff = Math.round((now / 1000 - seconds));
-  if (diff < 45) return 'just now';
+  if (diff < 45) return t('just now');
   const units: [Intl.RelativeTimeFormatUnit, number][] = [['minute', 60], ['hour', 3600], ['day', 86400]];
-  const formatter = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+  const formatter = new Intl.RelativeTimeFormat(localeTag(), { numeric: 'auto' });
   let chosen: [Intl.RelativeTimeFormatUnit, number] = ['minute', 60];
   for (const unit of units) if (diff >= unit[1]) chosen = unit;
   return formatter.format(-Math.round(diff / chosen[1]), chosen[0]);
@@ -115,18 +122,24 @@ export function timeAgo(seconds: number | null | undefined, now = Date.now()): s
 
 /** "Mar 4, 14:07" from epoch seconds. */
 export function formatDateTime(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString('en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return new Date(seconds * 1000).toLocaleString(localeTag(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 /** "Mar 4" from a `YYYY-MM-DD` day (UTC, so the label never slips a day with the viewer's time zone). */
 export function formatDay(day: string): string {
   const date = new Date(`${day}T00:00:00Z`);
-  return Number.isNaN(date.getTime()) ? day : date.toLocaleDateString('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return Number.isNaN(date.getTime()) ? day : date.toLocaleDateString(localeTag(), { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
 /** "12 min", "3 h 5 min", "2 d" for a span in seconds. */
 export function formatSpan(seconds: number): string {
   const minutes = Math.max(1, Math.round(seconds / 60));
+  if (useLocale.getState().language !== 'en') {
+    const unit = (n: number, name: string) => new Intl.NumberFormat(localeTag(), { style: 'unit', unit: name, unitDisplay: 'short' }).format(n);
+    if (minutes < 60) return unit(minutes, 'minute');
+    if (minutes < 1440) return unit(Math.floor(minutes / 60), 'hour') + (minutes % 60 ? ' ' + unit(minutes % 60, 'minute') : '');
+    return unit(Math.round(minutes / 1440), 'day');
+  }
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;

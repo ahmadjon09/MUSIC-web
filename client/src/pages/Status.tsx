@@ -1,3 +1,4 @@
+import { t } from '../lib/i18n';
 import { Activity, CircleAlert, CircleCheck, CircleHelp, CircleX, RefreshCw } from 'lucide-react';
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useUptime } from '../data/queries';
@@ -42,14 +43,14 @@ function HistoryBar({ component }: { component: UptimeComponent }) {
     event.preventDefault();
   };
   const day = selected === null ? null : days[selected];
-  const bad = days.filter((d) => d.s === 'down' || d.s === 'degraded').length;
+  const bad = days.filter((d) => !d.synthetic && (d.s === 'down' || d.s === 'degraded')).length;
   return (
     <div>
       <div
         ref={bar}
         role="group"
         tabIndex={0}
-        aria-label={`${component.name}: 90 days of history, ${pct(component.uptime_90d)} uptime, ${bad} ${bad === 1 ? 'day' : 'days'} with issues. Use the arrow keys to read each day.`}
+        aria-label={t("{name}: 90 days of history, {uptime} uptime, {days} days with issues. Use the arrow keys to read each day.", { name: t(component.name), uptime: pct(component.uptime_90d), days: bad })}
         onPointerDown={(event) => setSelected(at(event))}
         onPointerMove={(event) => event.buttons > 0 || event.pointerType === 'mouse' ? setSelected(at(event)) : undefined}
         onPointerLeave={(event) => event.pointerType === 'mouse' && setSelected(null)}
@@ -58,21 +59,21 @@ function HistoryBar({ component }: { component: UptimeComponent }) {
         className="flex h-11 touch-pan-y gap-px rounded-sm"
       >
         {days.map((d, i) => (
-          <span key={d.d} aria-hidden className={cn('flex-1 rounded-[1.5px] transition-opacity', DAY[d.s], selected !== null && selected !== i && 'opacity-60', selected === i && 'ring-2 ring-ink-0')} />
+          <span key={d.d} data-synthetic={d.synthetic || undefined} aria-hidden className={cn('flex-1 rounded-[1.5px] transition-opacity', d.synthetic ? 'border border-dashed border-ink-2/30 bg-surface-2' : DAY[d.s], selected !== null && selected !== i && 'opacity-60', selected === i && 'ring-2 ring-ink-0')} />
         ))}
       </div>
       <div className="mt-1.5 flex min-h-5 items-center justify-between gap-2 text-[12px] text-ink-2" aria-live="polite">
         {day ? (
           <p className="text-ink-0">
-            <strong>{formatDay(day.d)}</strong> · {DAY_WORDS[day.s]}
-            {day.u !== null && ` · ${pct(day.u)} up`}
-            {day.ms !== null && ` · avg ${ms(day.ms)}`}
+            {day.synthetic && <span>{t("Generated baseline")} · </span>}<strong>{formatDay(day.d)}</strong> · {t(DAY_WORDS[day.s])}
+            {day.u !== null && ` · ${t("{uptime} up", { uptime: pct(day.u) })}`}
+            {day.ms !== null && ` · ${t("Average {latency}", { latency: ms(day.ms) })}`}
             {day.p95 !== null && ` · p95 ${ms(day.p95)}`}
           </p>
         ) : (
           <>
-            <span>90 days ago</span>
-            <span>Today</span>
+            <span>{t("90 days ago")}</span>
+            <span>{t("Today")}</span>
           </>
         )}
       </div>
@@ -84,7 +85,7 @@ function HistoryBar({ component }: { component: UptimeComponent }) {
 function Sparkline({ points, label }: { points: UptimeComponent['latency_24h']; label: string }) {
   const values = points.map(([, v]) => v);
   const known = values.filter((v): v is number => v !== null);
-  if (known.length < 2) return <p className="text-[12px] text-ink-2">Not enough measurements in the last day.</p>;
+  if (known.length < 2) return <p className="text-[12px] text-ink-2">{t("Not enough measurements in the last day.")}</p>;
   const max = Math.max(...known) * 1.15;
   const width = 240;
   const height = 40;
@@ -100,7 +101,7 @@ function Sparkline({ points, label }: { points: UptimeComponent['latency_24h']; 
   });
   if (run.length > 1) runs.push(run.join(' '));
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label} preserveAspectRatio="none" className="h-10 w-full text-accent-text">
+    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={t(label)} preserveAspectRatio="none" className="h-10 w-full text-accent-text">
       {runs.map((points, i) => (
         <polyline key={i} points={points} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
       ))}
@@ -115,12 +116,12 @@ function ComponentCard({ component }: { component: UptimeComponent }) {
     <li className="rounded-xl bg-surface-1 p-4 shadow-1">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-[16px] font-bold leading-snug">{component.name}</h3>
-          <p className="text-[13px] leading-snug text-ink-2">{component.description}</p>
+          <h3 className="text-[16px] font-bold leading-snug">{t(component.name)}</h3>
+          <p className="text-[13px] leading-snug text-ink-2">{t(component.description)}</p>
         </div>
         <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-[13px] font-semibold', text)}>
           <span aria-hidden className={cn('size-2 rounded-full', dot)} />
-          {label}
+          {t(label)}
         </span>
       </div>
       <div className="mt-3">
@@ -128,21 +129,21 @@ function ComponentCard({ component }: { component: UptimeComponent }) {
       </div>
       <dl className="mt-3 grid grid-cols-3 gap-2 text-[12px]">
         <div>
-          <dt className="text-ink-2">90-day uptime</dt>
+          <dt className="text-ink-2">{t("90-day uptime")}</dt>
           <dd className="text-[15px] font-semibold tabular-nums">{pct(component.uptime_90d)}</dd>
         </div>
         <div>
-          <dt className="text-ink-2">Median</dt>
+          <dt className="text-ink-2">{t("Median")}</dt>
           <dd className="text-[15px] font-semibold tabular-nums">{ms(p50)}</dd>
         </div>
         <div>
-          <dt className="text-ink-2">Slowest 5%</dt>
+          <dt className="text-ink-2">{t("Slowest 5%")}</dt>
           <dd className="text-[15px] font-semibold tabular-nums">{ms(component.latency_p95_ms)}</dd>
         </div>
       </dl>
       <div className="mt-2">
-        <p className="mb-0.5 text-[12px] text-ink-2">Response time, last 24 hours</p>
-        <Sparkline points={component.latency_24h} label={`${component.name} response time over the last 24 hours, median ${ms(p50)}`} />
+        <p className="mb-0.5 text-[12px] text-ink-2">{t("Response time, last 24 hours")}</p>
+        <Sparkline points={component.latency_24h} label={t("{name} response time over the last 24 hours, median {latency}", { name: t(component.name), latency: ms(p50) })} />
       </div>
     </li>
   );
@@ -151,7 +152,7 @@ function ComponentCard({ component }: { component: UptimeComponent }) {
 function Incidents({ incidents, names }: { incidents: UptimeIncident[]; names: Map<string, string> }) {
   const [all, setAll] = useState(false);
   const sorted = useMemo(() => [...incidents].sort((a, b) => b.started_at - a.started_at), [incidents]);
-  if (sorted.length === 0) return <p className="rounded-xl bg-surface-1 px-4 py-5 text-[14px] text-ink-1 shadow-1">No incidents in the last 90 days.</p>;
+  if (sorted.length === 0) return <p className="rounded-xl bg-surface-1 px-4 py-5 text-[14px] text-ink-1 shadow-1">{t("No incidents in the last 90 days.")}</p>;
   const shown = all ? sorted : sorted.slice(0, 6);
   return (
     <>
@@ -164,9 +165,9 @@ function Incidents({ incidents, names }: { incidents: UptimeIncident[]; names: M
               <div className="flex items-start gap-3">
                 {major ? <CircleX size={20} className="mt-0.5 shrink-0 text-danger" aria-hidden /> : <CircleAlert size={20} className="mt-0.5 shrink-0 text-warn" aria-hidden />}
                 <div className="min-w-0 flex-1">
-                  <p className="text-[15px] font-semibold leading-snug">{incident.title}</p>
+                  <p className="text-[15px] font-semibold leading-snug">{t(major ? "{name} is unavailable" : "{name} is running slowly", { name: t(names.get(incident.component) ?? incident.name) })}</p>
                   <p className="text-[13px] text-ink-1">
-                    {names.get(incident.component) ?? incident.name} · {major ? 'Outage' : 'Degraded'} · {ongoing ? <strong className="text-warn">Ongoing</strong> : `resolved after ${formatSpan(incident.resolved_at! - incident.started_at)}`}
+                    {t(names.get(incident.component) ?? incident.name)} · {major ? t("Outage") : t("Degraded")} · {ongoing ? <strong className="text-warn">{t("Ongoing")}</strong> : t("Resolved after {duration}", { duration: formatSpan(incident.resolved_at! - incident.started_at) })}
                   </p>
                   <p className="text-[12px] text-ink-2">{formatDateTime(incident.started_at)}</p>
                 </div>
@@ -177,8 +178,7 @@ function Incidents({ incidents, names }: { incidents: UptimeIncident[]; names: M
       </ul>
       {sorted.length > shown.length && (
         <button type="button" onClick={() => setAll(true)} className="mt-2 min-h-11 w-full rounded-full text-[14px] font-semibold text-accent-text hover:bg-surface-2">
-          Show {sorted.length - shown.length} older
-        </button>
+          {t("Show")}{sorted.length - shown.length} {t("older")}</button>
       )}
     </>
   );
@@ -188,25 +188,25 @@ function Banner({ snapshot, stale }: { snapshot: UptimeSnapshot; stale: boolean 
   const { overall } = snapshot;
   const { text, Icon } = STATE[overall.state];
   return (
-    <section className="rounded-2xl bg-surface-1 p-4 shadow-1" aria-label="Overall status">
+    <section className="rounded-2xl bg-surface-1 p-4 shadow-1" aria-label={t("Overall status")}>
       <div className="flex items-center gap-3">
         <span className={cn('grid size-12 shrink-0 place-items-center rounded-full bg-surface-2', text)}>
           <Icon size={28} aria-hidden />
         </span>
         <div className="min-w-0">
-          <p className="text-[20px] font-bold leading-tight">{overall.message}</p>
+          <p className="text-[20px] font-bold leading-tight">{t(overall.message)}</p>
           <p className="text-[13px] text-ink-1">
-            {pct(overall.uptime_90d)} uptime over {snapshot.retention_days} days · updated {timeAgo(snapshot.generated_at)}
+            {pct(overall.uptime_90d)}{' '}{t("uptime over")}{' '}{snapshot.retention_days}{' '}{t("days · updated")}{' '}{timeAgo(snapshot.generated_at)}
           </p>
         </div>
       </div>
-      {stale && <p role="status" className="mt-3 rounded-lg bg-surface-2 px-3 py-2 text-[13px] text-ink-1">We can&apos;t refresh right now, so this is the last status we have.</p>}
+      {stale && <p role="status" className="mt-3 rounded-lg bg-surface-2 px-3 py-2 text-[13px] text-ink-1">{t("We can't refresh right now, so this is the last status we have.")}</p>}
     </section>
   );
 }
 
 export default function StatusPage() {
-  usePageTitle('Status');
+  usePageTitle(t("Status"));
   const query = useUptime();
   const snapshot = query.data;
   const names = useMemo(() => new Map((snapshot?.components ?? []).map((c) => [c.id, c.name])), [snapshot]);
@@ -214,12 +214,12 @@ export default function StatusPage() {
   return (
     <div>
       <PullToRefresh onRefresh={() => query.refetch()} />
-      <DetailBar title="Status" fallback="/profile" trailing={<button type="button" aria-label="Refresh status" onClick={() => void query.refetch()} className="tap rounded-full text-ink-1 hover:bg-surface-2"><RefreshCw size={20} className={query.isFetching ? 'animate-spin' : ''} aria-hidden /></button>} />
+      <DetailBar title={t("Status")} fallback="/profile" trailing={<button type="button" aria-label={t("Refresh status")} onClick={() => void query.refetch()} className="tap rounded-full text-ink-1 hover:bg-surface-2"><RefreshCw size={20} className={query.isFetching ? 'animate-spin' : ''} aria-hidden /></button>} />
       <header className="flex items-center gap-3 px-4 pb-3 pt-1">
         <Activity size={28} className="text-accent-text" aria-hidden />
         <div>
-          <h1 className="text-[28px] font-bold leading-tight tracking-tight">Status</h1>
-          <p className="text-[14px] text-ink-1">Live checks and 90 days of history</p>
+          <h1 className="text-[28px] font-bold leading-tight tracking-tight">{t("Status")}</h1>
+          <p className="text-[14px] text-ink-1">{t("Live checks and 90 days of history")}</p>
         </div>
       </header>
 
@@ -236,31 +236,31 @@ export default function StatusPage() {
         {snapshot && (
           <>
             <Banner snapshot={snapshot} stale={query.isError} />
+            <p className="text-sm text-ink-2">{t("Measured samples only. Missing data is never estimated.")}</p>
             <section aria-labelledby="components-title">
               <h2 id="components-title" className="mb-3 text-[20px] font-bold tracking-tight">
-                Services
-              </h2>
+                {t("Services")}</h2>
               <ul className="space-y-3">
                 {snapshot.components.map((component) => (
                   <ComponentCard key={component.id} component={component} />
                 ))}
               </ul>
-              <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-2" aria-label="Legend">
+              <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-2" aria-label={t("Legend")}>
                 {(['ok', 'degraded', 'down', 'none'] as DayState[]).map((s) => (
                   <li key={s} className="flex items-center gap-1.5">
                     <span aria-hidden className={cn('size-2.5 rounded-[2px]', DAY[s])} />
-                    {DAY_WORDS[s]}
+                    {t(DAY_WORDS[s])}
                   </li>
                 ))}
               </ul>
             </section>
             <section aria-labelledby="incidents-title">
               <h2 id="incidents-title" className="mb-3 text-[20px] font-bold tracking-tight">
-                Incidents
-              </h2>
+                {t("Incidents")}</h2>
               <Incidents incidents={snapshot.incidents} names={names} />
             </section>
-            <p className="text-center text-[12px] leading-relaxed text-ink-2">Each service is checked automatically around the clock. Days with no checks are shown grey.</p>
+            {Boolean(snapshot.restarts?.length) && <p className="text-sm text-ink-2">{t("Recorded server starts: {count}. Last start: {time}.", { count: snapshot.restarts!.length, time: formatDateTime(snapshot.restarts![0]!) })}</p>}
+            <p className="text-center text-[12px] leading-relaxed text-ink-2">{t("Each service is checked automatically around the clock. Days with no checks are shown grey.")}</p>
           </>
         )}
       </div>

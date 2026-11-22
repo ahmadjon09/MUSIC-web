@@ -3,6 +3,8 @@ import { genreSlugFor, topGenres } from '../src/lib/genre';
 
 describe('genre mapping', () => {
   it('maps the labels the catalogue actually returns', () => {
+    expect(genreSlugFor('O‘zbek')).toBe('uzbek');
+    expect(genreSlugFor('Pop music')).toBe('pop');
     expect(genreSlugFor('Hip-hop')).toBe('hiphop');
     expect(genreSlugFor('Hip Hop')).toBe('hiphop');
     expect(genreSlugFor('R&B')).toBe('rnb');
