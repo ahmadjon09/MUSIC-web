@@ -675,5 +675,12 @@
   "Administrator": "Administrator",
   "Listener": "Tinglovchi",
   "Unavailable": "Ishlamayapti",
-  "Telemetry is delayed. Last measurements are shown.": "Telemetriya kechikmoqda. Oxirgi o‘lchovlar ko‘rsatilgan."
+  "Telemetry is delayed. Last measurements are shown.": "Telemetriya kechikmoqda. Oxirgi o‘lchovlar ko‘rsatilgan.",
+  "Initial admin setup": "Adminni ilk bor sozlash",
+  "One-time setup key": "Bir martalik sozlash kaliti",
+  "Use the one-time key configured in the API Space secret settings. It only works before an administrator exists.": "API Space maxfiy sozlamalariga kiritilgan bir martalik kalitni kiriting. U faqat tizimda admin yo‘q bo‘lganda ishlaydi.",
+  "Enable admin access": "Admin huquqini berish",
+  "Admin access is ready.": "Admin huquqi berildi.",
+  "Remove the setup key from the API Space settings, then sign out and sign in again.": "API Space sozlamalaridan kalitni o‘chiring, keyin akkauntdan chiqib qayta kiring.",
+  "The setup key is wrong or setup has already been closed.": "Kalit noto‘g‘ri yoki admin sozlash allaqachon yopilgan."
 }

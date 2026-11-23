@@ -1,12 +1,14 @@
-"""Authenticated operator API. Never public or edge cached."""
+"""Operator API, including a secret-gated one-time first-admin setup."""
+import hmac
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
-from ..core.errors import AppError
+from ..core.errors import AppError, InvalidRequest, NotFound
+from ..services.accounts import normalise_email
 from ..services.admin import AdminService, dashboard
-from .deps import ServicesDep, UserDep, require_origin_header
+from .deps import ClientDep, ServicesDep, UserDep, require_origin_header
 
 
 async def require_admin(services: ServicesDep, user: UserDep):
@@ -22,6 +24,28 @@ router = APIRouter(dependencies=[Depends(require_origin_header)])
 
 def service(services):
     return AdminService(services.db, services.accounts, services.mirror)
+
+
+class BootstrapRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    token: str = Field(min_length=32, max_length=256)
+
+
+@router.post("/admin/bootstrap")
+async def bootstrap_admin(services: ServicesDep, client: ClientDep, body: BootstrapRequest, response: Response):
+    settings = services.settings
+    if not settings.admin_bootstrap_email or not 32 <= len(settings.admin_bootstrap_token) <= 256:
+        raise NotFound()
+    if services.auth_limiter:
+        services.auth_limiter.check(f"admin-bootstrap:{client.ip}")
+    try:
+        email = normalise_email(settings.admin_bootstrap_email)
+    except InvalidRequest as exc:
+        raise NotFound() from exc
+    if not hmac.compare_digest(body.token.encode(), settings.admin_bootstrap_token.encode()):
+        raise AppError("The setup key is incorrect.", status=403, code="admin_bootstrap_invalid")
+    response.headers["Cache-Control"] = "private, no-store"
+    return await service(services).bootstrap(email)
 
 
 class AccountAction(BaseModel):

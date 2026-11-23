@@ -41,6 +41,8 @@ sozlamalarini kiriting:
 | `TURNSTILE_SECRET` | ixtiyoriy | sessiya berishda Cloudflare Turnstile tekshiruvi |
 | `DATA_DIR` | ixtiyoriy | ma'lumotlar papkasi (standart: `/data`, bo'lmasa foydalanuvchi papkasi) |
 | `DATABASE_PATH` | ixtiyoriy | bazaning to'liq yo'li; berilsa `DATA_DIR` e'tiborsiz qoladi |
+| `ADMIN_BOOTSTRAP_EMAIL` | ixtiyoriy | dastlabki admin akkauntining email manzili |
+| `ADMIN_BOOTSTRAP_TOKEN` | ixtiyoriy | 32–256 belgili bir martalik kalit; **Secret** sifatida saqlang |
 | `EXTRACTOR_AUTOUPDATE_HOURS` | ixtiyoriy | oqim ekstraktorini fonda yangilash oralig'i (standart: 8) |
 
 ### 2.1 Cloudflare D1 — hisoblar va holat sahifasining zaxira nusxasi (tavsiya etiladi)

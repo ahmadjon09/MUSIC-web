@@ -159,6 +159,10 @@ class Settings:
     #: How long a boot restore may take before the app starts serving anyway.
     d1_restore_timeout_seconds: float = 45.0
 
+    # One-time first-admin setup. Keep the token in the host's secret store and remove it after use.
+    admin_bootstrap_email: str = ""
+    admin_bootstrap_token: str = ""
+
     # Accounts
     auth_token_ttl_days: int = 30
     rate_auth: int = 12
@@ -252,6 +256,8 @@ def get_settings() -> Settings:
         d1_sync_batch=env_int("D1_SYNC_BATCH", 25),
         d1_restore_on_boot=env_bool("D1_RESTORE_ON_BOOT", True),
         d1_restore_timeout_seconds=env_float("D1_RESTORE_TIMEOUT_SECONDS", 45.0),
+        admin_bootstrap_email=env_str("ADMIN_BOOTSTRAP_EMAIL", "").lower(),
+        admin_bootstrap_token=env_str("ADMIN_BOOTSTRAP_TOKEN", ""),
         auth_token_ttl_days=env_int("AUTH_TOKEN_TTL_DAYS", 30),
         rate_auth=env_int("RATE_AUTH_PER_MIN", 12),
         status_enabled=env_bool("STATUS_ENABLED", True),

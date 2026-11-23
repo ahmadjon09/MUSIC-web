@@ -40,14 +40,16 @@ Only actual measurements are shown. Migration 5 and startup remove the retired g
 
 ## Administrator access
 
-`/admin` is protected by server-side role checks. Ordinary registration cannot assign roles. Register an account normally, verify its owner, then run on the API host with the same database configuration:
+`/admin` is protected by server-side role checks. Ordinary registration cannot assign roles.
+
+With API-host access, register the account, then run this on the API host with the same database configuration:
 
 ```sh
 cd server
 python -m src.manage_admin you@example.com
 ```
 
-The command promotes an existing account; it does not create a default password or print a token. Sign in again or refresh the profile to see the Admin panel link.
+Without console access, use the one-time bootstrap instead. In Hugging Face Space → **Settings → Variables and secrets**, set `ADMIN_BOOTSTRAP_EMAIL` to the account email and `ADMIN_BOOTSTRAP_TOKEN` to a randomly generated secret of 32–256 characters. Deploy/restart the Space, register that email, open `/admin-setup` on the client site, and enter the secret. After the success message, remove both variables from the Space settings and sign out and back in. Bootstrap is unavailable once an administrator exists or it has already been used.
 
 Administrators can search and page through users, suspend/restore accounts, promote/demote other operators, and revoke sessions. Mutations require confirmation in the UI and are recorded in an audit trail. An administrator cannot change their own access through this interface. Banning revokes active account tokens and prevents new account logins. It is an account suspension, not an IP ban on the public guest catalogue.
 

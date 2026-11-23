@@ -675,5 +675,12 @@
   "Administrator": "Administrator",
   "Listener": "Listener",
   "Unavailable": "Unavailable",
-  "Telemetry is delayed. Last measurements are shown.": "Telemetry is delayed. Last measurements are shown."
+  "Telemetry is delayed. Last measurements are shown.": "Telemetry is delayed. Last measurements are shown.",
+  "Initial admin setup": "Initial admin setup",
+  "One-time setup key": "One-time setup key",
+  "Use the one-time key configured in the API Space secret settings. It only works before an administrator exists.": "Use the one-time key configured in the API Space secret settings. It only works before an administrator exists.",
+  "Enable admin access": "Enable admin access",
+  "Admin access is ready.": "Admin access is ready.",
+  "Remove the setup key from the API Space settings, then sign out and sign in again.": "Remove the setup key from the API Space settings, then sign out and sign in again.",
+  "The setup key is wrong or setup has already been closed.": "The setup key is wrong or setup has already been closed."
 }

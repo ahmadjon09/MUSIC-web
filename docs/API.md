@@ -143,10 +143,11 @@ Status snapshots add `restarts` (epoch-second start times), and daily status row
 
 ## Operator API
 
-All routes require an account token with the `admin` role, are origin-gated and return `private, no-store`. No operator role can be assigned during registration.
+Operator routes require an account token with the `admin` role, are origin-gated and return `private, no-store`. Ordinary registration cannot assign roles. The one exception is `POST /admin/bootstrap`: it is origin-gated and rate-limited, and only works with a 32–256-character secret configured on the server, for the configured email, before any administrator exists. Its audit record closes the bootstrap path after one successful use.
 
 | Endpoint | Shape |
 | --- | --- |
+| `POST /admin/bootstrap` | `{token}`; one-time initial admin setup, enabled only by `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_TOKEN` |
 | `GET /admin/dashboard` | Current process uptime, user/session counts, measured telemetry samples, services, incidents and restarts |
 | `GET /admin/users?q=&offset=0&limit=30` | `{items, total}`; searches literal name/email, maximum limit 100 |
 | `POST /admin/users/{id}/action` | `{action, reason}`; action is `ban`, `unban`, `promote`, `demote` or `revoke-sessions`; ban requires a reason |
