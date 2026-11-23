@@ -101,13 +101,14 @@ bo'sh bazaga uchta o'zgaruvchini ko'rsatib) Space'ni restart qiling; logda
 
 - **Avtomatik:** `main` ga **har bir commit** push qilinsa
   `.github/workflows/deploy-huggingface.yml` ishlaydi — bitta oddiy job:
-  clone → `server/` ni to'liq almashtirish (rsync --delete) → **force-push**.
+  clone → `server/` ni to'liq almashtirish (`rsync --delete`) → rasmlarni Git LFS orqali yuborish → **force-push**.
+  `server/.gitattributes` JPG fayllarni LFS/Xet storage'ga yo'naltiradi. Actions deploydan oldin `git-lfs` ni o'rnatadi.
   Health-check ham, kutish ham yo'q: build holati Space sahifasining
   o'zida ko'rinadi. Yangi commit kelsa eski deploy bekor qilinadi
   (`cancel-in-progress`) — navbat to'planmaydi.
 - **Qo'lda (Actions UI):** Actions → *Deploy server to Hugging Face Space* →
   Run workflow (`space_id` ni o'sha yerda ham berish mumkin).
-- **Qo'lda (lokal):**
+- **Qo'lda (lokal):** `git-lfs` o'rnatilgan bo'lishi kerak; u server JPG fayllarini Space'ning Xet-backed LFS storage'iga yuboradi.
   ```bash
   HF_TOKEN=hf_xxx HF_SPACE_ID=<username>/auralis-api bash scripts/deploy_hf.sh
   ```
