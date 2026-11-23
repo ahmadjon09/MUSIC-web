@@ -35,6 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Git LFS
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends git-lfs
+
       - name: Force-sync server/ to the Space
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -44,6 +47,7 @@ jobs:
           [ -n "${HF_SPACE_ID:-}" ] || { echo "::error::Variable HF_SPACE_ID missing (e.g. your-name/auralis-api)."; exit 1; }
 
           git clone --depth 1 "https://oauth2:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE_ID}" space
+          git -C space lfs install --local
           git -C space config user.name "github-actions[bot]"
           git -C space config user.email "github-actions[bot]@users.noreply.github.com"
 
