@@ -24,6 +24,7 @@ const LOADERS: Record<string, Loader> = {
   profile: () => import('../pages/Profile'),
   status: () => import('../pages/Status'),
   admin: () => import('../pages/Admin'),
+  'admin-setup': () => import('../pages/AdminSetup'),
   about: () => import('../pages/Legal').then((m) => ({ default: m.About })),
   privacy: () => import('../pages/Legal').then((m) => ({ default: m.Privacy })),
   terms: () => import('../pages/Legal').then((m) => ({ default: m.Terms })),

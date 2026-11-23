@@ -19,6 +19,7 @@ export const ROUTE_ROOTS = [
   'profile',
   'status',
   'admin',
+  'admin-setup',
   'about',
   'privacy',
   'terms',

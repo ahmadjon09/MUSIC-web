@@ -675,5 +675,12 @@
   "Administrator": "Администратор",
   "Listener": "Слушатель",
   "Unavailable": "Недоступно",
-  "Telemetry is delayed. Last measurements are shown.": "Телеметрия задерживается. Показаны последние измерения."
+  "Telemetry is delayed. Last measurements are shown.": "Телеметрия задерживается. Показаны последние измерения.",
+  "Initial admin setup": "Первоначальная настройка администратора",
+  "One-time setup key": "Одноразовый ключ настройки",
+  "Use the one-time key configured in the API Space secret settings. It only works before an administrator exists.": "Введите одноразовый ключ из секретных настроек API Space. Он работает, только пока в системе нет администратора.",
+  "Enable admin access": "Назначить администратором",
+  "Admin access is ready.": "Права администратора выданы.",
+  "Remove the setup key from the API Space settings, then sign out and sign in again.": "Удалите ключ настройки из параметров API Space, затем выйдите из аккаунта и войдите снова.",
+  "The setup key is wrong or setup has already been closed.": "Ключ неверен или первоначальная настройка уже закрыта."
 }

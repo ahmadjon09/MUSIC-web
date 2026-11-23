@@ -78,6 +78,50 @@ class AdminService:
             self.mirror.queue("tokens", target_id)
         return {"ok": True}
 
+    async def bootstrap(self, email):
+        """Grant the one-time initial admin role to the configured account."""
+        now = int(time.time())
+
+        def tx(c):
+            used = c.execute(
+                "SELECT 1 FROM admin_audit WHERE actor_id='bootstrap' AND action='promote' LIMIT 1"
+            ).fetchone()
+            admins = c.execute(
+                "SELECT 1 FROM account_access WHERE role='admin' AND banned=0 LIMIT 1"
+            ).fetchone()
+            if used or admins:
+                raise InvalidRequest("Initial administrator setup is already closed.")
+            user = c.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone()
+            if not user:
+                raise NotFound("Register the configured account before setup.")
+            current = c.execute(
+                "SELECT banned FROM account_access WHERE user_id=?", (user["id"],)
+            ).fetchone()
+            if current and current["banned"]:
+                raise InvalidRequest("This account cannot be granted administrator access.")
+            c.execute(
+                "INSERT INTO account_access(user_id,role,banned,reason,updated_at) VALUES (?,'admin',0,'',?) "
+                "ON CONFLICT(user_id) DO UPDATE SET role='admin',banned=0,reason='',updated_at=excluded.updated_at",
+                (user["id"], now),
+            )
+            c.execute(
+                "INSERT INTO admin_audit(actor_id,target_id,action,reason,at) VALUES ('bootstrap',?,'promote','Initial administrator setup',?)",
+                (user["id"], now),
+            )
+            c.execute(
+                "INSERT INTO mirror_outbox(kind,key,created_at) VALUES ('documents',?,?) "
+                "ON CONFLICT(kind,key) DO UPDATE SET created_at=excluded.created_at",
+                (user["id"], now),
+            )
+            return user["id"]
+
+        user_id = await self.db.write(tx)
+        if self.accounts:
+            self.accounts._memo.clear()
+        if self.mirror:
+            self.mirror.queue("documents", user_id)
+        return {"ok": True}
+
     async def audit(self):
         return await self.db.read(lambda c: [dict(row) for row in c.execute(
             "SELECT a.id,a.action,a.reason,a.at,a.actor_id,a.target_id,"

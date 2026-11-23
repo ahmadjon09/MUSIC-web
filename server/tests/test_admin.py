@@ -28,6 +28,49 @@ def test_admin_endpoints_require_server_side_authority(stack):
     assert forged.status_code == 400
 
 
+def test_initial_admin_bootstrap_requires_the_secret_and_closes_after_use(stack):
+    from dataclasses import replace
+
+    stack.services.settings = replace(
+        stack.services.settings,
+        admin_bootstrap_email="owner@example.com",
+        admin_bootstrap_token="setup-key-" + "x" * 48,
+    )
+    owner = stack.register("owner@example.com")
+    endpoint = "/api/v1/admin/bootstrap"
+    wrong = stack.client.post(endpoint, headers=stack.headers, json={"token": "wrong-key-" + "x" * 48})
+    assert wrong.status_code == 403
+    assert stack.client.get("/api/v1/admin/users", headers=stack.auth(owner["token"])).status_code == 403
+
+    result = stack.client.post(
+        endpoint, headers=stack.headers, json={"token": "setup-key-" + "x" * 48}
+    )
+    assert result.status_code == 200 and result.json() == {"ok": True}
+    assert stack.client.get("/api/v1/admin/users", headers=stack.auth(owner["token"])).status_code == 200
+    closed = stack.client.post(
+        endpoint, headers=stack.headers, json={"token": "setup-key-" + "x" * 48}
+    )
+    assert closed.status_code == 400
+    assert stack.services.db.read_sync(
+        lambda c: c.execute("SELECT COUNT(*) FROM admin_audit WHERE actor_id='bootstrap'").fetchone()[0]
+    ) == 1
+
+
+def test_initial_admin_bootstrap_is_disabled_without_a_long_secret(stack):
+    from dataclasses import replace
+
+    for secret in ("short", "x" * 257):
+        stack.services.settings = replace(
+            stack.services.settings,
+            admin_bootstrap_email="owner@example.com",
+            admin_bootstrap_token=secret,
+        )
+        response = stack.client.post(
+            "/api/v1/admin/bootstrap", headers=stack.headers, json={"token": "x" * 32}
+        )
+        assert response.status_code == 404
+
+
 def test_ban_revokes_cached_tokens_blocks_login_and_is_audited(stack):
     admin = operator(stack)
     target = stack.register('listener@example.com')
