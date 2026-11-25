@@ -215,6 +215,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await services.primary.close()
         if services.catalog is not None and services.catalog.extended is not None:
             await services.catalog.extended.close()
+        if services.catalog is not None and services.catalog.uz is not None:
+            await services.catalog.uz.close()
         if services.artwork is not None:
             await services.artwork.close()
         await services.lyrics.close()

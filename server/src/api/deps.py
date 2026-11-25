@@ -23,6 +23,7 @@ from ..services.catalog.catalog import Catalog
 from ..services.catalog.directory import TrackDirectory
 from ..services.catalog.primary import PrimarySource
 from ..services.catalog.extended import ExtendedSource
+from ..services.catalog.uz_sources import UzSourceAggregator
 from ..services.catalog.recommend import Recommender
 from ..services.discovery import DiscoveryClient
 from ..services.dm import DMService
@@ -84,6 +85,7 @@ class Services:
         primary = PrimarySource(settings)
         catalog = Catalog(settings, discovery=discovery, primary=primary, directory=directory)
         catalog.extended = ExtendedSource()
+        catalog.uz = UzSourceAggregator()
         accounts = AccountService(db, settings)
         status = StatusStore(db, settings)
         mirror = Mirror(db, settings=settings, photos=accounts.photos)

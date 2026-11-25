@@ -26,6 +26,7 @@ recording from discovery.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections import Counter, deque
 import base64
 import dataclasses
@@ -168,6 +169,7 @@ class Catalog:
         self.settings = settings or get_settings()
         self.discovery = discovery
         self.extended: Any = None
+        self.uz: Any = None
         self.primary = primary
         self.directory = directory
         self._sign = sign or (lambda url: sign_remote(url, self.settings.session_secret))
@@ -231,9 +233,29 @@ class Catalog:
                 return []
             except Exception:
                 return []
-        primary, extended = await asyncio.gather(self._primary_only_rows(query, budget=budget), extra())
-        keys = {norm_key(row.artist, row.title) for row in primary}
-        return primary + [row for row in extended if norm_key(row.artist, row.title) not in keys]
+
+        async def uz() -> list[Row]:
+            if self.uz is None:
+                return []
+            task = asyncio.create_task(self.uz.search(query))
+            try:
+                return await asyncio.wait_for(asyncio.shield(task), min(budget or 6.0, 6.0))
+            except asyncio.TimeoutError:
+                task.add_done_callback(lambda t: t.cancelled() or t.exception())
+                return []
+            except Exception:
+                return []
+
+        primary, extended_rows, uz_rows = await asyncio.gather(self._primary_only_rows(query, budget=budget), extra(), uz())
+        merged: list[Row] = list(primary)
+        keys = {norm_key(row.artist, row.title) for row in merged}
+        for row in [*uz_rows, *extended_rows]:
+            k = norm_key(row.artist, row.title)
+            if k in keys:
+                continue
+            keys.add(k)
+            merged.append(row)
+        return merged
 
     async def _primary_only_rows(self, query: str, *, budget: float | None = None) -> list[Row]:
         if self.primary is None or not self.primary.enabled or not query.strip():
@@ -336,20 +358,24 @@ class Catalog:
         async def run() -> tuple[list[dict[str, Any]], str | None, int]:
             discovery_task = asyncio.ensure_future(self._discovery_search(query, limit, d_off))
             extra_task = asyncio.create_task(self.extended.search(query)) if self.extended is not None else None
+            uz_task = asyncio.create_task(self.uz.search(query)) if self.uz is not None else None
             rows = await self._primary_only_rows(query, budget=PRIMARY_BUDGET)
             d_items, d_next, d_total = await discovery_task
-            if extra_task is not None:
-                extras = []
+
+            # Prefer uz sources (user-requested prime Uzbek sources), then extended.
+            for task, timeout_s in ((uz_task, 8.0), (extra_task, 3.0)):
+                if task is None:
+                    continue
+                extras: list[Row] = []
                 try:
-                    if extra_task.done() or (not rows and not d_items):
-                        extras = await asyncio.wait_for(asyncio.shield(extra_task), 3)
-                    else:
-                        hit, value, _stale = self.extended.cache.get(query.casefold())
-                        extras = value if hit else []
+                    if task.done() or (not rows and not d_items):
+                        extras = await asyncio.wait_for(asyncio.shield(task), timeout_s)
+                    elif task.done():
+                        extras = task.result()
                 except Exception:
-                    pass
-                if not extra_task.done():
-                    extra_task.add_done_callback(lambda task: task.cancelled() or task.exception())
+                    extras = []
+                if not task.done():
+                    task.add_done_callback(lambda t: t.cancelled() or t.exception())
                 keys = {norm_key(row.artist, row.title) for row in rows}
                 rows.extend(row for row in extras if norm_key(row.artist, row.title) not in keys)
 
@@ -987,12 +1013,30 @@ class Catalog:
             return await self._ensure_discovery_audio(audio, track_id, track_id)
 
         entry = await self.directory.track(track_id)
-        if entry is None or self.primary is None:
+        if entry is None:
             raise NotFound("Track not found.")
         primary = self.primary
 
+        from urllib.parse import urlsplit
+        from ...core.netsafe import assert_public_url
+
+        def _generic_opener(url: str) -> Callable[[int], Any]:
+            @contextlib.asynccontextmanager
+            async def _open(start: int = 0):
+                await assert_public_url(url)
+                headers = {"User-Agent": "Mozilla/5.0", "Accept": "*/*"}
+                if start:
+                    headers["Range"] = f"bytes={start}-"
+                async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0), follow_redirects=True) as client:
+                    async with client.stream("GET", url, headers=headers) as resp:
+                        yield resp
+            return lambda start=0: _open(start)
+
         def opener(url: str) -> Callable[[int], Any]:
-            return lambda start=0: primary.open_audio(url, start)
+            origin = urlsplit(url).scheme + "://" + urlsplit(url).netloc
+            if primary is not None and primary.origin and origin == primary.origin:
+                return lambda start=0: primary.open_audio(url, start)
+            return _generic_opener(url)
 
         url = str(entry.ref.get("mp3") or "")
         if url:
@@ -1000,24 +1044,28 @@ class Catalog:
                 return await audio.ensure_direct(track_id, opener(url), entry.duration_ms)
             except UpstreamError:
                 log.info("stored audio address failed; refreshing", extra={"extra_fields": {"track": track_id}})
-        try:
-            fresh = await primary.refresh_audio(entry)
-        except _SOFT_ERRORS as exc:
-            log.warning(
-                "primary audio refresh failed",
-                extra={"extra_fields": {"track": track_id, "reason": getattr(exc, "code", type(exc).__name__)}},
-            )
-            fresh = None
-        if fresh and fresh != url:
-            entry = dataclasses.replace(entry, ref={**entry.ref, "mp3": fresh})
-            await self.directory.put([entry])
+
+        # Refresh only makes sense for the configured primary source.
+        if primary is not None and primary.enabled:
             try:
-                return await audio.ensure_direct(track_id, opener(fresh), entry.duration_ms)
-            except UpstreamError as exc:
+                fresh = await primary.refresh_audio(entry)
+            except _SOFT_ERRORS as exc:
                 log.warning(
-                    "refreshed primary audio download failed",
+                    "primary audio refresh failed",
                     extra={"extra_fields": {"track": track_id, "reason": getattr(exc, "code", type(exc).__name__)}},
                 )
+                fresh = None
+            if fresh and fresh != url:
+                entry = dataclasses.replace(entry, ref={**entry.ref, "mp3": fresh})
+                await self.directory.put([entry])
+                try:
+                    return await audio.ensure_direct(track_id, opener(fresh), entry.duration_ms)
+                except UpstreamError as exc:
+                    log.warning(
+                        "refreshed primary audio download failed",
+                        extra={"extra_fields": {"track": track_id, "reason": getattr(exc, "code", type(exc).__name__)}},
+                    )
+
         alternate = await self.bridge(entry)
         if alternate is not None:
             log.info("playing a primary track from the alternate source", extra={"extra_fields": {"track": track_id}})
@@ -1040,6 +1088,7 @@ class Catalog:
         return {
             "primary": self.primary.diagnostics() if self.primary else {"enabled": False},
             "discovery": self.discovery.diagnostics() if hasattr(self.discovery, "diagnostics") else {},
+            "uz_sources": self.uz.diagnostics() if self.uz is not None else {},
             "caches": {name: len(cache) for name, cache in self._caches.items()},
         }
 
