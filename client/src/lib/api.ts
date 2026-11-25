@@ -594,6 +594,35 @@ export const api = {
   /** Merge this browser's library into the account (a union; nothing is deleted). */
   sync: (snapshot: { likes: { id: string; at: number }[]; history: { id: string; at: number }[]; searches: string[] }) =>
     apiPost<AccountLibrary>('/api/v1/me/sync', snapshot),
+
+  /* ------------------------------------------------------------------ social */
+  searchUsers: (q: string, limit = 20) =>
+    apiGet<{ items: Array<{ id: string; display_name: string; avatar_url: string; has_photo: boolean; is_following: boolean }> }>(
+      `/api/v1/users/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    ),
+  followUser: (id: string) => apiPost<{ ok: boolean; following: boolean; followers: number }>(`/api/v1/users/${encodeURIComponent(id)}/follow`),
+  unfollowUser: (id: string) => apiDelete<{ ok: boolean; following: boolean; followers: number }>(`/api/v1/users/${encodeURIComponent(id)}/follow`),
+  followState: (id: string) => apiGet<{ is_following: boolean; followers: number; following: number }>(`/api/v1/users/${encodeURIComponent(id)}/follow-state`),
+  followers: (id: string, limit = 50) => apiGet<{ items: any[] }>(`/api/v1/users/${encodeURIComponent(id)}/followers?limit=${limit}`),
+  following: (id: string, limit = 50) => apiGet<{ items: any[] }>(`/api/v1/users/${encodeURIComponent(id)}/following?limit=${limit}`),
+  followArtist: (id: string) => apiPost<{ ok: boolean; following: boolean; followers: number }>(`/api/v1/artists/${encodeURIComponent(id)}/follow`),
+  unfollowArtist: (id: string) => apiDelete<{ ok: boolean; following: boolean; followers: number }>(`/api/v1/artists/${encodeURIComponent(id)}/follow`),
+  artistFollowState: (id: string) => apiGet<{ is_following: boolean; followers: number; following: number }>(`/api/v1/artists/${encodeURIComponent(id)}/follow-state`),
+
+  /* ------------------------------------------------------------------ direct messages */
+  dmConversations: () => apiGet<{ items: any[] }>('/api/v1/dm/conversations'),
+  dmOpen: (otherUserId: string) => apiPost<any>(`/api/v1/dm/conversations/with/${encodeURIComponent(otherUserId)}`),
+  dmMessages: (conversationId: string, before?: number) =>
+    apiGet<{ items: any[] }>(`/api/v1/dm/conversations/${encodeURIComponent(conversationId)}/messages${before ? `?before=${before}` : ''}`),
+  dmSend: (conversationId: string, body: { kind: 'text' | 'track'; body?: string; track_id?: string }) =>
+    apiPost<{ ok: boolean; message: any }>(`/api/v1/dm/conversations/${encodeURIComponent(conversationId)}/messages`, body),
+  dmSendMedia: (conversationId: string, kind: 'image' | 'audio', file: Blob) => {
+    const form = new FormData();
+    form.append('kind', kind);
+    form.append('file', file, file instanceof File ? file.name : (kind === 'image' ? 'image.jpg' : 'voice.webm'));
+    return apiUpload<{ ok: boolean; message: any }>(`/api/v1/dm/conversations/${encodeURIComponent(conversationId)}/media`, form);
+  },
+  dmRead: (conversationId: string) => apiPost<{ ok: boolean }>(`/api/v1/dm/conversations/${encodeURIComponent(conversationId)}/read`),
 };
 
 export { API_BASE, TURNSTILE_KEY };

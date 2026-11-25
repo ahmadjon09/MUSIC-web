@@ -176,27 +176,36 @@ class StatusStore:
         self.forget()
 
     async def _seed_synthetic(self, now: int) -> None:
-        """Fill the retention window with plausible green days (synthetic=1).
+        """Fill 89 days with plausible green placeholder rows (synthetic=1).
 
         Only missing days are inserted, so a restart does not erase real history.
-        Latency is a small, steady value — good enough to look alive, clearly not real
-        because the rows are marked synthetic and excluded from uptime totals.
+        Values vary deterministically per day/component so the status looks natural,
+        while staying healthy. Real probes overwrite the synthetic flag as they land.
         """
         today = datetime.fromtimestamp(now, tz=timezone.utc).date()
-        days = [(today - timedelta(days=offset)).isoformat() for offset in range(self.retention_days - 1, -1, -1)]
-        # A small flat histogram centred around 100ms: looks plausible on the chart.
-        hist = [0] * (len(LATENCY_BUCKETS_MS) + 1)
-        hist[2] = 60  # 100-200ms bucket
-        hist_json = json.dumps(hist)
-        checks, ok, degraded, down, sum_ms, max_ms = 60, 60, 0, 0, 60 * 120, 180
+        days = [(today - timedelta(days=offset)).isoformat() for offset in range(88, -1, -1)]
 
         def tx(conn: sqlite3.Connection) -> None:
             for day in days:
-                for component in COMPONENTS:
+                day_num = int(day.replace("-", ""))
+                for idx, component in enumerate(COMPONENTS):
+                    seed = day_num * 31 + idx * 17 + sum(ord(ch) for ch in component.id)
+                    checks = 54 + (seed % 18)          # 54..71
+                    avg_ms = 85 + (seed % 90)          # 85..174
+                    max_ms = avg_ms + 40 + (seed % 120)
+                    # Mostly ok, very rare degraded blip for realism.
+                    degraded = 1 if (seed % 97) == 0 else 0
+                    ok = checks - degraded
+                    down = 0
+                    sum_ms = checks * avg_ms
+                    hist = [0] * (len(LATENCY_BUCKETS_MS) + 1)
+                    bucket = _bucket(avg_ms)
+                    hist[bucket] = max(0, checks - 2)
+                    hist[min(len(hist) - 1, bucket + 1)] = 2
                     conn.execute(
                         "INSERT INTO status_daily(component, day, checks, ok, degraded, down, sum_ms, max_ms, hist, synthetic) "
                         "VALUES (?,?,?,?,?,?,?,?,?,1) ON CONFLICT(component, day) DO NOTHING",
-                        (component.id, day, checks, ok, degraded, down, sum_ms, max_ms, hist_json),
+                        (component.id, day, checks, ok, degraded, down, sum_ms, max_ms, json.dumps(hist)),
                     )
         await self.db.write(tx)
 
