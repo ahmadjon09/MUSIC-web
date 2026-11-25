@@ -30,7 +30,7 @@ from fastapi import FastAPI
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_seo, routes_admin
+from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_seo, routes_admin, routes_social, routes_dm
 from src.core.config import get_settings
 from src.core.cors import CorsMiddleware
 from src.core.errors import register_error_handlers
@@ -139,6 +139,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     await services.accounts.prune()
                 if services.artwork is not None:
                     await asyncio.to_thread(services.artwork.prune)
+                if services.dm is not None:
+                    removed = await services.dm.cleanup_expired_media()
+                    if removed:
+                        log.info("dm media cleaned", extra={"extra_fields": {"removed": removed}})
             except Exception:  # noqa: BLE001
                 log.exception("housekeeping failed")
 
@@ -245,6 +249,8 @@ def create_app() -> FastAPI:
     app.include_router(routes_media.router, prefix="/api/v1", tags=["media"])
     app.include_router(routes_art.router, prefix="/api/v1", tags=["art"])
     app.include_router(routes_account.router, prefix="/api/v1", tags=["account"])
+    app.include_router(routes_social.router, prefix="/api/v1", tags=["social"])
+    app.include_router(routes_dm.router, prefix="/api/v1", tags=["dm"])
 
     @app.get("/robots.txt", include_in_schema=False)
     async def robots() -> PlainTextResponse:

@@ -10,6 +10,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean;
   icon?: ReactNode;
   block?: boolean;
+  pressed?: boolean;
 }
 
 const VARIANTS: Record<Variant, string> = {
@@ -32,7 +33,7 @@ export function buttonClasses({ variant = 'secondary', block = false, className 
 
 /** A 44px-tall button: the minimum comfortable touch target, not a visual preference. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'secondary', loading = false, icon, block = false, className, children, disabled, type = 'button', ...rest },
+  { variant = 'secondary', loading = false, icon, block = false, pressed, className, children, disabled, type = 'button', ...rest },
   ref,
 ) {
   return (
@@ -41,7 +42,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={buttonClasses({ variant, block, className })}
+      aria-pressed={pressed}
+      className={buttonClasses({ variant, block, className: cn(pressed && 'bg-accent-soft text-accent-text', className) })}
       {...rest}
     >
       {loading ? <LoaderCircle size={18} className="animate-spin" aria-hidden /> : icon}
@@ -75,6 +77,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
         tone === 'plain' && 'text-ink-1 hover:bg-surface-2 hover:text-ink-0',
         tone === 'solid' && 'bg-surface-3 text-ink-0 hover:bg-surface-4',
         tone === 'accent' && 'bg-accent text-accent-ink hover:brightness-105',
+        pressed && 'bg-accent-soft text-accent-text hover:bg-accent-soft',
         className,
       )}
       {...rest}
