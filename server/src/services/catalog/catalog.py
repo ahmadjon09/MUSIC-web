@@ -368,10 +368,10 @@ class Catalog:
                     continue
                 extras: list[Row] = []
                 try:
-                    if task.done() or (not rows and not d_items):
-                        extras = await asyncio.wait_for(asyncio.shield(task), timeout_s)
-                    elif task.done():
-                        extras = task.result()
+                    budget_wait = timeout_s if (not rows and not d_items) else min(timeout_s, 4.0)
+                    extras = await asyncio.wait_for(asyncio.shield(task), budget_wait)
+                except asyncio.TimeoutError:
+                    extras = []
                 except Exception:
                     extras = []
                 if not task.done():
