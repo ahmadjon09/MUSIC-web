@@ -208,29 +208,35 @@ class NavolarSource(_Base):
 
     def _parse_rows(self, html: str) -> list[Row]:
         rows: list[Row] = []
-        # Generic pattern: look for mp3 urls and nearby titles/artists.
-        for m in re.finditer(r'https?://[^"\'\s<>]+\.mp3[^"\'\s<>]*', html, re.I):
-            mp3 = m.group(0)
-            if "navolar" not in mp3 and not mp3.startswith("http"):
-                continue
-            start = max(0, m.start() - 500)
-            chunk = html[start:m.start()]
-            title_m = re.search(r'(?:title|data-title|alt)=["\']([^"\']+)["\']', chunk, re.I)
-            artist_m = re.search(r'(?:artist|data-artist)=["\']([^"\']+)["\']', chunk, re.I)
-            title = clean(title_m.group(1)) if title_m else ""
-            artist = clean(artist_m.group(1)) if artist_m else ""
-            if not title:
-                # fallback: filename
-                name = urlsplit(mp3).path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                title = clean(name.replace("-", " ").replace("_", " "))
-            artist, title = _artist_title(artist, title)
-            rows.append(Row(
-                key=_safe_key("nav", mp3, title),
-                title=title, artist=artist, mp3_url=mp3,
-                duration_s=0, page_path=None, artist_path=None, image_url=None,
-            ))
-            if len(rows) >= 25:
-                break
+        seen: set[str] = set()
+        patterns = [
+            r'https?://[^"\'\s<>]+\.mp3[^"\'\s<>]*',
+            r'(?:data-url|data-src|data-mp3|href)=["\']([^"\']+\.mp3[^"\']*)["\']',
+        ]
+        for pat in patterns:
+            for m in re.finditer(pat, html, re.I):
+                mp3 = m.group(1) if m.lastindex else m.group(0)
+                mp3 = mp3.replace("&amp;", "&").strip()
+                if not mp3.startswith("http") or mp3 in seen:
+                    continue
+                seen.add(mp3)
+                start = max(0, m.start() - 700)
+                chunk = html[start:m.start()]
+                title_m = re.search(r'(?:data-title|title|alt|aria-label)=["\']([^"\']{2,120})["\']', chunk, re.I)
+                artist_m = re.search(r'(?:data-artist|artist)=["\']([^"\']{2,120})["\']', chunk, re.I)
+                title = clean(title_m.group(1)) if title_m else ""
+                artist = clean(artist_m.group(1)) if artist_m else ""
+                if not title:
+                    name = urlsplit(mp3).path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                    title = clean(name.replace("-", " ").replace("_", " "))
+                artist, title = _artist_title(artist, title)
+                rows.append(Row(
+                    key=_safe_key("nav", mp3, title),
+                    title=title, artist=artist, mp3_url=mp3,
+                    duration_s=0, page_path=None, artist_path=None, image_url=None,
+                ))
+                if len(rows) >= 30:
+                    return rows
         return rows
 
 

@@ -62,6 +62,8 @@ export class AudioEngine {
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   /** Bumped on every load attempt; stale async continuations compare and bail. */
   private loadToken = 0;
+  /** Retry count per track to avoid instant skip loops on transient failures. */
+  private loadRetries = new Map<string, number>();
   /** The pending `loadedmetadata` restore, kept so it can be detached. */
   private restore: (() => void) | null = null;
   /** True while a new source is being attached: media events are not state. */
@@ -131,6 +133,8 @@ export class AudioEngine {
         this.awaitingFresh = false;
         this.switching = false;
         this.state._setBuffering(false);
+        if (this.activeTrackId) this.loadRetries.delete(this.activeTrackId);
+        if (this.state.error) this.state._setError(null);
         // `play` fires while the new source is still being attached and is ignored above;
         // by now sound is really coming out, so tell the lock screen.
         this.session.setPlaying(true);
@@ -538,8 +542,15 @@ export class AudioEngine {
     } else {
       console.warn(`[Auralis] Stream load failed for ${trackId}:`, error);
     }
+    const retries = (this.loadRetries.get(trackId) ?? 0) + 1;
+    this.loadRetries.set(trackId, retries);
+    if (retries <= 1) {
+      this.state._setError(t("Couldn't start this track. Retrying…"));
+      window.setTimeout(() => void this.load(trackId, { autoplay: true }), 1200);
+      return;
+    }
     this.state._setError(t("Couldn't start this track. Skipping to the next."));
-    window.setTimeout(() => this.state.next({ auto: true }), 2200);
+    window.setTimeout(() => this.state.next({ auto: true }), 3500);
   }
 
   private onOnline = (): void => {
@@ -563,10 +574,18 @@ export class AudioEngine {
       });
       return;
     }
-    console.warn(`[Auralis] Audio playback failed for ${this.activeTrackId ?? 'unknown'} (media error code ${audio.error.code}).`);
+    const failedId = this.activeTrackId ?? '';
+    console.warn(`[Auralis] Audio playback failed for ${failedId || 'unknown'} (media error code ${audio.error.code}).`);
     this.state._setBuffering(false);
+    const retries = (this.loadRetries.get(failedId) ?? 0) + 1;
+    this.loadRetries.set(failedId, retries);
+    if (failedId && retries <= 1) {
+      this.state._setError(t("Playback failed. Retrying…"));
+      window.setTimeout(() => void this.load(failedId, { autoplay: true, startAt: audio.currentTime || 0 }), 1200);
+      return;
+    }
     this.state._setError(t("Playback failed. Moving to the next track."));
-    window.setTimeout(() => this.state.next({ auto: true }), 1500);
+    window.setTimeout(() => this.state.next({ auto: true }), 3500);
   }
 
   private scheduleRefresh(): void {
