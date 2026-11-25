@@ -16,8 +16,10 @@ persistent storage mounted at ``/data`` (see ``core/config.resolve_data_dir``).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
+import queue
 import sqlite3
 import threading
 from typing import Any, Callable, TypeVar
@@ -25,6 +27,7 @@ from typing import Any, Callable, TypeVar
 log = logging.getLogger("auralis.db")
 
 T = TypeVar("T")
+READ_POOL_SIZE = 4
 
 #: Ordered, append-only. Never edit a released entry; add a new one.
 MIGRATIONS: tuple[str, ...] = (
@@ -243,33 +246,63 @@ MIGRATIONS: tuple[str, ...] = (
 
 
 class Database:
-    """A thread-safe handle on one SQLite file (or ``:memory:`` in tests)."""
+    """A thread-safe handle on one SQLite file (or ``:memory:`` in tests).
+
+    File-backed databases use WAL with one write connection (serialized) and a small
+    pool of read-only connections for concurrent reads. This keeps read-heavy traffic
+    (auth checks, catalogue lookups, status snapshot) from queueing behind each other.
+    """
 
     def __init__(self, path: str) -> None:
         self.path = path
         self._lock = threading.RLock()
-        self._conn = self._open(path)
+        self._conn = self._open(path, read_only=False)
+        self._read_pool: queue.Queue[sqlite3.Connection] = queue.Queue()
+        self._read_pool_size = 0
         self._migrate()
+        self._init_read_pool()
 
     # ------------------------------------------------------------------ setup
     @staticmethod
-    def _open(path: str) -> sqlite3.Connection:
+    def _open(path: str, *, read_only: bool = False) -> sqlite3.Connection:
         if path != ":memory:":
             directory = os.path.dirname(os.path.abspath(path))
             os.makedirs(directory, exist_ok=True)
-        # isolation_level=None: autocommit, transactions are explicit (see ``run``).
-        conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=10.0)
+        uri = path
+        open_kwargs: dict[str, Any] = {"check_same_thread": False, "isolation_level": None, "timeout": 10.0}
+        if read_only and path != ":memory:":
+            uri = f"file:{os.path.abspath(path)}?mode=ro"
+            open_kwargs["uri"] = True
+        # isolation_level=None: autocommit, transactions are explicit (see ``write_sync``).
+        conn = sqlite3.connect(uri, **open_kwargs)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 8000")
         if path != ":memory:":
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
-            try:
-                os.chmod(path, 0o600)  # the file holds password hashes
-            except OSError:
-                pass
+            if not read_only:
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = NORMAL")
+                try:
+                    os.chmod(path, 0o600)  # the file holds password hashes
+                except OSError:
+                    pass
+            else:
+                # Read-only connections just need to see WAL state.
+                with contextlib.suppress(sqlite3.Error):
+                    conn.execute("PRAGMA query_only = ON")
         return conn
+
+    def _init_read_pool(self) -> None:
+        if self.path == ":memory:":
+            # :memory: is private per connection; keep reads on the single write conn.
+            self._read_pool_size = 0
+            return
+        for _ in range(READ_POOL_SIZE):
+            try:
+                self._read_pool.put(self._open(self.path, read_only=True))
+                self._read_pool_size += 1
+            except sqlite3.Error:
+                log.warning("could not open a read connection; falling back to write conn")
 
     def _migrate(self) -> None:
         with self._lock:
@@ -290,8 +323,14 @@ class Database:
 
     # ------------------------------------------------------------------ sync API
     def write_sync(self, fn: Callable[[sqlite3.Connection], T]) -> T:
-        """Run ``fn(conn)`` inside one write transaction."""
+        """Run ``fn(conn)`` inside one write transaction.
+
+        Nest-safe: if the current thread is already inside a write transaction on this
+        connection, the function runs inside that transaction (no nested BEGIN/COMMIT).
+        """
         with self._lock:
+            if self._conn.in_transaction:
+                return fn(self._conn)
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 result = fn(self._conn)
@@ -302,8 +341,19 @@ class Database:
             return result
 
     def read_sync(self, fn: Callable[[sqlite3.Connection], T]) -> T:
-        with self._lock:
-            return fn(self._conn)
+        if self._read_pool_size <= 0:
+            with self._lock:
+                return fn(self._conn)
+        try:
+            conn = self._read_pool.get(timeout=5.0)
+        except queue.Empty:
+            # Under extreme contention, fall back to the write connection rather than failing.
+            with self._lock:
+                return fn(self._conn)
+        try:
+            return fn(conn)
+        finally:
+            self._read_pool.put(conn)
 
     # ------------------------------------------------------------------ async API
     async def write(self, fn: Callable[[sqlite3.Connection], T]) -> T:
@@ -333,6 +383,15 @@ class Database:
         with self._lock:
             try:
                 self._conn.close()
+            except sqlite3.Error:  # pragma: no cover
+                pass
+        while True:
+            try:
+                conn = self._read_pool.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                conn.close()
             except sqlite3.Error:  # pragma: no cover
                 pass
 

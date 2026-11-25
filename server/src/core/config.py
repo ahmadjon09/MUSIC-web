@@ -83,12 +83,13 @@ class Settings:
     enforce_origin: bool = True
     trust_proxy: bool = True
 
-    # Rate limits (requests per minute)
-    rate_session: int = 240
-    rate_ip: int = 600
-    rate_search: int = 60
-    rate_recognize: int = 6
-    rate_stream: int = 240
+    # Rate limits (requests per minute). Sized for ~100+ concurrent listeners;
+    # tune down via env on small/free instances if needed.
+    rate_session: int = 600
+    rate_ip: int = 2000
+    rate_search: int = 120
+    rate_recognize: int = 12
+    rate_stream: int = 600
 
     # Audio pipeline
     audio_cache_dir: str = "/home/user/.cache/auralis-audio"
@@ -101,12 +102,12 @@ class Settings:
     # Ranking half-life: how fast "recently played" fades relative to play count.
     audio_cache_half_life_hours: float = 6.0
     audio_bitrate: str = "160k"
-    max_concurrent_resolves: int = 4
-    max_concurrent_transcodes: int = 3
-    stream_chunk_size: int = 64 * 1024
+    max_concurrent_resolves: int = 12
+    max_concurrent_transcodes: int = 6
+    stream_chunk_size: int = 128 * 1024
     # A reader that asks past the transcoded frontier waits at most this long
     # before the server returns whatever is available with a short Retry-After.
-    stream_wait_seconds: float = 4.0
+    stream_wait_seconds: float = 8.0
     # Catalogue filter: anything longer than this is a mix/set, not a track,
     # and is dropped from every list (search, charts, artist, related, …).
     # 0 (unknown duration from upstream) is always kept.
@@ -131,13 +132,13 @@ class Settings:
     primary_source_url: str = ""
     primary_proxies: tuple[str, ...] = ()
     primary_timeout_seconds: float = 12.0
-    primary_min_interval_ms: int = 250
-    primary_concurrency: int = 3
+    primary_min_interval_ms: int = 120
+    primary_concurrency: int = 6
     primary_cache_ttl_seconds: int = 600
     # Stale listings are served this long when a refresh fails (stale-if-error).
     primary_stale_seconds: int = 24 * 3600
     primary_max_html_bytes: int = 1_500_000
-    max_concurrent_downloads: int = 6
+    max_concurrent_downloads: int = 12
 
     # Storage. ``db_path`` empty means ``<data_dir>/auralis.db``.
     data_dir: str = ""
@@ -227,11 +228,11 @@ def get_settings() -> Settings:
         allowed_origins=origins,
         enforce_origin=env_bool("ENFORCE_ORIGIN", True),
         trust_proxy=env_bool("TRUST_PROXY", True),
-        rate_session=env_int("RATE_SESSION_PER_MIN", 240),
-        rate_ip=env_int("RATE_IP_PER_MIN", 600),
-        rate_search=env_int("RATE_SEARCH_PER_MIN", 60),
-        rate_recognize=env_int("RATE_RECOGNIZE_PER_MIN", 6),
-        rate_stream=env_int("RATE_STREAM_PER_MIN", 240),
+        rate_session=env_int("RATE_SESSION_PER_MIN", 600),
+        rate_ip=env_int("RATE_IP_PER_MIN", 2000),
+        rate_search=env_int("RATE_SEARCH_PER_MIN", 120),
+        rate_recognize=env_int("RATE_RECOGNIZE_PER_MIN", 12),
+        rate_stream=env_int("RATE_STREAM_PER_MIN", 600),
         audio_cache_dir=env_str("AUDIO_CACHE_DIR", "/home/user/.cache/auralis-audio"),
         audio_cache_max_bytes=env_int("AUDIO_CACHE_MAX_BYTES", 10 * 1024**3),
         audio_cache_ttl_seconds=env_int("AUDIO_CACHE_TTL_SECONDS", 24 * 3600),
@@ -241,11 +242,11 @@ def get_settings() -> Settings:
         primary_source_url=endpoint("PRIMARY_SOURCE_URL"),
         primary_proxies=env_list("PRIMARY_SOURCE_PROXIES"),
         primary_timeout_seconds=env_float("PRIMARY_SOURCE_TIMEOUT_SECONDS", 12.0),
-        primary_min_interval_ms=env_int("PRIMARY_SOURCE_MIN_INTERVAL_MS", 250),
-        primary_concurrency=env_int("PRIMARY_SOURCE_CONCURRENCY", 3),
+        primary_min_interval_ms=env_int("PRIMARY_SOURCE_MIN_INTERVAL_MS", 120),
+        primary_concurrency=env_int("PRIMARY_SOURCE_CONCURRENCY", 6),
         primary_cache_ttl_seconds=env_int("PRIMARY_SOURCE_CACHE_TTL_SECONDS", 600),
         primary_stale_seconds=env_int("PRIMARY_SOURCE_STALE_SECONDS", 24 * 3600),
-        max_concurrent_downloads=env_int("MAX_CONCURRENT_DOWNLOADS", 6),
+        max_concurrent_downloads=env_int("MAX_CONCURRENT_DOWNLOADS", 12),
         data_dir=resolve_data_dir(),
         db_path=env_str("DATABASE_PATH", ""),
         d1_account_id=env_str("D1_ACCOUNT_ID", ""),
@@ -264,10 +265,10 @@ def get_settings() -> Settings:
         status_probe_interval_seconds=env_int("STATUS_PROBE_INTERVAL_SECONDS", 60),
         status_retention_days=env_int("STATUS_RETENTION_DAYS", 90),
         audio_bitrate=env_str("AUDIO_BITRATE", "160k"),
-        max_concurrent_resolves=env_int("MAX_CONCURRENT_RESOLVES", 4),
-        max_concurrent_transcodes=env_int("MAX_CONCURRENT_TRANSCODES", 3),
-        stream_chunk_size=env_int("STREAM_CHUNK_SIZE", 64 * 1024),
-        stream_wait_seconds=float(env_int("STREAM_WAIT_SECONDS", 4)),
+        max_concurrent_resolves=env_int("MAX_CONCURRENT_RESOLVES", 12),
+        max_concurrent_transcodes=env_int("MAX_CONCURRENT_TRANSCODES", 6),
+        stream_chunk_size=env_int("STREAM_CHUNK_SIZE", 128 * 1024),
+        stream_wait_seconds=float(env_int("STREAM_WAIT_SECONDS", 8)),
         max_track_duration_ms=env_int("MAX_TRACK_DURATION_MS", 30 * 60 * 1000),
         upstream_timeout_seconds=float(env_int("UPSTREAM_TIMEOUT_SECONDS", 20)),
         extractor_autoupdate_hours=env_int("EXTRACTOR_AUTOUPDATE_HOURS", 8),
