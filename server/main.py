@@ -35,10 +35,21 @@ def main() -> None:
 
     report_zero_gpu_startup()
     os.environ["PORT"] = str(PORT)  # the status probes call this port back
+    workers = max(1, int(os.environ.get("UVICORN_WORKERS", os.environ.get("WEB_CONCURRENCY", "1"))))
+    loop = "auto"
+    try:
+        import uvloop  # noqa: F401
+
+        loop = "uvloop"
+    except Exception:
+        pass
+    target = "app:app" if workers > 1 else app
     uvicorn.run(
-        app,
+        target,
         host="0.0.0.0",
         port=PORT,
+        workers=workers,
+        loop=loop,
         log_level=os.environ.get("LOG_LEVEL", "info").lower(),
         proxy_headers=True,
         forwarded_allow_ips="*",

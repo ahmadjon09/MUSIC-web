@@ -30,6 +30,7 @@ from ..services.mirror import Mirror
 from ..services.lyrics import LyricsService
 from ..services.recognize import Recognizer
 from ..services.status_store import ProbeRunner, StatusStore
+from ..services.discovery import set_discovery_affinity
 
 log = logging.getLogger("auralis.origin")
 
@@ -101,7 +102,7 @@ class Services:
             stream_limiter=TokenBucketLimiter(settings.rate_stream),
             # 3 GB/hour per IP: generous for listening, hostile to catalog ripping.
             byte_budget=ByteBudget(3 * 1024**3, window_seconds=3600),
-            stream_concurrency=ConcurrencyGuard(4),
+            stream_concurrency=ConcurrencyGuard(8),
             blocklist=load_blocklist(settings.blocklist_path or default_blocklist_path()),
             started_at=time.time(),
             db=db,
@@ -193,6 +194,7 @@ async def get_session(
     services.ip_limiter.check(ip)
 
     if not settings.require_session:
+        set_discovery_affinity("open")
         return Session(sid="open", fingerprint="", issued_at=0, expires_at=0, verified=False)
 
     token = x_session or ""
@@ -205,6 +207,9 @@ async def get_session(
 
     session = services.sessions.decode(token, ip, user_agent)
     services.session_limiter.check(session.sid)
+    # Per-session affinity: keeps discovery client_id stable for this listener,
+    # spreading rate-limit pressure across the pool.
+    set_discovery_affinity(session.sid)
     return session
 
 
@@ -243,7 +248,10 @@ async def optional_user(
     signed out here: browsing never fails because an account token went stale."""
     if not x_auth or services.accounts is None:
         return None
-    return await services.accounts.authenticate(x_auth.strip())
+    user = await services.accounts.authenticate(x_auth.strip())
+    if user is not None:
+        set_discovery_affinity(f"user:{user.id}")
+    return user
 
 
 async def current_user(
@@ -254,7 +262,9 @@ async def current_user(
     if not x_auth:
         raise AuthRequired("Sign in to continue.")
     accounts = _need(services.accounts, "accounts")
-    return await accounts.require(x_auth.strip())
+    user = await accounts.require(x_auth.strip())
+    set_discovery_affinity(f"user:{user.id}")
+    return user
 
 
 OptionalUserDep = Annotated["User | None", Depends(optional_user)]

@@ -49,7 +49,9 @@ from .mirror_schema import SCHEMA, SCHEMA_VERSION, split
 
 log = logging.getLogger("auralis.mirror")
 
-KINDS = frozenset({"user", "tokens", "likes", "plays", "searches", "photo", "documents", "delete", "status"})
+#: Status is intentionally excluded: uptime/probe history is local-only and rebuilt
+#: from real probes on boot. Only account/library data is mirrored to D1.
+KINDS = frozenset({"user", "tokens", "likes", "plays", "searches", "photo", "documents", "delete"})
 #: Kinds whose key is an account id, so a queue row can be validated (and counted per
 #: account) without guessing from a string that might be ``record``.
 ACCOUNT_KINDS = frozenset({"user", "tokens", "likes", "plays", "searches", "photo", "documents", "delete"})
@@ -120,7 +122,7 @@ class Mirror:
         if kind in ACCOUNT_KINDS and not (1 <= len(key) <= 40):
             return
         now = int(self._clock())
-        self.db.read_sync(
+        self.db.write_sync(
             lambda conn: conn.execute(
                 "INSERT INTO mirror_outbox(kind, key, created_at) VALUES (?,?,?) "
                 "ON CONFLICT(kind, key) DO UPDATE SET created_at = excluded.created_at",
@@ -196,7 +198,6 @@ class Mirror:
             "plays": self._play_statements,
             "searches": self._search_statements,
             "photo": self._photo_statements,
-            "status": self._status_statements,
             "documents": self._document_statements,
         }.get(kind)
         if reader is None:
@@ -339,52 +340,6 @@ class Mirror:
         audit = self.db.read_sync(lambda c: c.execute("SELECT id,actor_id,target_id,action,reason,at FROM admin_audit WHERE target_id=?", (user_id,)).fetchall())
         statements.extend(Statement("INSERT INTO acct_audit(id,actor_id,target_id,action,reason,at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING", tuple(row)) for row in audit)
         return Snapshot(statements or [Statement("SELECT 1")])
-
-    def _status_statements(self, _key: str = "record") -> Snapshot:
-        """The status record, in one go: 24 hours of raw samples plus every rollup."""
-        def read(conn: sqlite3.Connection) -> list[Statement]:
-            statements: list[Statement] = []
-            since = int(self._clock()) - PROBE_WINDOW_SECONDS
-            probes = _rows(conn.execute(
-                "SELECT component, at, state, latency_ms, code FROM status_probe WHERE at >= ? ORDER BY at",
-                (since,),
-            ))
-            statements.extend(Statement(
-                "INSERT INTO status_probe(component, at, state, latency_ms, code) VALUES (?,?,?,?,?) "
-                "ON CONFLICT(component, at) DO UPDATE SET state = excluded.state, "
-                "latency_ms = excluded.latency_ms, code = excluded.code",
-                (r["component"], int(r["at"]), r["state"], int(r["latency_ms"]), r["code"]),
-            ) for r in probes)
-            restarts = conn.execute("SELECT DISTINCT started_at FROM server_restart WHERE started_at>=?", (int(self._clock()) - 95 * 86400,)).fetchall()
-            statements.extend(Statement("INSERT INTO status_restart(started_at) VALUES (?) ON CONFLICT(started_at) DO NOTHING", (r["started_at"],)) for r in restarts)
-            daily = _rows(conn.execute(
-                "SELECT component, day, checks, ok, degraded, down, sum_ms, max_ms, hist FROM status_daily "
-                "WHERE day >= date('now', '-95 days') AND synthetic = 0"
-            ))
-            statements.extend(Statement(
-                "INSERT INTO status_daily(component, day, checks, ok, degraded, down, sum_ms, max_ms, hist) "
-                "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(component, day) DO UPDATE SET checks = excluded.checks, "
-                "ok = excluded.ok, degraded = excluded.degraded, down = excluded.down, sum_ms = excluded.sum_ms, "
-                "max_ms = excluded.max_ms, hist = excluded.hist",
-                (r["component"], r["day"], int(r["checks"]), int(r["ok"]), int(r["degraded"]), int(r["down"]),
-                 int(r["sum_ms"]), int(r["max_ms"]), r["hist"]),
-            ) for r in daily)
-            incidents = _rows(conn.execute(
-                "SELECT id, component, started_at, resolved_at, severity, title FROM status_incident "
-                "WHERE started_at >= ? ORDER BY started_at",
-                (int(self._clock()) - 95 * 86400,),
-            ))
-            statements.extend(Statement(
-                "INSERT INTO status_incident(id, component, started_at, resolved_at, severity, title) "
-                "VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET resolved_at = excluded.resolved_at",
-                (int(r["id"]), r["component"], int(r["started_at"]), r["resolved_at"], r["severity"], r["title"]),
-            ) for r in incidents)
-            if not statements:
-                statements.append(Statement("SELECT 1"))
-            return statements
-
-        statements = self.db.read_sync(read)
-        return Snapshot(statements)
 
     # ------------------------------------------------------------------ drain
     async def flush(self, *, limit: int = DRAIN_JOBS) -> int:
@@ -553,46 +508,8 @@ class Mirror:
                 "INSERT INTO admin_audit(id,actor_id,target_id,action,reason,at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
                 [(row["id"], row["actor_id"], row["target_id"], row["action"], row["reason"], row["at"]) for row in audit],
             ).rowcount)
-        probes = await self.client.query(
-            "SELECT component, at, state, latency_ms, code FROM status_probe WHERE at >= ?",
-            (int(self._clock()) - PROBE_WINDOW_SECONDS,),
-        )
-        if probes:
-            counts["probes"] = self.db.write_sync(lambda c: c.executemany(
-                # The local table has a surrogate id and only an index on (component, at),
-                # so a plain insert is the only option; a duplicate is not possible in
-                # practice (two probes of one component are never recorded for one second).
-                "INSERT INTO status_probe(component, at, state, latency_ms, code) VALUES (?,?,?,?,?)",
-                [(r["component"], int(r["at"]), r["state"], int(r["latency_ms"]), r["code"]) for r in probes],
-            ).rowcount)
-        daily = await self.client.query(
-            "SELECT component, day, checks, ok, degraded, down, sum_ms, max_ms, hist FROM status_daily"
-        )
-        if daily:
-            counts["days"] = self.db.write_sync(lambda c: c.executemany(
-                "INSERT INTO status_daily(component, day, checks, ok, degraded, down, sum_ms, max_ms, hist) "
-                "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(component, day) DO UPDATE SET checks = excluded.checks, "
-                "ok = excluded.ok, degraded = excluded.degraded, down = excluded.down, sum_ms = excluded.sum_ms, "
-                "max_ms = excluded.max_ms, hist = excluded.hist",
-                [(r["component"], r["day"], int(r["checks"]), int(r["ok"]), int(r["degraded"]), int(r["down"]),
-                  int(r["sum_ms"]), int(r["max_ms"]), r["hist"]) for r in daily],
-            ).rowcount)
-        restarts = await self.client.query("SELECT started_at FROM status_restart")
-        if restarts:
-            counts["restarts"] = self.db.write_sync(lambda c: sum(c.execute(
-                "INSERT INTO server_restart(started_at) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM server_restart WHERE started_at=?)",
-                (int(row["started_at"]), int(row["started_at"])),
-            ).rowcount for row in restarts))
-        incidents = await self.client.query(
-            "SELECT id, component, started_at, resolved_at, severity, title FROM status_incident"
-        )
-        if incidents:
-            counts["incidents"] = self.db.write_sync(lambda c: c.executemany(
-                "INSERT INTO status_incident(id, component, started_at, resolved_at, severity, title) "
-                "VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
-                [(int(r["id"]), r["component"], int(r["started_at"]), r["resolved_at"], r["severity"], r["title"])
-                 for r in incidents],
-            ).rowcount)
+        # Status/probe history is intentionally not restored from D1: it is local-only
+        # and the status page shows a synthetic green baseline until real probes land.
         return {key: int(value or 0) for key, value in counts.items() if value}
 
     async def _adopt_photos(self, rows: Sequence[Any]) -> int:

@@ -48,10 +48,10 @@ from .cache_policy import Eviction, Usage, plan_eviction
 
 log = logging.getLogger("auralis.audio")
 
-CHUNK = 64 * 1024
-FRONTIER_POLL = 0.02
+CHUNK = 128 * 1024
+FRONTIER_POLL = 0.03
 #: Empty reads tolerated at an offset inside the file before a stream gives up (see ``stream_range``).
-MAX_EMPTY_READS = 40
+MAX_EMPTY_READS = 60
 #: A direct download is refused above this size (an hour-long mix, or not audio at all).
 MAX_DIRECT_BYTES = 90 * 1024 * 1024
 #: Bytes that must be on disk (and look like audio) before a download is announced.
@@ -476,7 +476,7 @@ class AudioCache:
                     await asyncio.sleep(FRONTIER_POLL)
                     continue
                 high = min(size, end + 1) if end is not None else size
-                length = min(CHUNK, high - offset)
+                length = min(getattr(self.settings, "stream_chunk_size", CHUNK) or CHUNK, high - offset)
                 chunk = await asyncio.to_thread(_read_at, entry.read_path, offset, length)
                 if not chunk:
                     # `offset < size`, so the file has bytes here: an empty read is not the end.
