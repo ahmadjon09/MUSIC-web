@@ -104,7 +104,7 @@ class Settings:
     audio_bitrate: str = "160k"
     max_concurrent_resolves: int = 12
     max_concurrent_transcodes: int = 6
-    stream_chunk_size: int = 128 * 1024
+    stream_chunk_size: int = 256 * 1024
     # A reader that asks past the transcoded frontier waits at most this long
     # before the server returns whatever is available with a short Retry-After.
     stream_wait_seconds: float = 8.0
@@ -125,6 +125,7 @@ class Settings:
     lyrics_api_base: str = ""
     lyrics_user_agent: str = "Auralis/1.0 (streaming player)"
     recognize_max_bytes: int = 3 * 1024 * 1024
+    recognize_concurrency: int = 8
     recognize_min_seconds: float = 2.0
     recognize_max_seconds: float = 15.0
 
@@ -138,7 +139,7 @@ class Settings:
     # Stale listings are served this long when a refresh fails (stale-if-error).
     primary_stale_seconds: int = 24 * 3600
     primary_max_html_bytes: int = 1_500_000
-    max_concurrent_downloads: int = 12
+    max_concurrent_downloads: int = 128
 
     # Storage. ``db_path`` empty means ``<data_dir>/auralis.db``.
     data_dir: str = ""
@@ -246,7 +247,7 @@ def get_settings() -> Settings:
         primary_concurrency=env_int("PRIMARY_SOURCE_CONCURRENCY", 6),
         primary_cache_ttl_seconds=env_int("PRIMARY_SOURCE_CACHE_TTL_SECONDS", 600),
         primary_stale_seconds=env_int("PRIMARY_SOURCE_STALE_SECONDS", 24 * 3600),
-        max_concurrent_downloads=env_int("MAX_CONCURRENT_DOWNLOADS", 12),
+        max_concurrent_downloads=env_int("MAX_CONCURRENT_DOWNLOADS", 128),
         data_dir=resolve_data_dir(),
         db_path=env_str("DATABASE_PATH", ""),
         d1_account_id=env_str("D1_ACCOUNT_ID", ""),
@@ -267,12 +268,13 @@ def get_settings() -> Settings:
         audio_bitrate=env_str("AUDIO_BITRATE", "160k"),
         max_concurrent_resolves=env_int("MAX_CONCURRENT_RESOLVES", 12),
         max_concurrent_transcodes=env_int("MAX_CONCURRENT_TRANSCODES", 6),
-        stream_chunk_size=env_int("STREAM_CHUNK_SIZE", 128 * 1024),
+        stream_chunk_size=env_int("STREAM_CHUNK_SIZE", 256 * 1024),
         stream_wait_seconds=float(env_int("STREAM_WAIT_SECONDS", 8)),
         max_track_duration_ms=env_int("MAX_TRACK_DURATION_MS", 30 * 60 * 1000),
         upstream_timeout_seconds=float(env_int("UPSTREAM_TIMEOUT_SECONDS", 20)),
         extractor_autoupdate_hours=env_int("EXTRACTOR_AUTOUPDATE_HOURS", 8),
         recognize_max_bytes=env_int("RECOGNIZE_MAX_BYTES", 3 * 1024 * 1024),
+        recognize_concurrency=env_int("RECOGNIZE_CONCURRENCY", 8),
         internal_metrics_token=env_str("INTERNAL_METRICS_TOKEN", ""),
         blocklist_path=env_str("BLOCKLIST_PATH", "blocklist.json"),
     )

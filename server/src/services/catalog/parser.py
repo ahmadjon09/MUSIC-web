@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
@@ -180,6 +180,21 @@ def _first(node: LexborNode, *selectors: str) -> LexborNode | None:
     return None
 
 
+def _image_url(node: LexborNode, origin: str) -> str | None:
+    image = node.css_first("img")
+    if image is None:
+        image = node.css_first("source[srcset]")
+    if image is None:
+        return None
+    attrs = image.attributes
+    value = next((attrs.get(name) for name in (
+        "data-src", "data-lazy-src", "data-original", "data-image", "data-cover", "src"
+    ) if attrs.get(name)), None)
+    if not value and attrs.get("srcset"):
+        value = attrs["srcset"].split(",", 1)[0].strip().split()[0]
+    return extract_url(value, origin)
+
+
 def looks_like_challenge(html: str) -> bool:
     from .fetcher import looks_like_challenge as _impl
 
@@ -228,10 +243,7 @@ def _onesongblock(block: LexborNode, mp3: str, origin: str, canonical_path: str 
         artist_path = normalize_path(anchor.attributes.get("href"), origin)
         if artist_path and "/artist/" in artist_path:
             break
-    image = None
-    img = block.css_first("img")
-    if img is not None:
-        image = extract_url(img.attributes.get("data-src") or img.attributes.get("src"), origin)
+    image = _image_url(block, origin)
     return Row(
         key=_row_key(page_path, artist, title, mp3),
         title=title,
@@ -326,10 +338,7 @@ def _structured(tree: LexborHTMLParser, origin: str) -> tuple[list[Row], int]:
         artist_path = normalize_path(artist_node.attributes.get("href"), origin) if artist_node else None
         if artist_path and "/artist/" not in artist_path:
             artist_path = None
-        image = None
-        img = node.css_first("img")
-        if img is not None:
-            image = extract_url(img.attributes.get("data-src") or img.attributes.get("src"), origin)
+        image = _image_url(node, origin)
         rows.append(
             Row(
                 key=_row_key(page_path, artist, title, mp3),
@@ -406,6 +415,92 @@ def _dedupe(rows: list[Row]) -> list[Row]:
         seen.add(identity)
         out.append(row)
     return out
+
+
+def parse_music_pages(html: str, origin: str = "") -> Listing:
+    """Parse listings whose cards link to a track page rather than an MP3."""
+    if not html or not html.strip():
+        return Listing([], "none", False)
+    tree = LexborHTMLParser(html)
+    rows: list[Row] = []
+    seen: set[str] = set()
+
+    for anchor in tree.css('a[href*="/music/"]'):
+        page_path = normalize_path(anchor.attributes.get("href"), origin)
+        if not page_path or page_path.rstrip("/").endswith("/download"):
+            continue
+        label = _text(anchor)
+        if not label or label.lower() in {"download", "listen", "play", "mp3"}:
+            continue
+        if page_path in seen:
+            continue
+
+        # Search cards repeat the title link and the accessible download link.
+        # The smallest ancestor that contains the artist, cover and duration is
+        # the useful card; falling back to the smallest ancestor with any two.
+        current: LexborNode | None = anchor
+        card: LexborNode | None = None
+        best_score = -1
+        for _ in range(7):
+            if current is None:
+                break
+            has_cover = current.css_first("img") is not None
+            music_links = [
+                link for link in current.css('a[href*="/music/"]')
+                if normalize_path(link.attributes.get("href"), origin) == page_path
+            ]
+            has_artist = current.css_first('a[href*="/artist/"]') is not None or len(music_links) > 1
+            has_duration = bool(parse_duration(_text(current)))
+            score = int(has_cover) + int(has_artist) + int(has_duration)
+            if score > best_score:
+                card, best_score = current, score
+            if score >= 3:
+                card = current
+                break
+            current = current.parent
+
+        artist_anchor = card.css_first('a[href*="/artist/"]') if card is not None else None
+        artist = _text(artist_anchor)
+        artist_path = normalize_path(artist_anchor.attributes.get("href"), origin) if artist_anchor else None
+        duration = parse_duration(_text(card)) if card is not None else 0
+        image = _image_url(card, origin) if card is not None else None
+        image_node = card.css_first("img") if card is not None else None
+        image_title = clean(image_node.attributes.get("alt") or "") if image_node is not None else ""
+        labels = []
+        if card is not None:
+            for link in card.css('a[href*="/music/"]'):
+                if normalize_path(link.attributes.get("href"), origin) != page_path:
+                    continue
+                value = _text(link)
+                if value and len(value) <= 120 and not re.search(r"download|yuklab olish|qo['’]?shig['’]?ini", value, re.I):
+                    if value not in labels:
+                        labels.append(value)
+        if not artist and len(labels) > 1:
+            title = image_title if image_title and image_title in labels else min(labels, key=len)
+            artist = max((value for value in labels if value != title), key=len, default="")
+        else:
+            title = image_title or label
+        artist, title = split_label(title) if not artist else (artist, clean(title))
+        if not title or len(title) > 160:
+            continue
+        # The public page's download action is the stable resolver; its response
+        # may redirect to a short-lived media address.
+        download_url = urljoin(origin.rstrip("/") + "/", page_path.lstrip("/").rstrip("/") + "/download")
+        rows.append(Row(
+            key=page_path,
+            title=title,
+            artist=artist or "Unknown artist",
+            mp3_url=download_url,
+            duration_s=duration,
+            page_path=page_path,
+            artist_path=artist_path,
+            image_url=image,
+        ))
+        seen.add(page_path)
+
+    if rows:
+        return Listing(_dedupe(rows), "structured", drifted=False, challenge=looks_like_challenge(html))
+    return Listing([], "none", False, challenge=looks_like_challenge(html))
 
 
 def parse_listing(html: str, origin: str = "") -> Listing:

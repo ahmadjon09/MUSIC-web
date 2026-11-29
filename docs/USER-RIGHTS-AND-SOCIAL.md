@@ -19,7 +19,7 @@ This document describes what users can do in Auralis, what data is stored, and h
 ## Social/follow
 
 - Users can follow/unfollow **internal users**.
-- Users can follow/unfollow **artists** (including discovery/SoundCloud-sourced artist IDs used by the app).
+- Users can follow/unfollow **artists** (including artist IDs from the discovery catalogue).
 - Followers/following counts and lists are exposed through API endpoints.
 - User search endpoint supports finding users by display name/email (for authenticated product flows; apply rate limits and abuse protections in production).
 

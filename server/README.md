@@ -154,7 +154,10 @@ PORT=7861 python -m tests.demo_server
 | `DATA_DIR` | `/data` if writable, else `~/.local/share/auralis` | Where the SQLite file lives |
 | `DATABASE_PATH` | `<DATA_DIR>/auralis.db` | Full path of the database file (overrides `DATA_DIR`) |
 | `TURNSTILE_SECRET` | — | Enables Cloudflare Turnstile on session issue |
-| `AUDIO_CACHE_DIR` | `/home/user/.cache/auralis-audio` | Transcode output; evicted by size and age |
+| `AUDIO_CACHE_DIR` | `/home/user/.cache/auralis-audio` | Audio cache; evicted by size and age |
+| `MAX_CONCURRENT_DOWNLOADS` | `128` | Simultaneous direct audio downloads before a new track joins the queue |
+| `STREAM_CHUNK_SIZE` | `262144` | Bytes sent per audio response chunk |
+| `RECOGNIZE_CONCURRENCY` | `8` | Simultaneous audio-identification jobs |
 | `EXTRACTOR_AUTOUPDATE_HOURS` | `8` | How often the stream extractor is refreshed in the background |
 | `PORT` | `7860` | HTTP port |
 

@@ -28,7 +28,7 @@ log = logging.getLogger("auralis.recognize")
 class Recognizer:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
-        self._semaphore = asyncio.Semaphore(2)
+        self._semaphore = asyncio.Semaphore(max(1, self.settings.recognize_concurrency))
 
     async def identify(self, payload: bytes, content_type: str) -> dict[str, Any]:
         if not payload:
@@ -104,12 +104,10 @@ class Recognizer:
     async def _fingerprint(self, path: str) -> dict[str, Any] | None:
         def _blocking() -> dict[str, Any] | None:
             async def _inner() -> dict[str, Any] | None:
-                client = fingerprint_client()
-                try:
+                # A fresh client belongs to this worker thread's event loop. Its
+                # async context closes the connection pool before asyncio.run exits.
+                async with fingerprint_client() as client:
                     return await client.recognize(path)
-                finally:
-                    with _suppress_all():
-                        await client.close() if hasattr(client, "close") else None
 
             return asyncio.run(_inner())
 
@@ -121,14 +119,6 @@ class Recognizer:
             log.warning("fingerprint error", extra={"extra_fields": {"err": safe_reason(exc)}})
             raise UpstreamError("Recognition is temporarily unavailable.") from exc
         return _shape(raw)
-
-
-class _suppress_all:
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(self, *exc: object) -> bool:
-        return True
 
 
 def _shape(raw: dict[str, Any] | None) -> dict[str, Any] | None:
