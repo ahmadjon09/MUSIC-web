@@ -25,7 +25,7 @@ from ...core.config import Settings, get_settings
 from ...core.endpoints import origin_of
 from .directory import DirTrack
 from .fetcher import SourceBlocked, SourceFetcher, SourceUnavailable
-from .parser import Listing, Row, parse_listing
+from .parser import Listing, Row, parse_listing, parse_music_pages
 from .text import match_score, norm_key
 
 log = logging.getLogger("auralis.primary")
@@ -177,6 +177,12 @@ class PrimarySource:
             self.fetcher.last_not_found_at = time.time()
             return []
         listing = parse_listing(page.text, self.origin)
+        if not listing.rows:
+            # Some listings expose a stable song page and a download action, not
+            # the media file itself. Keep the card metadata and resolve on play.
+            page_rows = parse_music_pages(page.text, self.origin)
+            if page_rows:
+                listing = page_rows
         self._observe(listing, page.text, expect_rows=expect_rows)
         return listing.rows[:MAX_ROWS]
 

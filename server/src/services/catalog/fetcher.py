@@ -382,7 +382,7 @@ class SourceFetcher:
                 timeout=httpx.Timeout(self.timeout, connect=min(5.0, self.timeout)),
                 follow_redirects=True,
                 max_redirects=4,
-                limits=httpx.Limits(max_connections=8, max_keepalive_connections=4, keepalive_expiry=30),
+                limits=httpx.Limits(max_connections=128, max_keepalive_connections=64, keepalive_expiry=30),
                 transport=transport,
                 event_hooks=hooks,  # type: ignore[arg-type]
                 **kwargs,  # type: ignore[arg-type]

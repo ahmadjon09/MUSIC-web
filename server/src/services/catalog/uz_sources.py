@@ -12,15 +12,15 @@ import hashlib
 import logging
 import re
 import time
-from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
 from ...core.cache import SwrCache
+from ...core.endpoints import endpoint, origin_of
 from ...core.netsafe import assert_public_url
-from .parser import Row
+from .parser import Row, parse_music_pages
 from .text import clean
 
 log = logging.getLogger("auralis.uz")
@@ -109,84 +109,6 @@ class _Base:
         raise NotImplementedError
 
 
-class UzMusicSource(_Base):
-    name = "uzmusic"
-    origin = "https://uzmusic.net"
-
-    async def search(self, query: str) -> list[Row]:
-        q = (query or "").strip()
-        if not q:
-            return []
-
-        async def build() -> list[Row]:
-            rows: list[Row] = []
-            try:
-                data = await self._get_json(f"{self.origin}/api/search/suggest", params={"q": q})
-            except Exception as exc:
-                self.last_error = type(exc).__name__
-                return []
-            items = data if isinstance(data, list) else data.get("tracks") or data.get("items") or data.get("data") or []
-            for it in items[:20]:
-                if not isinstance(it, dict):
-                    continue
-                tid = str(it.get("id") or it.get("track_id") or it.get("slug") or "").strip()
-                artist, title = _artist_title(it.get("artist") or it.get("artist_name"), it.get("title") or it.get("name"))
-                if not tid or not title:
-                    continue
-                # Resolve stream/source lazily via sources endpoint pattern; store source ref in key/mp3.
-                mp3 = ""
-                try:
-                    src = await self._get_json(f"{self.origin}/api/track/{quote(tid, safe='')}/sources")
-                    mp3 = self._pick_mp3(src)
-                except Exception:
-                    mp3 = ""
-                if not mp3:
-                    # fallback: maybe item already has url
-                    mp3 = str(it.get("url") or it.get("stream") or it.get("mp3") or "")
-                if not mp3:
-                    continue
-                try:
-                    await assert_public_url(mp3)
-                except Exception:
-                    continue
-                rows.append(Row(
-                    key=_safe_key("uzm", tid, title),
-                    title=title,
-                    artist=artist,
-                    mp3_url=mp3,
-                    duration_s=_dur_seconds(it.get("duration") or it.get("duration_ms")),
-                    page_path=None,
-                    artist_path=None,
-                    image_url=str(it.get("image") or it.get("cover") or it.get("artwork") or "") or None,
-                ))
-            return rows
-
-        return await self.cache.through(f"q:{q.casefold()}", build)
-
-    @staticmethod
-    def _pick_mp3(src: Any) -> str:
-        if isinstance(src, str):
-            return src
-        if isinstance(src, list):
-            for it in src:
-                url = UzMusicSource._pick_mp3(it)
-                if url:
-                    return url
-            return ""
-        if isinstance(src, dict):
-            for k in ("stream", "stream_url", "url", "mp3", "file", "src", "download"):
-                v = src.get(k)
-                if isinstance(v, str) and v.startswith("http"):
-                    return v
-            for k in ("sources", "data", "result", "track"):
-                v = src.get(k)
-                if v is not None:
-                    url = UzMusicSource._pick_mp3(v)
-                    if url:
-                        return url
-        return ""
-
-
 class NavolarSource(_Base):
     name = "navolar"
     origin = "https://navolar.com"
@@ -240,10 +162,10 @@ class NavolarSource(_Base):
         return rows
 
 
-class UzMp3Source(_Base):
-    name = "uzmp3"
-    origin = "https://uzmp3.net"
-    cdn_origin = "https://play.uzmp3.net"
+class TrackPageSource(_Base):
+    name = "track_pages"
+    template = endpoint("PRIMARY_SOURCE_URL")
+    origin = origin_of(template)
 
     async def search(self, query: str) -> list[Row]:
         q = (query or "").strip()
@@ -252,37 +174,12 @@ class UzMp3Source(_Base):
 
         async def build() -> list[Row]:
             try:
-                data = await self._get_json(f"{self.origin}/api/search/suggest", params={"q": q})
+                url = self.template.replace("{query}", quote(q, safe=""))
+                html = await self._get_text(url)
             except Exception as exc:
                 self.last_error = type(exc).__name__
                 return []
-            items = data if isinstance(data, list) else data.get("items") or data.get("tracks") or data.get("data") or []
-            rows: list[Row] = []
-            for it in items[:25]:
-                if not isinstance(it, dict):
-                    continue
-                artist, title = _artist_title(it.get("artist") or it.get("artist_name"), it.get("title") or it.get("name"))
-                mp3 = str(it.get("mp3") or it.get("url") or it.get("stream") or it.get("file") or "")
-                if not mp3:
-                    # try to build from year/slug hint
-                    year = str(it.get("year") or "").strip()
-                    slug = str(it.get("slug") or it.get("file_slug") or "").strip()
-                    if year and slug:
-                        mp3 = f"{self.cdn_origin}/mp3/{quote(year, safe='')}/{quote(slug, safe='')}.mp3"
-                if not mp3:
-                    continue
-                try:
-                    await assert_public_url(mp3)
-                except Exception:
-                    continue
-                rows.append(Row(
-                    key=_safe_key("uz3", mp3, title),
-                    title=title, artist=artist, mp3_url=mp3,
-                    duration_s=_dur_seconds(it.get("duration") or it.get("duration_ms")),
-                    page_path=None, artist_path=None,
-                    image_url=str(it.get("image") or it.get("cover") or "") or None,
-                ))
-            return rows
+            return parse_music_pages(html, self.origin).rows[:25]
 
         return await self.cache.through(f"q:{q.casefold()}", build)
 
@@ -409,9 +306,8 @@ class UzSourceAggregator:
 
     def __init__(self) -> None:
         self.sources: list[_Base] = [
-            UzMusicSource(),
+            TrackPageSource(),
             NavolarSource(),
-            UzMp3Source(),
             FreeMuzSource(),
             QuvonchSource(),
         ]

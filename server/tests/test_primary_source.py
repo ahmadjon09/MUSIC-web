@@ -41,6 +41,7 @@ from src.services.catalog.parser import (  # noqa: E402
     normalize_path,
     parse_duration,
     parse_listing,
+    parse_music_pages,
 )
 from src.services.catalog.primary import PrimarySource  # noqa: E402
 from src.services.catalog.shape import primary_track  # noqa: E402
@@ -115,6 +116,16 @@ class TestParser:
         empty = parse_listing(page("empty_big"), ORIGIN)
         assert empty.rows == [] and not empty.drifted
         assert parse_listing("", ORIGIN).rows == []
+
+    def test_track_page_cards_keep_their_cover_duration_and_download_action(self) -> None:
+        listing = parse_music_pages(page("listing_pages"), "https://music.example.test")
+        assert len(listing.rows) == 2
+        first = listing.rows[0]
+        assert (first.artist, first.title, first.duration_s) == ("Xamdam Sobirov", "Peshta", 178)
+        assert first.page_path == "/music/xamdam-sobirov-peshta"
+        assert first.mp3_url == "https://music.example.test/music/xamdam-sobirov-peshta/download"
+        assert first.image_url == "https://music.example.test/storage/covers/2026/peshta.webp"
+        assert listing.strategy == "structured" and not listing.drifted
 
     @pytest.mark.parametrize(
         ("value", "expected"),

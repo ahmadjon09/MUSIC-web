@@ -358,18 +358,25 @@ class Catalog:
         async def run() -> tuple[list[dict[str, Any]], str | None, int]:
             discovery_task = asyncio.ensure_future(self._discovery_search(query, limit, d_off))
             extra_task = asyncio.create_task(self.extended.search(query)) if self.extended is not None else None
-            uz_task = asyncio.create_task(self.uz.search(query)) if self.uz is not None else None
+            # The configured primary listing is the Uzbek catalogue. Do not send a
+            # duplicate query to it through the fallback aggregator on every search.
+            use_uz_fallback = self.primary is None or not self.primary.enabled
+            uz_task = asyncio.create_task(self.uz.search(query)) if self.uz is not None and use_uz_fallback else None
             rows = await self._primary_only_rows(query, budget=PRIMARY_BUDGET)
             d_items, d_next, d_total = await discovery_task
 
-            # Prefer uz sources (user-requested prime Uzbek sources), then extended.
+            # Extra catalogues are useful only when the primary and discovery page
+            # cannot fill the requested page. Otherwise return without waiting on them.
             for task, timeout_s in ((uz_task, 8.0), (extra_task, 3.0)):
                 if task is None:
                     continue
+                if len(rows) + len(d_items) >= limit:
+                    if not task.done():
+                        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+                    continue
                 extras: list[Row] = []
                 try:
-                    budget_wait = timeout_s if (not rows and not d_items) else min(timeout_s, 4.0)
-                    extras = await asyncio.wait_for(asyncio.shield(task), budget_wait)
+                    extras = await asyncio.wait_for(asyncio.shield(task), timeout_s)
                 except asyncio.TimeoutError:
                     extras = []
                 except Exception:
@@ -1034,7 +1041,8 @@ class Catalog:
 
         def opener(url: str) -> Callable[[int], Any]:
             origin = urlsplit(url).scheme + "://" + urlsplit(url).netloc
-            if primary is not None and primary.origin and origin == primary.origin:
+            primary_origin = getattr(primary, "origin", "") if primary is not None else ""
+            if primary is not None and primary_origin and origin == primary_origin:
                 return lambda start=0: primary.open_audio(url, start)
             return _generic_opener(url)
 
