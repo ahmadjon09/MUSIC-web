@@ -10,6 +10,7 @@ import { Spinner } from '../ui/Spinner';
 import { TrackList, usePlayFrom } from '../ui/TrackList';
 import { TrackRow } from '../ui/TrackRow';
 import { api } from '../lib/api';
+import { flattenTracks, useSearchTracks } from '../data/queries';
 import { audioLevelMeter, Recognizer, type RecognizerState } from '../features/recognizer';
 import type { RecognitionResponse, Track } from '../lib/types';
 
@@ -48,7 +49,18 @@ function ListenButton({ state, durationMs, onStart, onStop }: { state: Recognize
 
 function Found({ response, onAgain }: { response: RecognitionResponse; onAgain: () => void }) {
   const { result, primary, matches } = response;
-  const everything = useMemo<Track[]>(() => (primary ? [primary, ...matches.filter((m) => m.id !== primary.id)] : matches), [primary, matches]);
+  const query = [result?.artist, result?.title].filter(Boolean).join(' ').trim();
+  const more = useSearchTracks(query);
+  const searched = useMemo(() => flattenTracks(more.data), [more.data]);
+  const allMatches = useMemo(() => {
+    const seen = new Set<string>();
+    return [...matches, ...searched].filter((track) => {
+      if (track.id === primary?.id || seen.has(track.id)) return false;
+      seen.add(track.id);
+      return true;
+    });
+  }, [matches, searched, primary?.id]);
+  const everything = useMemo<Track[]>(() => (primary ? [primary, ...allMatches] : allMatches), [primary, allMatches]);
   const label = t("Matches for {v0}", { v0: result?.title ?? 'your song' });
   const play = usePlayFrom(everything, label, '/recognize');
   const cover = result?.cover_url ?? null;
@@ -81,11 +93,19 @@ function Found({ response, onAgain }: { response: RecognitionResponse; onAgain: 
         </div>
       )}
 
-      {matches.length > 0 && (
+      {(allMatches.length > 0 || more.isPending) && (
         <section aria-labelledby="more-title" className="-mx-4 mt-6">
           <h3 id="more-title" className="px-4 pb-1 text-[20px] font-bold tracking-tight">
             {t("More results")}</h3>
-          <TrackList tracks={matches} label={label} href="/recognize" />
+          <TrackList
+            tracks={allMatches}
+            label={label}
+            href="/recognize"
+            hasMore={Boolean(more.hasNextPage)}
+            fetchingMore={more.isFetchingNextPage}
+            onMore={() => void more.fetchNextPage()}
+          />
+          {more.isError && allMatches.length === 0 && <p className="px-4 py-3 text-sm text-ink-2">{t("Search for this song")}</p>}
         </section>
       )}
 

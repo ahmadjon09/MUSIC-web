@@ -16,7 +16,7 @@ from ...core.errors import NotFound
 from .ids import is_primary_track
 
 GENRES: tuple[dict[str, str], ...] = (
-    {"slug": "uzbek", "name": "Uzbek music", "query": "o'zbek qo'shiqlari", "blurb": "Songs and voices from Uzbekistan, from new releases to familiar favourites."},
+    {"slug": "uzbek", "name": "Uzbek music", "query": "uzbek music", "blurb": "Songs and voices from Uzbekistan, from new releases to familiar favourites."},
     {"slug": "pop", "name": "Pop", "query": "pop music", "blurb": "Memorable melodies and songs to sing along to."},
     {"slug": "lofi", "name": "Lo-Fi", "query": "lofi hip hop mix", "blurb": "Dusty drums, tape hiss and long study sessions. The genre that made background music a craft again."},
     {"slug": "house", "name": "House", "query": "house music mix", "blurb": "Four-on-the-floor from Chicago basements to festival mainstages, and everything the sound picked up along the way."},

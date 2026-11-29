@@ -101,6 +101,39 @@ def _track_key(track: dict[str, Any]) -> str:
     return norm_key(str((track.get("artist") or {}).get("username") or ""), str(track.get("title") or ""))
 
 
+def merge_source_page(
+    primary: list[dict[str, Any]],
+    discovery: list[dict[str, Any]],
+    limit: int,
+    *,
+    primary_keys: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Interleave two already-ranked pages and report source rows consumed."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    primary_keys = (primary_keys or set()) | {_track_key(track) for track in primary}
+    p_used = d_used = 0
+    while len(out) < limit and (p_used < len(primary) or d_used < len(discovery)):
+        take_primary = p_used < len(primary) and (
+            d_used >= len(discovery) or len(out) % 3 == 2
+        )
+        if take_primary:
+            track = primary[p_used]
+            p_used += 1
+        else:
+            track = discovery[d_used]
+            d_used += 1
+        key = _track_key(track)
+        # Keep the local catalogue's canonical row when the discovery source has
+        # another upload of the same recording (often with a bracketed suffix).
+        if not take_primary and key in primary_keys:
+            continue
+        if key not in seen:
+            seen.add(key)
+            out.append(track)
+    return out, p_used, d_used
+
+
 def diversify(items: list[dict[str, Any]], max_run: int = 3) -> list[dict[str, Any]]:
     """Reorder (stably) so no artist appears more than ``max_run`` times in a row."""
     pending = list(items)
@@ -350,22 +383,19 @@ class Catalog:
     async def search_tracks(
         self, query: str, *, limit: int = 24, cursor: str | None = None
     ) -> tuple[list[dict[str, Any]], str | None, int]:
-        """Primary rows first, discovery topping the page up, one composite cursor."""
+        """Blend primary and discovery rows on every page with one composite cursor."""
         query = " ".join(query.split())
         p_off, d_off = decode_search_cursor(cursor)
 
         async def run() -> tuple[list[dict[str, Any]], str | None, int]:
             discovery_task = asyncio.ensure_future(self._discovery_search(query, limit, d_off))
             extra_task = asyncio.create_task(self.extended.search(query)) if self.extended is not None else None
-            # The configured primary listing is the Uzbek catalogue. Do not send a
-            # duplicate query to it through the fallback aggregator on every search.
             use_uz_fallback = self.primary is None or not self.primary.enabled
             uz_task = asyncio.create_task(self.uz.search(query)) if self.uz is not None and use_uz_fallback else None
             rows = await self._primary_only_rows(query, budget=PRIMARY_BUDGET)
             d_items, d_next, d_total = await discovery_task
 
-            # Extra catalogues are useful only when the primary and discovery page
-            # cannot fill the requested page. Otherwise return without waiting on them.
+            # Consult slower fallback lists only if the two fast paths cannot fill a page.
             for task, timeout_s in ((uz_task, 8.0), (extra_task, 3.0)):
                 if task is None:
                     continue
@@ -373,45 +403,49 @@ class Catalog:
                     if not task.done():
                         task.add_done_callback(lambda t: t.cancelled() or t.exception())
                     continue
-                extras: list[Row] = []
                 try:
                     extras = await asyncio.wait_for(asyncio.shield(task), timeout_s)
-                except asyncio.TimeoutError:
-                    extras = []
                 except Exception:
                     extras = []
                 if not task.done():
                     task.add_done_callback(lambda t: t.cancelled() or t.exception())
-                keys = {norm_key(row.artist, row.title) for row in rows}
-                rows.extend(row for row in extras if norm_key(row.artist, row.title) not in keys)
+                existing = {norm_key(row.artist, row.title) for row in rows}
+                for row in extras:
+                    key = norm_key(row.artist, row.title)
+                    if key not in existing:
+                        rows.append(row)
+                        existing.add(key)
 
-            page_rows = rows[p_off : p_off + limit]
-            page = await self.publish_rows(page_rows)
-            seen = {_track_key(t) for t in page}
-            primary_keys = {norm_key(r.artist, r.title) for r in rows}
-            p_next = p_off + len(page_rows)
+            # Filtering long mixes here keeps the source offset aligned with the
+            # published primary page below.
+            rows = [
+                row for row in rows
+                if not self.settings.max_track_duration_ms
+                or not row.duration_s
+                or row.duration_s * 1000 <= self.settings.max_track_duration_ms
+            ]
+            primary_page = await self.publish_rows(rows[p_off : p_off + limit])
+            discovery_page = await self.publish_discovery_tracks(d_items)
+            # Put discovery first and reserve roughly one third of each page for
+            # the regional listing without hiding the wider catalogue beneath it.
+            out, p_used, d_used = merge_source_page(
+                primary_page,
+                discovery_page,
+                limit,
+                primary_keys={norm_key(row.artist, row.title) for row in rows},
+            )
 
-            consumed = 0
-            picked: list[dict[str, Any]] = []
-            for item in d_items:
-                if len(page) + len(picked) >= limit:
-                    break
-                consumed += 1
-                key = _track_key(item)
-                if key in seen or key in primary_keys:
-                    continue
-                seen.add(key)
-                picked.append(item)
-            page.extend(await self.publish_discovery_tracks(picked))
-            more_primary = p_next < len(rows)
-            exhausted_batch = consumed >= len(d_items)
-            if d_next is not None and exhausted_batch:
+            p_new = p_off + p_used
+            if d_used < len(d_items):
+                d_new = d_off + d_used
+            elif d_next is not None:
                 d_new = decode_cursor(d_next)
             else:
-                d_new = d_off + consumed
-            more_discovery = (d_next is not None) or not exhausted_batch
-            next_cursor = encode_search_cursor(p_next, d_new) if (more_primary or more_discovery) else None
-            return page, next_cursor, len(rows) + d_total
+                d_new = d_off + d_used
+            more_primary = p_new < len(rows)
+            more_discovery = d_next is not None or d_used < len(d_items)
+            next_cursor = encode_search_cursor(p_new, d_new) if (more_primary or more_discovery) else None
+            return out, next_cursor, len(rows) + d_total
 
         return await self.cached("search", f"{query.casefold()}|{limit}|{p_off}|{d_off}", self.settings.search_cache_ttl_seconds, run)
 
@@ -898,37 +932,51 @@ class Catalog:
 
     async def genre(self, slug: str, *, limit: int = 24, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
         genre = genre_by_slug(slug)
-        offset = decode_cursor(cursor)
+        if slug == "uzbek":
+            p_off, d_off = decode_search_cursor(cursor)
+            use_primary = p_off < _LEGACY_SKIP_PRIMARY
+        else:
+            p_off, d_off = 0, decode_cursor(cursor)
+            use_primary = False
 
         async def run() -> tuple[list[dict[str, Any]], str | None]:
             page = min(limit, 50)
             primary_task = None
-            if offset == 0 and self.primary is not None and self.primary.enabled:
-                genre_fn = getattr(self.primary, "genre_listing", None)
-                if callable(genre_fn):
-                    primary_task = asyncio.ensure_future(self._primary_genre(slug, genre["query"]))
-                else:
-                    primary_task = asyncio.ensure_future(self._primary_rows(genre["query"], budget=PRIMARY_BUDGET))
+            if use_primary and self.primary is not None and self.primary.enabled:
+                primary_task = asyncio.create_task(self._primary_genre(slug, genre["query"]))
 
-            raw, _c, _t = await self._discovery_search(genre["query"], page, offset)
+            raw, d_next, _total = await self._discovery_search(genre["query"], page, d_off)
             playable = [t for t in raw if t.get("playable", True)]
             playable.sort(key=engagement_score, reverse=True)
-            items = await self.publish_discovery_tracks(playable)
-            if primary_task is not None:
-                rows = await primary_task
-                if rows:
-                    have = {_track_key(t) for t in items}
-                    extra = [t for t in await self.publish_rows(rows[:page]) if _track_key(t) not in have]
-                    if items:
-                        items = blend(extra + items, share=0.3)[:page]
-                    else:
-                        items = extra[:page]
-            # The offset advances by the requested page size, not by how many rows
-            # survived the filter: the upstream index is what the cursor means.
-            next_cursor = encode_cursor(offset + page) if len(raw) >= page else None
+            discovery_items = await self.publish_discovery_tracks(playable)
+            primary_rows = await primary_task if primary_task is not None else []
+            primary_rows = [
+                row for row in primary_rows
+                if not self.settings.max_track_duration_ms
+                or not row.duration_s
+                or row.duration_s * 1000 <= self.settings.max_track_duration_ms
+            ]
+            primary_items = await self.publish_rows(primary_rows[p_off : p_off + page])
+            items, p_used, d_used = merge_source_page(
+                primary_items,
+                discovery_items,
+                page,
+                primary_keys={norm_key(row.artist, row.title) for row in primary_rows},
+            )
+
+            d_new = d_off + d_used
+            if d_used >= len(raw) and d_next is not None:
+                d_new = decode_cursor(d_next)
+            more_discovery = d_next is not None or d_used < len(raw)
+            if use_primary:
+                p_new = p_off + p_used
+                more_primary = p_new < len(primary_rows)
+                next_cursor = encode_search_cursor(p_new, d_new) if more_primary or more_discovery else None
+            else:
+                next_cursor = encode_cursor(d_new) if more_discovery else None
             return items, next_cursor
 
-        return await self.cached("genre", f"{slug}|{limit}|{offset}", 600, run)
+        return await self.cached("genre", f"{slug}|{limit}|{p_off}|{d_off}", 600, run)
 
     async def _primary_genre(self, slug: str, fallback_query: str) -> list[Row]:
         if self.primary is None or not self.primary.enabled:
