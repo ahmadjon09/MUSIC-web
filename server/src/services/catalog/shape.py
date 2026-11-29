@@ -46,7 +46,10 @@ def blank_track() -> dict[str, Any]:
 def primary_ids(row: Row) -> tuple[str, str]:
     """``(track_id, artist_id)`` for a parsed row."""
     track_id = primary_track_id(row.key)
-    artist_key = row.artist_path or ("name:" + fold(row.artist)) if row.artist else ""
+    # Artist IDs must not depend on whether a particular listing happened to
+    # include an artist-page link. The same artist can appear on track and search
+    # pages with different link markup.
+    artist_key = "name:" + fold(row.artist) if row.artist else ""
     return track_id, (primary_artist_id(artist_key) if artist_key else "")
 
 

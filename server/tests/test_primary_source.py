@@ -44,7 +44,7 @@ from src.services.catalog.parser import (  # noqa: E402
     parse_music_pages,
 )
 from src.services.catalog.primary import PrimarySource  # noqa: E402
-from src.services.catalog.shape import primary_track  # noqa: E402
+from src.services.catalog.shape import primary_ids, primary_track  # noqa: E402
 from src.services.catalog.text import clean, match_score, norm_key  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -119,12 +119,21 @@ class TestParser:
 
     def test_track_page_cards_keep_their_cover_duration_and_download_action(self) -> None:
         listing = parse_music_pages(page("listing_pages"), "https://music.example.test")
-        assert len(listing.rows) == 2
+        assert len(listing.rows) == 3
         first = listing.rows[0]
         assert (first.artist, first.title, first.duration_s) == ("Xamdam Sobirov", "Peshta", 178)
         assert first.page_path == "/music/xamdam-sobirov-peshta"
         assert first.mp3_url == "https://music.example.test/music/xamdam-sobirov-peshta/download"
         assert first.image_url == "https://music.example.test/storage/covers/2026/peshta.webp"
+        assert (listing.rows[1].artist, listing.rows[1].title, listing.rows[1].duration_s) == (
+            "Munisa Rizayeva", "Adolar etma", 221
+        )
+        short_artist = listing.rows[2]
+        assert (short_artist.artist, short_artist.title, short_artist.duration_s) == (
+            "Uzmir", "Kuz faslida", 235
+        )
+        assert short_artist.artist_path == "/artist/uzmir"
+        assert short_artist.image_url == "https://music.example.test/storage/covers/2026/kuz.webp"
         assert listing.strategy == "structured" and not listing.drifted
 
     @pytest.mark.parametrize(
@@ -184,6 +193,12 @@ class TestIds:
         assert "song" not in a and "rayhon" not in a.lower()
         artist = primary_artist_id("/artist/1042-rayhon/")
         assert is_primary_artist(artist) and validate_artist_id(artist) == artist
+
+    def test_artist_identity_does_not_depend_on_page_link_presence(self) -> None:
+        from dataclasses import replace
+
+        row = parse_listing(page("listing_structured"), ORIGIN).rows[0]
+        assert primary_ids(row)[1] == primary_ids(replace(row, artist_path=None))[1]
 
     @pytest.mark.parametrize("bad", ["", "../etc/passwd", "p123", "pZZZZZZZZZZZZZZZZ", "q" * 15, "12 3", "http://x"])
     def test_malformed_ids_are_rejected(self, bad: str) -> None:
