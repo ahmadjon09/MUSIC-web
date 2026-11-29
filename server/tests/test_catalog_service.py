@@ -48,7 +48,7 @@ def ids(items: list[dict]) -> list[str]:
 # search: merge, dedupe, order
 # --------------------------------------------------------------------------- #
 class TestSearchMerge:
-    async def test_primary_leads_discovery_tops_up_and_duplicates_collapse(self) -> None:
+    async def test_search_blends_discovery_on_page_one_and_deduplicates(self) -> None:
         catalog, primary, discovery, _ = make_catalog()
         primary.set("rayhon", [row("Rayhon", "Sevgi", 1), row("Rayhon", "Another", 2)])
         discovery.search_data["rayhon"] = [
@@ -57,9 +57,10 @@ class TestSearchMerge:
             dtrack("9003", "Someone", "Else"),
         ]
         items, cursor, total = await catalog.search_tracks("rayhon", limit=10)
-        assert [t["title"] for t in items][:2] == ["Sevgi", "Another"]
-        assert all(is_primary_track(t["id"]) for t in items[:2])
-        assert ids(items)[2:] == ["9002", "9003"]  # the duplicate was dropped
+        assert len(items) == 4
+        assert any(is_primary_track(track["id"]) for track in items)
+        assert any(not is_primary_track(track["id"]) for track in items)
+        assert {track["title"] for track in items} == {"Sevgi", "Another", "Third", "Else"}
         assert len(set(ids(items))) == len(items)
         assert cursor is None and total >= 4
 
@@ -89,12 +90,63 @@ class TestSearchMerge:
         assert cursor is None
         assert len(seen) == len(set(seen)) == 23 + 31
 
+    async def test_duplicate_discovery_upload_does_not_preempt_a_later_primary_page(self) -> None:
+        catalog, primary, discovery, _ = make_catalog()
+        primary.set("mix", [row("Local", f"Song {i}", i) for i in range(12)])
+        discovery.search_data["mix"] = [
+            dtrack("9300", "Local", "Song 8"),
+            *[dtrack(str(9301 + i), f"Global {i}", f"Track {i}") for i in range(19)],
+        ]
+        cursor = None
+        collected: list[dict] = []
+        while True:
+            page, cursor, _total = await catalog.search_tracks("mix", limit=5, cursor=cursor)
+            collected.extend(page)
+            if cursor is None:
+                break
+
+        assert len(collected) == len(set(ids(collected))) == 31
+        assert sum(track["title"] == "Song 8" for track in collected) == 1
+        assert any(is_primary_track(track["id"]) and track["title"] == "Song 8" for track in collected)
+
     def test_cursor_round_trip_and_legacy_offsets(self) -> None:
         assert decode_search_cursor(encode_search_cursor(5, 12)) == (5, 12)
         assert decode_search_cursor(None) == (0, 0)
         assert decode_search_cursor("!!!not-a-cursor") == (0, 0)
         primary_offset, discovery_offset = decode_search_cursor(encode_cursor(48))  # a plain offset
         assert discovery_offset == 48 and primary_offset >= 10**6  # skips the primary source
+
+
+# --------------------------------------------------------------------------- #
+# genres
+# --------------------------------------------------------------------------- #
+class TestGenreMerge:
+    async def test_non_uzbek_genres_do_not_get_unfiltered_regional_search_results(self) -> None:
+        catalog, primary, discovery, _ = make_catalog()
+        primary.set("pop music", [row("Local singer", "Local pop", 1)])
+        discovery.search_data["pop music"] = [dtrack("9101", "Global artist", "Pop song")]
+
+        items, _cursor = await catalog.genre("pop", limit=10)
+
+        assert ids(items) == ["9101"]
+        assert primary.searches == []
+
+    async def test_uzbek_genre_pages_blend_both_sources_and_keep_paging(self) -> None:
+        catalog, primary, discovery, _ = make_catalog()
+        primary.set("uzbek music", [row("Local singer", f"Local {i}", i) for i in range(12)])
+        discovery.search_data["uzbek music"] = [dtrack(str(9200 + i), f"Global {i}", f"Song {i}") for i in range(13)]
+        cursor = None
+        collected: list[dict] = []
+        while True:
+            page, cursor = await catalog.genre("uzbek", limit=6, cursor=cursor)
+            collected.extend(page)
+            if cursor is None:
+                break
+
+        assert len(collected) == 25
+        assert any(is_primary_track(track["id"]) for track in collected)
+        assert any(not is_primary_track(track["id"]) for track in collected)
+        assert len(set(ids(collected))) == len(collected)
 
 
 # --------------------------------------------------------------------------- #
