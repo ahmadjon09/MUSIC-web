@@ -21,9 +21,10 @@ from src.services.catalog.catalog import (  # noqa: E402
     diversify,
     encode_search_cursor,
 )
-from src.services.catalog.directory import TrackDirectory  # noqa: E402
+from src.services.catalog.directory import DirArtist, TrackDirectory  # noqa: E402
 from src.services.catalog.fetcher import SourceUnavailable  # noqa: E402
 from src.services.catalog.ids import is_primary_track  # noqa: E402
+from src.services.catalog.shape import primary_ids  # noqa: E402
 from src.services.discovery import encode_cursor  # noqa: E402
 
 from .fakes import FakeAudioStore, FakeDiscoveryClient, FakePrimary, dtrack, row  # noqa: E402
@@ -94,6 +95,43 @@ class TestSearchMerge:
         assert decode_search_cursor("!!!not-a-cursor") == (0, 0)
         primary_offset, discovery_offset = decode_search_cursor(encode_cursor(48))  # a plain offset
         assert discovery_offset == 48 and primary_offset >= 10**6  # skips the primary source
+
+
+# --------------------------------------------------------------------------- #
+# primary artists
+# --------------------------------------------------------------------------- #
+class TestPrimaryArtists:
+    async def test_artist_page_keeps_only_that_artist_and_repairs_missing_card_labels(self) -> None:
+        catalog, primary, _discovery, directory = make_catalog()
+        first = row("Xamdam Sobirov", "Peshta", 1)
+        artist_id = primary_ids(first)[1]
+        page_path = "/artist/xamdam-sobirov"
+        await directory.put(artists=[DirArtist(
+            id=artist_id, source="p", name="Xamdam Sobirov", ref={"page": page_path}
+        )])
+        primary.pages[page_path] = [
+            row("Unknown artist", "Raqse", 2),
+            row("Another artist", "Unrelated", 3),
+        ]
+
+        tracks, cursor = await catalog.artist_tracks(artist_id, limit=20)
+
+        assert cursor is None
+        assert [track["title"] for track in tracks] == ["Raqse", "Unrelated"]
+        assert {track["artist"]["username"] for track in tracks} == {"Xamdam Sobirov"}
+
+    async def test_artist_search_fallback_does_not_leak_other_performers(self) -> None:
+        catalog, primary, _discovery, directory = make_catalog()
+        own = row("Xamdam Sobirov", "Peshta", 1)
+        artist_id = primary_ids(own)[1]
+        await directory.put(artists=[DirArtist(
+            id=artist_id, source="p", name="Xamdam Sobirov", ref={"page": None}
+        )])
+        primary.set("xamdam sobirov", [own, row("Another artist", "Other", 2)])
+
+        tracks, _cursor = await catalog.artist_tracks(artist_id, limit=20)
+
+        assert [track["title"] for track in tracks] == ["Peshta"]
 
 
 # --------------------------------------------------------------------------- #

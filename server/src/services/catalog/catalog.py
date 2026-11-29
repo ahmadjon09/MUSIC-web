@@ -51,13 +51,12 @@ from .primary import PrimarySource
 from .shape import (
     artist_art_path,
     from_directory,
-    primary_ids,
     primary_track,
     publish_discovery,
     publish_discovery_artist,
     publish_playlist,
 )
-from .text import match_score, norm_key, slugify
+from .text import fold, match_score, norm_key, slugify
 
 log = logging.getLogger("auralis.catalog")
 
@@ -732,8 +731,15 @@ class Catalog:
             entry = await self.directory.artist(artist_id)
             if entry is None:
                 raise NotFound("Artist not found.")
-            rows = await self._primary_page(entry.ref.get("page")) or await self._primary_rows(entry.name, budget=PRIMARY_BUDGET)
-            mine = [r for r in rows if primary_ids(r)[1] == artist_id] or rows
+            artist_page = str(entry.ref.get("page") or "")
+            rows = await self._primary_page(artist_page or None)
+            if not rows:
+                rows = await self._primary_rows(entry.name, budget=PRIMARY_BUDGET)
+            mine = [r for r in rows if fold(r.artist) == fold(entry.name)]
+            if not mine and artist_page.startswith("/artist/"):
+                # A dedicated artist page may omit the performer label on each
+                # card; its scope is unambiguous, unlike a free-text search.
+                mine = rows
             return {
                 "id": artist_id, "username": entry.name, "permalink": entry.permalink,
                 "avatar_url": artist_art_path(artist_id), "banner_url": None, "bio": "",
@@ -756,10 +762,13 @@ class Catalog:
                 entry = await self.directory.artist(artist_id)
                 if entry is None:
                     raise NotFound("Artist not found.")
-                rows = await self._primary_page(entry.ref.get("page"))
+                artist_page = str(entry.ref.get("page") or "")
+                rows = await self._primary_page(artist_page or None)
                 if not rows:
                     rows = await self._primary_rows(entry.name, budget=PRIMARY_BUDGET)
-                mine = [r for r in rows if primary_ids(r)[1] == artist_id] or rows
+                mine = [r for r in rows if fold(r.artist) == fold(entry.name)]
+                if not mine and artist_page.startswith("/artist/"):
+                    mine = [dataclasses.replace(row, artist=entry.name, artist_path=artist_page) for row in rows]
                 page = mine[offset : offset + limit]
                 more = offset + limit < len(mine)
                 return await self.publish_rows(page), (encode_cursor(offset + limit) if more else None)

@@ -29,7 +29,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
-from .text import clean, norm_key
+from .text import clean, norm_key, slugify
 
 _URL_START = re.compile(r"https?://", re.IGNORECASE)
 _MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\((?P<url>.+)\)\s*$", re.DOTALL)
@@ -192,7 +192,9 @@ def _image_url(node: LexborNode, origin: str) -> str | None:
     ) if attrs.get(name)), None)
     if not value and attrs.get("srcset"):
         value = attrs["srcset"].split(",", 1)[0].strip().split()[0]
-    return extract_url(value, origin)
+    if not value:
+        return None
+    return extract_url(urljoin(origin.rstrip("/") + "/", value), origin)
 
 
 def looks_like_challenge(html: str) -> bool:
@@ -444,19 +446,27 @@ def parse_music_pages(html: str, origin: str = "") -> Listing:
         for _ in range(7):
             if current is None:
                 break
-            has_cover = current.css_first("img") is not None
-            music_links = [
-                link for link in current.css('a[href*="/music/"]')
-                if normalize_path(link.attributes.get("href"), origin) == page_path
-            ]
-            has_artist = current.css_first('a[href*="/artist/"]') is not None or len(music_links) > 1
-            has_duration = bool(parse_duration(_text(current)))
-            score = int(has_cover) + int(has_artist) + int(has_duration)
-            if score > best_score:
-                card, best_score = current, score
-            if score >= 3:
-                card = current
-                break
+            music_paths = {
+                path for link in current.css('a[href*="/music/"]')
+                if (path := normalize_path(link.attributes.get("href"), origin))
+                and not path.rstrip("/").endswith("/download")
+            }
+            # Never let a wrapper around neighboring cards donate its image,
+            # artist, or duration to this track.
+            if len(music_paths) <= 1:
+                has_cover = current.css_first("img") is not None
+                music_links = [
+                    link for link in current.css('a[href*="/music/"]')
+                    if normalize_path(link.attributes.get("href"), origin) == page_path
+                ]
+                has_artist = current.css_first('a[href*="/artist/"]') is not None or len(music_links) > 1
+                has_duration = bool(parse_duration(_text(current)))
+                score = int(has_cover) + int(has_artist) + int(has_duration)
+                if score > best_score:
+                    card, best_score = current, score
+                if score >= 3:
+                    card = current
+                    break
             current = current.parent
 
         artist_anchor = card.css_first('a[href*="/artist/"]') if card is not None else None
@@ -476,13 +486,26 @@ def parse_music_pages(html: str, origin: str = "") -> Listing:
                     if value not in labels:
                         labels.append(value)
         if not artist and len(labels) > 1:
-            title = image_title if image_title and image_title in labels else min(labels, key=len)
-            artist = max((value for value in labels if value != title), key=len, default="")
-        else:
+            # The observed card order is artist first, song title second. Do not
+            # infer these roles from string length: short artist names are common.
+            artist, title = labels[0], labels[-1]
+            if image_title:
+                title = image_title
+                artist = next((value for value in labels if value != title), artist)
+        elif artist:
             title = image_title or label
-        artist, title = split_label(title) if not artist else (artist, clean(title))
+            if title.casefold() == artist.casefold():
+                title = next((value for value in labels if value.casefold() != artist.casefold()), "")
+        else:
+            artist, title = split_label(label)
+            title = image_title or title
+        artist = clean(artist)
+        title = clean(title)
         if not title or len(title) > 160:
             continue
+        if not artist_path and artist and artist != "Unknown artist":
+            artist_slug = slugify(re.sub(r"['’ʻʼ`´]", "", artist))
+            artist_path = f"/artist/{artist_slug}" if artist_slug else None
         # The public page's download action is the stable resolver; its response
         # may redirect to a short-lived media address.
         download_url = urljoin(origin.rstrip("/") + "/", page_path.lstrip("/").rstrip("/") + "/download")
