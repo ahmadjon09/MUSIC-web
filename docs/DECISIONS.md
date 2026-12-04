@@ -236,6 +236,25 @@ registry: the API's contract needs exact control over how an answer is written �
 of the keys, how a number is written, what happens to a `null` — and hand-written JSON
 gives that.
 
+**What the Rust server cannot do yet is spelled out, not hidden.** The crate that would
+carry TLS is on the registry, so the Rust server cannot open an encrypted connection
+outwards: it cannot fetch a cover from a source, cannot upload one to the image host,
+cannot ask the recognition service or the upstream catalogue for anything. The routes
+that need that are answered from the database instead: the pictures live in PostgreSQL
+with the digest of their bytes, so any server answers a picture without the network, and
+a picture that has been uploaded is answered with a redirect to the host's address. The
+routes that are still missing — the stream, the resolve, the prefetch, the recognition,
+the catalogue playlists, the follow graph, the direct messages — are missing for the same
+reason, and the ones that exist answer from the database rather than pretending to know
+more than they do. The Rust server is the API for the parts of the contract that are
+stored; the parts that are fetched are still the Python server's job.
+
+**A picture is kept twice: on the image host and in the database.** The host serves the
+bytes to the browser, so the API is not woken for a picture; the database keeps them, so
+a server without the host's upload can still answer the picture itself. The digest of the
+bytes is the key of both: the same picture is uploaded once, and the address of the
+hosted copy is found by the digest of the bytes that are stored.
+
 **scrypt has to match the other server byte for byte.** An account made on the Python
 server has to sign in on the Rust one, so the parameters (`N=16384`, `r=8`, `p=1`,
 `dklen=32`) and the stored form (`scrypt$n$r$p$salt$hash`, standard base64) are the same

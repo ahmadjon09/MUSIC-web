@@ -12,6 +12,7 @@ use crate::config::Settings;
 use crate::crypto::{Secret, Token};
 use crate::http::{Request, Response};
 use crate::json::Json;
+use crate::limits::Limiter;
 use crate::scrypt::{hash_password, verify_password};
 use crate::sha2::sha256_hex;
 use crate::store::{
@@ -27,15 +28,65 @@ pub struct Api {
     pub started_at: i64,
     /// The sessions that were opened, so one can be checked and can expire.
     sessions: Mutex<HashMap<String, Session>>,
+    /// What an address may ask for.
+    ip_limit: Limiter,
+    /// What a session may ask for.
+    session_limit: Limiter,
+    /// What a session may ask the catalogue for.
+    search_limit: Limiter,
 }
 
 /// A session that was opened.
 struct Session {
     expires_at: i64,
-    /// Whether the person proved they were human.
-    verified: bool,
-    /// Where it was opened from.
+    /// Where it was opened from. A session belongs to the address that opened
+    /// it, so a token that was copied somewhere else is not honoured.
     peer: String,
+}
+
+/// The address a request came from.
+///
+/// Behind a proxy the address of the connection is the proxy's, so the
+/// address the proxy names is used when there is one. Only the right-most
+/// entry of `X-Forwarded-For` is believed: the proxy appends the real peer to
+/// it, and anything to the left was supplied by the caller and must never be
+/// trusted.
+fn client_address(request: &Request) -> String {
+    if let Some(forwarded) = request.header("x-forwarded-for") {
+        if let Some(last) = forwarded.split(',').next_back() {
+            let last = last.trim();
+            if is_ip(last) {
+                return last.to_string();
+            }
+        }
+    }
+    if let Some(real) = request.header("x-real-ip") {
+        let real = real.trim();
+        if is_ip(real) {
+            return real.to_string();
+        }
+    }
+    request.peer.clone()
+}
+
+/// Whether a string is an address: four numbers, or a hexadecimal group.
+fn is_ip(text: &str) -> bool {
+    if text.is_empty() || text.len() > 45 {
+        return false;
+    }
+    if text.contains(':') {
+        return text
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.');
+    }
+    let parts: Vec<&str> = text.split('.').collect();
+    parts.len() == 4
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.len() <= 3
+                && part.chars().all(|c| c.is_ascii_digit())
+                && part.parse::<u32>().map(|value| value <= 255).unwrap_or(false)
+        })
 }
 
 impl crate::http::Handler for Api {
@@ -49,6 +100,9 @@ impl Api {
     pub fn new(settings: Settings, store: Store) -> Api {
         let secret = Secret::new(settings.session_secret.as_bytes().to_vec());
         Api {
+            ip_limit: Limiter::new(settings.rate_ip),
+            session_limit: Limiter::new(settings.rate_session),
+            search_limit: Limiter::new(settings.rate_search),
             settings,
             store,
             secret,
@@ -102,6 +156,10 @@ impl Api {
 
             ("GET", ["avatar", seed]) => self.avatar(seed),
             ("GET", ["profile", "photo", user_id, size]) => self.profile_photo(user_id, size),
+
+            ("GET", ["art", "artist", artist_id]) => self.artist_art(request, artist_id),
+            ("GET", ["art", "u", sig, payload]) => self.remote_art(request, sig, payload),
+            ("GET", ["art", track_id]) => self.track_art(request, track_id),
 
             ("GET", ["tracks", id]) => self.catalogue(request, |api| api.track(id)),
             ("POST", ["tracks", "lookup"]) => self.catalogue(request, |api| api.tracks_lookup(request)),
@@ -177,7 +235,7 @@ impl Api {
             sessions.retain(|_, session| session.expires_at > now());
             sessions.insert(
                 token.random.clone(),
-                Session { expires_at, verified, peer: request.peer.clone() },
+                Session { expires_at, peer: client_address(request) },
             );
         }
         Response::json(
@@ -198,6 +256,10 @@ impl Api {
         let sessions = self.sessions.lock().ok()?;
         let session = sessions.get(&token.random)?;
         if session.expires_at <= now() {
+            return None;
+        }
+        // The session belongs to the address that opened it.
+        if session.peer != client_address(request) {
             return None;
         }
         Some(token.random)
@@ -428,6 +490,7 @@ impl Api {
             now()
         ));
         if let Err(error) = result {
+            crate::store::log_error("a query failed", &error);
             let (status, code, message) = describe(&error);
             return Response::error(status, code, &message);
         }
@@ -465,6 +528,7 @@ impl Api {
                 return Response::error(401, "invalid_credentials", "That email or password is wrong.")
             }
             Err(error) => {
+                crate::store::log_error("a query failed", &error);
                 let (status, code, message) = describe(&error);
                 return Response::error(status, code, &message);
             }
@@ -575,6 +639,7 @@ impl Api {
             Ok(Some(row)) => row,
             Ok(None) => return Response::error(404, "not_found", "That account does not exist."),
             Err(error) => {
+                crate::store::log_error("a query failed", &error);
                 let (status, code, message) = describe(&error);
                 return Response::error(status, code, &message);
             }
@@ -1036,6 +1101,103 @@ impl Api {
         response
     }
 
+    // ------------------------------------------------------------------ pictures
+    /// The cover of a track.
+    fn track_art(&self, request: &Request, track_id: &str) -> Response {
+        let size = crate::art::size_of(request.params().get("s").map(|value| value.as_str()));
+        self.picture(request, "t", track_id, size)
+    }
+
+    /// The picture of an artist.
+    fn artist_art(&self, request: &Request, artist_id: &str) -> Response {
+        let size = crate::art::size_of(request.params().get("s").map(|value| value.as_str()));
+        self.picture(request, "a", artist_id, size)
+    }
+
+    /// A picture this server issued the address for.
+    fn remote_art(&self, request: &Request, sig: &str, payload: &str) -> Response {
+        let size = crate::art::size_of(request.params().get("s").map(|value| value.as_str()));
+        let Some(url) = crate::art::open_remote(sig, payload, &self.settings.session_secret) else {
+            return Response::error(404, "not_found", "Image not found.");
+        };
+        self.picture(request, "r", &crate::art::remote_key(&url, size), size)
+    }
+
+    /// The picture for a key: the hosted address when it has one, the bytes
+    /// when they are here, and a generated cover when there is nothing else.
+    fn picture(&self, request: &Request, kind: &str, id: &str, size: &str) -> Response {
+        let key = crate::art::key(kind, id, size);
+        let row = self.store.one(&format!(
+            "SELECT content_type, digest, bytes FROM artwork WHERE key = {}",
+            quote(&key)
+        ));
+        let row = match row {
+            Ok(row) => row,
+            Err(error) => {
+                crate::store::log_error("a picture lookup failed", &error);
+                None
+            }
+        };
+        let Some(row) = row else {
+            return self.generated_cover(id);
+        };
+        let content_type = text(&row, 0).unwrap_or_else(|| "image/jpeg".to_string());
+        let digest = text(&row, 1).unwrap_or_default();
+        let bytes = crate::art::bytes_of(text(&row, 2).as_ref());
+        if bytes.is_empty() {
+            return self.generated_cover(id);
+        }
+
+        // A picture that has been uploaded is served from the image host.
+        if !digest.is_empty() {
+            let hosted = self.store.one(&format!(
+                "SELECT url FROM hosted_image WHERE digest = {}",
+                quote(&digest)
+            ));
+            if let Ok(Some(row)) = hosted {
+                if let Some(url) = text(&row, 0) {
+                    let mut response = Response::status(302);
+                    response.set("location", url);
+                    response.set("cache-control", crate::art::CACHE_IMMUTABLE);
+                    response.set("x-content-type-options", "nosniff");
+                    return response;
+                }
+            }
+        }
+
+        let tag = crate::art::etag(&bytes);
+        if let Some(given) = request.header("if-none-match") {
+            if given.split(',').any(|part| part.trim() == tag) {
+                let mut response = Response::status(304);
+                response.set("etag", &tag);
+                response.set("cache-control", crate::art::CACHE_IMMUTABLE);
+                return response;
+            }
+        }
+        let mut response = Response::status(200);
+        response.set("content-type", content_type);
+        response.set("etag", &tag);
+        response.set("cache-control", crate::art::CACHE_IMMUTABLE);
+        response.set("x-content-type-options", "nosniff");
+        response.set("cross-origin-resource-policy", "cross-origin");
+        response.body = bytes;
+        response
+    }
+
+    /// The cover that is generated when there is no picture to answer with.
+    fn generated_cover(&self, seed: &str) -> Response {
+        let body = crate::art::placeholder(seed);
+        let mut response = Response::status(200);
+        response.set("content-type", "image/svg+xml");
+        response.set("etag", &crate::art::etag(&body));
+        response.set("cache-control", crate::art::CACHE_PLACEHOLDER);
+        response.set("x-content-type-options", "nosniff");
+        response.set("cross-origin-resource-policy", "cross-origin");
+        response.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'");
+        response.body = body;
+        response
+    }
+
     fn profile_photo(&self, user_id: &str, size: &str) -> Response {
         let size = size.trim_end_matches(".jpg");
         if !matches!(size, "sm" | "md" | "lg") {
@@ -1092,21 +1254,42 @@ impl Api {
         if let Err(response) = self.require_session(request) {
             return response;
         }
+        // The catalogue is the expensive part, so it has an allowance of its own.
+        if let Some(session) = self.session_of(request) {
+            if let Err(wait) = self.search_limit.take(&session, 1.0) {
+                return self.too_many(wait);
+            }
+        }
         route(self)
     }
 
     /// A request that has to carry a session.
     fn require_session(&self, request: &Request) -> Result<(), Response> {
+        // Every request from an address counts against that address, whether
+        // it carries a session or not.
+        if let Err(wait) = self.ip_limit.take(&request.peer, 1.0) {
+            return Err(self.too_many(wait));
+        }
         if !self.settings.require_session {
             return Ok(());
         }
         if request.header("x-session-token").is_none() {
             return Err(Response::error(401, "session_required", "Open a session and try again."));
         }
-        if self.session_of(request).is_none() {
+        let Some(session) = self.session_of(request) else {
             return Err(Response::error(401, "session_invalid", "That session has expired."));
+        };
+        if let Err(wait) = self.session_limit.take(&session, 1.0) {
+            return Err(self.too_many(wait));
         }
         Ok(())
+    }
+
+    /// The answer a caller gets when it has asked for too much.
+    fn too_many(&self, wait: u64) -> Response {
+        let mut response = Response::error(429, "rate_limited", "Too many requests. Slow down.");
+        response.set("retry-after", wait.to_string());
+        response
     }
 
     fn track(&self, id: &str) -> Response {
@@ -1117,6 +1300,7 @@ impl Api {
             Ok(Some(row)) => row,
             Ok(None) => return Response::error(404, "track_unavailable", "That track is not here."),
             Err(error) => {
+                crate::store::log_error("a query failed", &error);
                 let (status, code, message) = describe(&error);
                 return Response::error(status, code, &message);
             }
@@ -1170,6 +1354,7 @@ impl Api {
             Ok(Some(row)) => row,
             Ok(None) => return Response::error(404, "not_found", "That artist is not here."),
             Err(error) => {
+                crate::store::log_error("a query failed", &error);
                 let (status, code, message) = describe(&error);
                 return Response::error(status, code, &message);
             }
@@ -1220,31 +1405,12 @@ impl Api {
     }
 
     fn playlist(&self, id: &str) -> Response {
-        let row = match self.store.one(&format!(
-            "SELECT id, title, artist FROM playlists WHERE id = {}",
-            quote(id)
-        )) {
-            Ok(Some(row)) => row,
-            Ok(None) => return Response::error(404, "not_found", "That playlist is not here."),
-            Err(error) => {
-                let (status, code, message) = describe(&error);
-                return Response::error(status, code, &message);
-            }
-        };
-        let mut response = Response::json(
-            200,
-            &Json::object(vec![
-                ("id", Json::string(text(&row, 0).unwrap_or_default())),
-                ("title", Json::string(text(&row, 1).unwrap_or_default())),
-                (
-                    "artist",
-                    Json::object(vec![("username", Json::string(text(&row, 2).unwrap_or_default()))]),
-                ),
-                ("tracks", Json::array(Vec::new())),
-            ]),
-        );
-        response.set("cache-control", "public, max-age=300, s-maxage=300");
-        response
+        // A catalogue playlist belongs to the source it came from, and this
+        // server reads the database rather than the sources: a playlist of the
+        // listener's own is in the account documents. So there is nothing here
+        // to answer with, and the answer says so plainly.
+        let _ = id;
+        Response::error(404, "not_found", "That playlist is not here.")
     }
 
     fn charts(&self, request: &Request) -> Response {
@@ -1458,6 +1624,7 @@ impl Api {
             Ok(Some(row)) => row,
             Ok(None) => return Response::error(404, "not_found", "That page does not exist."),
             Err(error) => {
+                crate::store::log_error("a query failed", &error);
                 let (status, code, message) = describe(&error);
                 return Response::error(status, code, &message);
             }
@@ -1483,6 +1650,7 @@ impl Api {
             Ok(Some(row)) => row,
             Ok(None) => return Response::error(404, "not_found", "That page does not exist."),
             Err(error) => {
+                crate::store::log_error("a query failed", &error);
                 let (status, code, message) = describe(&error);
                 return Response::error(status, code, &message);
             }

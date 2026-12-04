@@ -61,14 +61,6 @@ pub fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// The value of a column, or `null`.
-pub fn column(row: &Row, index: usize) -> Json {
-    match row.get(index) {
-        Some(Some(text)) => Json::string(text),
-        _ => Json::Null,
-    }
-}
-
 /// The value of a column as text.
 pub fn text(row: &Row, index: usize) -> Option<String> {
     row.get(index).and_then(|value| value.clone())

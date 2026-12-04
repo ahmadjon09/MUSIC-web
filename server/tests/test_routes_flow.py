@@ -8,7 +8,7 @@ address, recommendations follow history, and nothing about the sources leaks.
 from __future__ import annotations
 
 import asyncio
-
+import hashlib
 import os
 import re
 from typing import Any
@@ -308,6 +308,23 @@ class TestArtwork:
         self.png_ok(response)
         assert "immutable" in response.headers["cache-control"] and response.headers["etag"]
         assert_clean(response)
+
+    def test_a_cover_is_kept_in_the_database_for_any_server_to_answer(self, stack: Stack) -> None:
+        # The picture is in the database, with the digest of its bytes, so the
+        # other server can answer it without asking the network for it.
+        seed_catalogue(stack)
+        found = stack.client.get("/api/v1/search?q=Rayhon Sevgi&limit=5", headers=stack.headers).json()["items"]
+        primary = next(t for t in found if is_primary_track(t["id"]))
+        stack.client.get(primary["artwork"]["medium"], headers=stack.headers)
+        row = stack.services.db.read_sync(
+            lambda cursor: cursor.execute(
+                "SELECT key, content_type, digest, bytes FROM artwork WHERE key = %s",
+                (f"t-{primary['id']}-md",),
+            ).fetchone()
+        )
+        assert row is not None
+        assert row["content_type"] == "image/png" and bytes(row["bytes"]) == PNG
+        assert row["digest"] == hashlib.sha256(PNG).hexdigest()
 
     def test_responses_revalidate_with_etag(self, stack: Stack) -> None:
         seed_catalogue(stack)

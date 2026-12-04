@@ -52,6 +52,23 @@ class Client:
     def get(self, path, headers=None):
         return self.call("GET", path, None, headers)
 
+    def get_without_following(self, path, headers=None):
+        """A GET that stops at a redirect, so the address it names is seen."""
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect)
+        url = f"{self.base}{path}"
+        request = urllib.request.Request(url, method="GET", headers=dict(headers or {}))
+        try:
+            with opener.open(request, timeout=20) as response:
+                return response.status, _headers(response.headers), _decode(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, _headers(error.headers), _decode(error.read())
+        except urllib.error.URLError as error:
+            return 0, {}, {"error": str(error)}
+
     def post(self, path, body=None, headers=None):
         return self.call("POST", path, body if body is not None else {}, headers)
 
@@ -128,7 +145,7 @@ def run(binary: str) -> int:
         client = Client(base)
         try:
             _wait_for(client)
-            _check_contracts(client, checks)
+            _check_contracts(client, checks, dsn)
         finally:
             process.terminate()
             try:
@@ -159,7 +176,7 @@ def _wait_for(client: Client) -> None:
     raise SystemExit("the Rust server did not start")
 
 
-def _check_contracts(client: Client, checks: Checks) -> None:
+def _check_contracts(client: Client, checks: Checks, dsn: str = "") -> None:
     print("\nthe health and status routes")
     status, headers, body = client.get("/api/v1/healthz")
     checks.check("healthz answers 200", status == 200, str(status))
@@ -264,6 +281,52 @@ def _check_contracts(client: Client, checks: Checks) -> None:
     checks.check("the like was kept", len(library.get("likes", [])) == 1, str(library.get("likes")))
     checks.check("the play was kept", len(library.get("history", [])) == 1, str(library.get("history")))
     checks.check("the search was kept", len(library.get("searches", [])) == 1, str(library.get("searches")))
+
+    print("\nthe pictures")
+    # A picture that is in the database and has been uploaded is answered with
+    # the address of the image host, not with the bytes.
+    if dsn:
+        from src.core.pg import Database  # noqa: PLC0415
+
+        database = Database(dsn, min_size=1, max_size=2)
+        try:
+            database.write_sync(
+                lambda cursor: cursor.execute(
+                    "INSERT INTO hosted_image(digest, url, content_type, bytes, uploaded_at) "
+                    "VALUES (%s,%s,%s,%s,%s) ON CONFLICT(digest) DO NOTHING",
+                    ("d" * 64, "https://i.ibb.co/parity.jpg", "image/jpeg", 10, 1),
+                )
+            )
+            database.write_sync(
+                lambda cursor: cursor.execute(
+                    "INSERT INTO artwork(key, content_type, digest, bytes, updated_at) "
+                    "VALUES (%s,%s,%s,%s,%s) ON CONFLICT(key) DO NOTHING",
+                    ("t-p0000000000000001-md", "image/jpeg", "d" * 64, b"\x89504e47", 1),
+                )
+            )
+        finally:
+            database.close()
+    status, headers, body = client.get_without_following("/api/v1/art/p0000000000000001?s=md")
+    checks.check("a picture that was uploaded is a redirect", status == 302, str(status))
+    checks.check(
+        "the redirect names the image host",
+        headers.get("location", "").startswith("https://i.ibb.co/"),
+        headers.get("location", ""),
+    )
+    checks.check("the redirect may be kept for a year", "immutable" in headers.get("cache-control", ""), headers.get("cache-control", ""))
+    status, headers, body = client.get("/api/v1/art/p0000000000000002?s=md")
+    checks.check("a cover answers 200", status == 200, str(status))
+    checks.check("a cover is an image", "image/" in headers.get("content-type", ""), headers.get("content-type", ""))
+    checks.check("a cover may be kept", "max-age" in headers.get("cache-control", ""), headers.get("cache-control", ""))
+    checks.check("a cover cannot be sniffed", headers.get("x-content-type-options") == "nosniff")
+    status, headers, body = client.get("/api/v1/art/artist/q00000000000000?s=md")
+    checks.check("an artist picture answers 200", status == 200, str(status))
+    checks.check("an artist picture is an image", "image/" in headers.get("content-type", ""), headers.get("content-type", ""))
+    status, _, body = client.get("/api/v1/art/u/00000000000000000000/not-a-real-payload")
+    checks.check("a picture with a forged sign is not found", status == 404, str(status))
+    checks.check("the error has the documented shape", isinstance(body, dict) and isinstance(body.get("error"), dict))
+    status, _, body = client.get("/api/v1/playlists/9001", session)
+    checks.check("a playlist this server does not have answers 404", status == 404, str(status))
 
     print("\nthe headers")
     status, headers, _ = client.get("/api/v1/healthz")

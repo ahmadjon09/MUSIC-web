@@ -169,6 +169,7 @@ class ArtworkService:
         guard: Any = assert_public_url,
         max_cache_bytes: int = 300 * 1024 * 1024,
         host: "ImageHost | None" = None,
+        db: Any = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.directory = directory
@@ -178,6 +179,8 @@ class ArtworkService:
         self.lookup_alt_url = lookup_alt_url if lookup_alt_url is not None else endpoint("ART_LOOKUP_ALT_URL")
         self.max_cache_bytes = max_cache_bytes
         self.host = host
+        #: Where the pictures are kept, so another server can answer them too.
+        self.db = db
         self._guard = guard
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
@@ -245,6 +248,7 @@ class ArtworkService:
 
     def prune(self) -> int:
         """Drop the least recently used images beyond the size budget."""
+        self._prune_stored()
         entries: list[tuple[float, int, str]] = []
         total = 0
         try:
@@ -273,6 +277,28 @@ class ArtworkService:
                     total -= size
                     removed += 1
         return removed
+
+    def _prune_stored(self, keep: int = 4000) -> None:
+        """Keep the stored pictures to a number, oldest first.
+
+        The pictures in the database are a copy of the ones on disk: without
+        this they would grow for ever, and a picture that is asked for again
+        is fetched again anyway.
+        """
+        if self.db is None:
+            return
+
+        def trim(conn: Any) -> None:
+            conn.execute(
+                "DELETE FROM artwork WHERE key NOT IN "
+                "(SELECT key FROM artwork ORDER BY updated_at DESC LIMIT %s)",
+                (keep,),
+            )
+
+        try:
+            self.db.write_sync(trim)
+        except Exception:  # noqa: BLE001 - a prune that fails is not a failure
+            log.warning("the stored pictures could not be trimmed")
 
     # ------------------------------------------------------------------ fetching
     async def _download(self, url: str) -> ArtResult | None:
@@ -367,6 +393,7 @@ class ArtworkService:
     async def _single_flight(self, key: str, factory: Any) -> ArtResult:
         cached = await asyncio.to_thread(self._read_cached, key)
         if cached is not None:
+            await self._store(key, cached)
             return await self._host(cached)
         task = self._inflight.get(key)
         if task is None or task.done():
@@ -379,8 +406,33 @@ class ArtworkService:
                 self._inflight.pop(key, None)
         if result.real:
             await asyncio.to_thread(self._write_cached, key, result)
+            await self._store(key, result)
             result = await self._host(result)
         return result
+
+    async def _store(self, key: str, result: ArtResult) -> None:
+        """Keep the picture in the database, so any server can answer it.
+
+        The bytes and the digest of a picture travel together: the digest is
+        how the hosted copy is found, and the bytes are how it is answered when
+        it was never uploaded.
+        """
+        if self.db is None or not result.real or not result.body:
+            return
+        digest = hashlib.sha256(result.body).hexdigest()
+
+        def write(conn: Any) -> None:
+            conn.execute(
+                "INSERT INTO artwork(key, content_type, digest, bytes, updated_at) VALUES (%s,%s,%s,%s,%s) "
+                "ON CONFLICT(key) DO UPDATE SET content_type = excluded.content_type, "
+                "digest = excluded.digest, bytes = excluded.bytes, updated_at = excluded.updated_at",
+                (key, result.content_type, digest, result.body, int(time.time())),
+            )
+
+        try:
+            await self.db.write(write)
+        except Exception:  # noqa: BLE001 - a picture that cannot be stored is still served
+            log.warning("a picture could not be stored", extra={"extra_fields": {"key": key}})
 
     async def _host(self, result: ArtResult) -> ArtResult:
         """Put a picture on the image host, so it is served from there.
@@ -467,7 +519,9 @@ class ArtworkService:
 
     async def remote_art(self, url: str, size: str = "md") -> ArtResult:
         size = size if size in SIZES else "md"
-        key = "r-" + hashlib.blake2b(f"{url}|{size}".encode(), digest_size=12).hexdigest()
+        # The key is a SHA-256 of the address and the size, so any server can
+        # work out which stored picture answers for it.
+        key = "r-" + hashlib.sha256(f"{url}|{size}".encode()).hexdigest()[:24]
 
         async def resolve() -> ArtResult:
             result = await self._download(self._sized(url, size))

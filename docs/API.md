@@ -78,6 +78,13 @@ five more relevant tracks (other uploads, more by the artist, then related music
 (a signed re-issue of an external image). Real images are `immutable`; a generated
 placeholder is short-lived so a later successful lookup can replace it. `ETag`/`304` supported.
 
+The picture itself is kept in PostgreSQL (`artwork`), with the SHA-256 of its bytes, so
+any server can answer a picture without asking the network for it: the bytes are in the
+database, and the address of the hosted copy is found by the digest. A picture that has
+been uploaded is answered with a redirect to that address; a picture that is only in the
+database is answered with the bytes. When there is no picture at all, a generated cover
+answers — the same shape for the same recording, so a page never shows a broken image.
+
 ## Accounts
 
 | Route | |

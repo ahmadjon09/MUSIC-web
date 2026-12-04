@@ -125,7 +125,7 @@ class Services:
             feeds=FeedWorker(db, recommender),
             social=social,
             dm=dm,
-            artwork=ArtworkService(settings, directory, host=host),
+            artwork=ArtworkService(settings, directory, host=host, db=db),
             accounts=accounts,
             host=host,
             auth_limiter=TokenBucketLimiter(settings.rate_auth),

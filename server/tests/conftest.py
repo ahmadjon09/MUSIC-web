@@ -128,7 +128,7 @@ def stack(tmp_path: Any, db: Database) -> Stack:
     accounts = AccountService(db, cfg)
     art_requests: list[httpx.Request] = []
     artwork = ArtworkService(
-        cfg, directory, root=str(tmp_path / "art"), guard=None,
+        cfg, directory, root=str(tmp_path / "art"), guard=None, db=db,
         transport=httpx.MockTransport(art_handler(art_requests)),
         lookup_url="http://lookup.example.test/search", lookup_alt_url="http://alt.example.test/search",
     )

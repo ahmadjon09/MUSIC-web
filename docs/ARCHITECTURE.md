@@ -101,10 +101,15 @@ worker read the lifetime out of that header rather than guessing it.
 ## Persistence
 
 PostgreSQL, named by `DATABASE_URL`: users, sign-in tokens, tracks and artists seen,
-plays, likes, search terms, status samples, rollups, incidents, and the hosted images.
-The schema is numbered SQL files in `server/migrations/`, applied in order and recorded
-in `schema_migrations`. Both servers use the same schema, so the Python one and the
-Rust one read the same tables.
+plays, likes, search terms, status samples, rollups, incidents, the pictures, and the
+hosted images. The schema is numbered SQL files in `server/migrations/`, applied in order
+and recorded in `schema_migrations`. Both servers use the same schema, so the Python one
+and the Rust one read the same tables.
+
+The pictures live there too (`artwork`): the bytes of a cover, with the digest of those
+bytes. A server answers a picture from the database, and the address of the copy on the
+image host is found by the digest — so the browser gets the picture from the host's CDN
+while a server without the upload can still answer with the bytes.
 
 ## What stays out of the product
 
