@@ -80,6 +80,8 @@ jobs:
         working-directory: client
       - run: npm run build
         working-directory: client
+        env:
+          LOCAL_API_PROXY: "1"
       - run: npm ci
         working-directory: client/e2e
       - run: node e2e/run.mjs ${{ matrix.suite }}

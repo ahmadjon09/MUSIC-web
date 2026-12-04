@@ -9,9 +9,10 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env } as Record<string, string | undefined>;
-  // Local dev and E2E preview proxy /api to internalApi when PUBLIC_API_BASE is unset.
-  // Production static builds pass PUBLIC_API_BASE (e.g., SPACE_ORIGIN) so browsers talk directly to the API.
-  const { publicApi, internalApi } = deployment(env, false);
+  // Production builds (`vite build`) target the backend Space origin directly (no proxy).
+  // Local dev (`vite dev`) and E2E preview (`LOCAL_API_PROXY=1`) proxy /api to internalApi.
+  const useLocalProxy = env.LOCAL_API_PROXY === '1' || mode !== 'production';
+  const { publicApi, internalApi } = deployment(env, !useLocalProxy);
 
   const apiProxy = publicApi
     ? undefined

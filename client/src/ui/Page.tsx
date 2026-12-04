@@ -19,7 +19,8 @@ export function usePageTitle(title: string): void {
     ensureMeta('og:description', description, true);
     ensureMeta('og:url', canonical, true);
     const match = /^\/(track|playlist)\/([A-Za-z0-9_-]+)$/.exec(location.pathname);
-    const image = `${location.origin}/api/v1/og.png${match && !match[2]!.startsWith('pl_') ? `?kind=${match[1]}&id=${match[2]}&v=2` : '?v=2'}`;
+    const apiBase = (__API_BASE__ || location.origin).replace(/\/$/, '');
+    const image = `${apiBase}/api/v1/og.png${match && !match[2]!.startsWith('pl_') ? `?kind=${match[1]}&id=${match[2]}&v=2` : '?v=2'}`;
     ensureMeta('og:image', image, true);
     ensureMeta('twitter:card', 'summary_large_image');
     ensureMeta('twitter:title', fullTitle);

@@ -19,7 +19,7 @@ from .deps import CatalogDep, ClientDep, ServicesDep, require_origin_header
 
 log = logging.getLogger("auralis.stream")
 
-router = APIRouter(dependencies=[Depends(require_origin_header)])
+router = APIRouter()
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
@@ -215,7 +215,7 @@ async def stream_status(services: ServicesDep, track_id: str) -> dict[str, Any]:
     }
 
 
-@router.post("/recognize", response_model=RecognitionResponse)
+@router.post("/recognize", response_model=RecognitionResponse, dependencies=[Depends(require_origin_header)])
 async def recognize(
     request: Request,
     services: ServicesDep,

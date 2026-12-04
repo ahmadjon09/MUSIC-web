@@ -80,7 +80,7 @@ async function main() {
 
   if (!existsSync(join(client, 'dist', 'client', 'index.html'))) {
     console.log('dist/client is missing: building the app first');
-    await new Promise((done, fail) => spawn('npm', ['run', 'build'], { cwd: client, stdio: 'inherit' }).on('exit', (c) => (c ? fail(new Error('build failed')) : done())));
+    await new Promise((done, fail) => spawn('npm', ['run', 'build'], { cwd: client, stdio: 'inherit', env: { ...process.env, LOCAL_API_PROXY: '1' } }).on('exit', (c) => (c ? fail(new Error('build failed')) : done())));
   }
 
   if (!(await reachable(`${API}/api/v1/healthz`))) {

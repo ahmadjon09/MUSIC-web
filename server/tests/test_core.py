@@ -747,3 +747,12 @@ class TestCorsAgreesWithOriginGate:
         body = client.get("/api/v1/genres", headers={"Origin": "https://new-host.example"}).json()
         assert body["error"]["origin"] == "https://new-host.example"
         assert "ALLOWED_ORIGINS" in body["error"]["hint"]
+
+    def test_pages_dev_and_vebox_are_in_default_allowed_origins(self) -> None:
+        from src.core.config import DEFAULT_ALLOWED_ORIGINS, Settings
+        from src.core.security import origin_allowed
+
+        cfg = Settings(session_secret="s", environment="production", allowed_origins=DEFAULT_ALLOWED_ORIGINS)
+        assert origin_allowed(cfg, "https://auralis.vebox.uz", None) is True
+        assert origin_allowed(cfg, "https://auralis-client.pages.dev", None) is True
+        assert origin_allowed(cfg, "https://abc123.auralis-client.pages.dev", None) is True
