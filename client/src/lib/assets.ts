@@ -15,7 +15,7 @@
 const CONFIGURED_BASE = __API_BASE__.replace(/\/$/, '');
 
 /** Only paths the API itself serves images from are rewritten. */
-const IMAGE_PREFIXES = ['/api/v1/art/', '/api/v1/avatar/'];
+const IMAGE_PREFIXES = ['/api/v1/art/', '/api/v1/avatar/', '/api/v1/profile/photo/', '/api/v1/dm/media/'];
 
 function isImagePath(value: string): boolean {
   return IMAGE_PREFIXES.some((prefix) => value.startsWith(prefix));
