@@ -2,7 +2,8 @@
 real catalogue merge, with the two upstreams and the network replaced.
 
 ``stack`` is function-scoped so every test starts from an empty database and empty
-caches. Build cost is a few milliseconds (in-memory SQLite, no network).
+caches. The database is a real PostgreSQL (see the ``db`` fixture): the schema, the
+transactions and the SQL dialect are part of what is being tested.
 """
 
 from __future__ import annotations
@@ -24,17 +25,45 @@ os.environ.setdefault("ENFORCE_ORIGIN", "false")
 
 from src.api import deps, routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_admin, routes_seo  # noqa: E402
 from src.core.config import Settings  # noqa: E402
-from src.core.db import Database  # noqa: E402
+from src.core.pg import Database  # noqa: E402
 from src.core.errors import register_error_handlers  # noqa: E402
 from src.services.accounts import AccountService  # noqa: E402
 from src.services.artwork import ArtworkService  # noqa: E402
 from src.services.catalog.catalog import Catalog  # noqa: E402
 from src.services.catalog.directory import TrackDirectory  # noqa: E402
 from src.services.catalog.recommend import Recommender  # noqa: E402
-from src.services.mirror import Mirror  # noqa: E402
 from src.services.status_store import StatusStore  # noqa: E402
 
 from .fakes import FakeAudio, FakeDiscoveryClient, FakeLyricsService, FakePrimary, FakeRecognizerService  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def postgres_dsn(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A real PostgreSQL for the whole test session.
+
+    The server is the one bundled with ``pgserver``: no system install, no network,
+    and the same database on every machine that runs the suite. One database for the
+    session; the ``db`` fixture empties it between cases.
+    """
+    pgserver = pytest.importorskip("pgserver", reason="pgserver provides the test database")
+    data_dir = tmp_path_factory.mktemp("postgres")
+    server = pgserver.get_server(data_dir)
+    try:
+        server.psql("CREATE DATABASE auralis_test;")
+        yield server.get_uri("auralis_test")
+    finally:
+        server.cleanup()
+
+
+@pytest.fixture
+def db(postgres_dsn: str) -> Database:
+    """An empty database for one test: the schema is applied, the tables are empty."""
+    database = Database(postgres_dsn, min_size=1, max_size=4)
+    database.truncate_all()
+    try:
+        yield database
+    finally:
+        database.close()
 
 # A 1x1 PNG padded past the 200-byte floor the art service applies to real images.
 PNG = bytes.fromhex(
@@ -80,7 +109,7 @@ def art_handler(requests: list[httpx.Request]) -> Any:
 
 
 @pytest.fixture
-def stack(tmp_path: Any) -> Stack:
+def stack(tmp_path: Any, db: Database) -> Stack:
     cfg = Settings(
         session_secret="stack-test-secret",
         environment="test",
@@ -93,7 +122,6 @@ def stack(tmp_path: Any) -> Stack:
         search_cache_ttl_seconds=60,
         related_cache_ttl_seconds=60,
     )
-    db = Database(":memory:")
     directory = TrackDirectory(db)
     primary, discovery, recognizer = FakePrimary(), FakeDiscoveryClient(), FakeRecognizerService()
     catalog = Catalog(cfg, discovery=discovery, primary=primary, directory=directory)  # type: ignore[arg-type]
@@ -124,9 +152,6 @@ def stack(tmp_path: Any) -> Stack:
         artwork=artwork, accounts=accounts,
         auth_limiter=deps.TokenBucketLimiter(1000),
         status=StatusStore(db, cfg),
-        # No D1 credentials in the test settings, so the mirror is built but disabled:
-        # the app behaves exactly as it does when the copy is not configured.
-        mirror=Mirror(db, settings=cfg, photos=accounts.photos),
     )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     register_error_handlers(app)

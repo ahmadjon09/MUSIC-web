@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.config import Settings, get_settings
-from ..core.db import Database
+from ..core.pg import Database
 
 log = logging.getLogger("auralis.social")
 
@@ -33,7 +33,6 @@ class SocialService:
     def __init__(self, db: Database, settings: Settings | None = None) -> None:
         self.db = db
         self.settings = settings or get_settings()
-        self.mirror: Any = None
 
     # ------------------------------------------------------------------ follows
     async def follow(self, follower_id: str, target_type: str, target_id: str) -> dict[str, Any]:
@@ -48,11 +47,11 @@ class SocialService:
 
         def tx(conn):
             if target_type == "user":
-                exists = conn.execute("SELECT 1 FROM users WHERE id=?", (target_id,)).fetchone()
+                exists = conn.execute("SELECT 1 FROM users WHERE id=%s", (target_id,)).fetchone()
                 if not exists:
                     return False
             conn.execute(
-                "INSERT INTO user_follow(follower_id, target_type, target_id, created_at) VALUES (?,?,?,?) "
+                "INSERT INTO user_follow(follower_id, target_type, target_id, created_at) VALUES (%s,%s,%s,%s) "
                 "ON CONFLICT(follower_id, target_type, target_id) DO NOTHING",
                 (follower_id, target_type, target_id, now),
             )
@@ -66,7 +65,7 @@ class SocialService:
     async def unfollow(self, follower_id: str, target_type: str, target_id: str) -> dict[str, Any]:
         await self.db.write(
             lambda conn: conn.execute(
-                "DELETE FROM user_follow WHERE follower_id=? AND target_type=? AND target_id=?",
+                "DELETE FROM user_follow WHERE follower_id=%s AND target_type=%s AND target_id=%s",
                 (follower_id, target_type, str(target_id).strip()),
             )
         )
@@ -75,7 +74,7 @@ class SocialService:
     async def is_following(self, follower_id: str, target_type: str, target_id: str) -> bool:
         row = await self.db.read(
             lambda conn: conn.execute(
-                "SELECT 1 FROM user_follow WHERE follower_id=? AND target_type=? AND target_id=?",
+                "SELECT 1 FROM user_follow WHERE follower_id=%s AND target_type=%s AND target_id=%s",
                 (follower_id, target_type, str(target_id).strip()),
             ).fetchone()
         )
@@ -88,8 +87,8 @@ class SocialService:
                 lambda conn: conn.execute(
                     """
                     SELECT
-                      (SELECT COUNT(*) FROM user_follow WHERE target_type='user' AND target_id=?) AS followers,
-                      (SELECT COUNT(*) FROM user_follow WHERE follower_id=? AND target_type='user') AS following
+                      (SELECT COUNT(*) FROM user_follow WHERE target_type='user' AND target_id=%s) AS followers,
+                      (SELECT COUNT(*) FROM user_follow WHERE follower_id=%s AND target_type='user') AS following
                     """,
                     (target_id, target_id),
                 ).fetchone()
@@ -97,7 +96,7 @@ class SocialService:
             return {"followers": int(row["followers"] or 0), "following": int(row["following"] or 0)}
         row = await self.db.read(
             lambda conn: conn.execute(
-                "SELECT COUNT(*) AS followers FROM user_follow WHERE target_type='artist' AND target_id=?",
+                "SELECT COUNT(*) AS followers FROM user_follow WHERE target_type='artist' AND target_id=%s",
                 (target_id,),
             ).fetchone()
         )
@@ -111,8 +110,8 @@ class SocialService:
                 FROM user_follow f
                 JOIN users u ON u.id = f.follower_id
                 LEFT JOIN profile_photo p ON p.user_id = u.id
-                WHERE f.target_type='user' AND f.target_id=?
-                ORDER BY f.created_at DESC LIMIT ?
+                WHERE f.target_type='user' AND f.target_id=%s
+                ORDER BY f.created_at DESC LIMIT %s
                 """,
                 (user_id, max(1, min(limit, 100))),
             ).fetchall()
@@ -128,8 +127,8 @@ class SocialService:
                 FROM user_follow f
                 LEFT JOIN users u ON f.target_type='user' AND u.id = f.target_id
                 LEFT JOIN profile_photo p ON f.target_type='user' AND p.user_id = u.id
-                WHERE f.follower_id=?
-                ORDER BY f.created_at DESC LIMIT ?
+                WHERE f.follower_id=%s
+                ORDER BY f.created_at DESC LIMIT %s
                 """,
                 (user_id, max(1, min(limit, 100))),
             ).fetchall()
@@ -162,11 +161,11 @@ class SocialService:
             lambda conn: conn.execute(
                 """
                 SELECT u.id, u.display_name, u.avatar_seed, p.digest AS photo_digest,
-                       EXISTS(SELECT 1 FROM user_follow f WHERE f.follower_id=? AND f.target_type='user' AND f.target_id=u.id) AS is_following
+                       EXISTS(SELECT 1 FROM user_follow f WHERE f.follower_id=%s AND f.target_type='user' AND f.target_id=u.id) AS is_following
                 FROM users u
                 LEFT JOIN profile_photo p ON p.user_id = u.id
-                WHERE LOWER(u.display_name) LIKE ? OR LOWER(u.email) LIKE ?
-                ORDER BY u.display_name LIMIT ?
+                WHERE LOWER(u.display_name) LIKE %s OR LOWER(u.email) LIKE %s
+                ORDER BY u.display_name LIMIT %s
                 """,
                 (viewer_id or "", like, like, max(1, min(limit, 50))),
             ).fetchall()

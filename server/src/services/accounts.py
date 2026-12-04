@@ -29,17 +29,19 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
 import secrets
-import sqlite3
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+import psycopg
+
 from ..core.config import Settings, get_settings
-from ..core.db import Database
+from ..core.pg import Cursor, Database, Row
 from ..core.errors import (
     AccountLocked,
     AuthInvalid,
@@ -49,6 +51,7 @@ from ..core.errors import (
 )
 from .avatar import valid_seed
 from .catalog.ids import validate_track_id
+from .imgbb import ImageHost
 from .profile_photo import PhotoRejected, PhotoStore, parse_crop, photo_url, render
 
 log = logging.getLogger("auralis.accounts")
@@ -266,14 +269,13 @@ class AccountService:
         settings: Settings | None = None,
         *,
         clock: Callable[[], float] = time.time,
+        host: "ImageHost | None" = None,
     ) -> None:
         self.db = db
         self.settings = settings or get_settings()
         self._clock = clock
         self.photos = PhotoStore.from_settings(self.settings)
-        #: The durable copy of accounts and their library (off unless configured). Set by
-        #: the app factory; every write here reports what changed so it can be sent.
-        self.mirror: Any = None
+        self.host = host
         self._failures: dict[str, list[float]] = {}
         self._memo: dict[str, tuple[User, int, float]] = {}  # digest -> (user, expires, cached_at)
 
@@ -297,13 +299,13 @@ class AccountService:
 
     # ------------------------------------------------------------------ tokens
     def _issue_token(
-        self, conn: sqlite3.Connection, user_id: str, now: int, label: str, device: str = ""
+        self, conn: Cursor, user_id: str, now: int, label: str, device: str = ""
     ) -> tuple[str, int]:
         token = secrets.token_urlsafe(32)
         expires = now + self.settings.auth_token_ttl_days * 86400
         conn.execute(
             "INSERT INTO auth_tokens(token_hash, user_id, created_at, expires_at, last_used_at, label, device) "
-            "VALUES (?,?,?,?,?,?,?)",
+            "VALUES (%s,%s,%s,%s,%s,%s,%s)",
             (token_digest(token), user_id, now, expires, now, label[:60], device[:64]),
         )
         # One device holds one live sign-in: signing in again on the same phone replaces
@@ -311,25 +313,25 @@ class AccountService:
         # name a device is a script or a stale client, and those are capped separately.
         if device:
             conn.execute(
-                "DELETE FROM auth_tokens WHERE user_id = ? AND device = ? AND token_hash != ?",
+                "DELETE FROM auth_tokens WHERE user_id = %s AND device = %s AND token_hash != %s",
                 (user_id, device[:64], token_digest(token)),
             )
         conn.execute(
-            "DELETE FROM auth_tokens WHERE user_id = ? AND device = '' AND token_hash NOT IN "
-            "(SELECT token_hash FROM auth_tokens WHERE user_id = ? AND device = '' ORDER BY last_used_at DESC LIMIT 4)",
+            "DELETE FROM auth_tokens WHERE user_id = %s AND device = '' AND token_hash NOT IN "
+            "(SELECT token_hash FROM auth_tokens WHERE user_id = %s AND device = '' ORDER BY last_used_at DESC LIMIT 4)",
             (user_id, user_id),
         )
         # Whatever happens, an account never carries more than a dozen live tokens; a
         # forgotten install must not be able to keep a listener out of their own account.
         conn.execute(
-            "DELETE FROM auth_tokens WHERE user_id = ? AND token_hash NOT IN "
-            "(SELECT token_hash FROM auth_tokens WHERE user_id = ? ORDER BY last_used_at DESC LIMIT 12)",
+            "DELETE FROM auth_tokens WHERE user_id = %s AND token_hash NOT IN "
+            "(SELECT token_hash FROM auth_tokens WHERE user_id = %s ORDER BY last_used_at DESC LIMIT 12)",
             (user_id, user_id),
         )
         return token, expires
 
     @staticmethod
-    def _user(row: sqlite3.Row) -> User:
+    def _user(row: Row) -> User:
         keys = row.keys()
         return User(
             role=(row["role"] or "user") if "role" in keys else "user",
@@ -358,25 +360,22 @@ class AccountService:
             avatar_seed=make_avatar_seed(user_id, email), created_at=now,
         )
 
-        def tx(conn: sqlite3.Connection) -> tuple[str, int]:
+        def tx(conn: Cursor) -> tuple[str, int]:
             try:
                 conn.execute(
                     "INSERT INTO users(id, email, display_name, password_hash, avatar_seed, created_at, last_login_at) "
-                    "VALUES (?,?,?,?,?,?,?)",
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s)",
                     (user.id, user.email, user.display_name, stored, user.avatar_seed, now, now),
                 )
-            except sqlite3.IntegrityError as exc:
+            except psycopg.errors.UniqueViolation as exc:
                 raise EmailTaken("An account with this email already exists. Sign in instead.") from exc
             if terms_accepted:
-                conn.execute("INSERT INTO account_consent(user_id, version, accepted_at) VALUES (?,?,?)", (user.id, "2026-11", now))
+                conn.execute("INSERT INTO account_consent(user_id, version, accepted_at) VALUES (%s,%s,%s)", (user.id, "2026-11", now))
             return self._issue_token(conn, user.id, now, label, device)
 
         token, expires = await self.db.write(tx)
-        # The account and its first sign-in travel together: a restored Space has to keep
-        # the browser that registered signed in.
-        self._mirrored(("user", user.id), ("tokens", user.id))
-        if terms_accepted:
-            self._mirrored(("documents", user.id))
+        # The account and its first sign-in are written together: a database that is
+        # restored from a backup has to keep the browser that registered signed in.
         return user, token, expires
 
     async def login(
@@ -390,7 +389,7 @@ class AccountService:
         if locked:
             raise AccountLocked(locked)
         row = await self.db.read(
-            lambda c: c.execute(f"{USER_SELECT} WHERE u.email = ?", (email,)).fetchone()
+            lambda c: c.execute(f"{USER_SELECT} WHERE u.email = %s", (email,)).fetchone()
         )
         candidate = row["password_hash"] if row is not None else _dummy_hash()
         ok = await asyncio.to_thread(verify_password, password or "", candidate)
@@ -404,12 +403,11 @@ class AccountService:
         now = int(self._clock())
         user = self._user(row)
 
-        def tx(conn: sqlite3.Connection) -> tuple[str, int]:
-            conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, user.id))
+        def tx(conn: Cursor) -> tuple[str, int]:
+            conn.execute("UPDATE users SET last_login_at = %s WHERE id = %s", (now, user.id))
             return self._issue_token(conn, user.id, now, label, device)
 
         token, expires = await self.db.write(tx)
-        self._mirrored(("user", user.id), ("tokens", user.id))
         return user, token, expires
 
     async def update_profile(
@@ -428,15 +426,15 @@ class AccountService:
         if not updates:
             raise InvalidRequest("Choose a display name or avatar to update.")
 
-        def tx(conn: sqlite3.Connection) -> User | None:
-            columns = ", ".join(f"{col} = ?" for col in updates)
+        def tx(conn: Cursor) -> User | None:
+            columns = ", ".join(f"{col} = %s" for col in updates)
             cur = conn.execute(
-                f"UPDATE users SET {columns} WHERE id = ?",
+                f"UPDATE users SET {columns} WHERE id = %s",
                 (*updates.values(), user_id),
             )
             if cur.rowcount == 0:
                 return None
-            row = conn.execute(f"{USER_SELECT} WHERE u.id = ?", (user_id,)).fetchone()
+            row = conn.execute(f"{USER_SELECT} WHERE u.id = %s", (user_id,)).fetchone()
             return self._user(row) if row is not None else None
 
         updated = await self.db.write(tx)
@@ -445,7 +443,6 @@ class AccountService:
         for digest, (cached_user, expires, cached_at) in list(self._memo.items()):
             if cached_user.id == user_id:
                 self._memo[digest] = (updated, expires, cached_at)
-        self._mirrored(("user", user_id))
         return updated
 
     async def delete_account(self, user_id: str, password: str) -> bool:
@@ -457,7 +454,7 @@ class AccountService:
         stolen token must not be able to do on its own.
         """
         row = await self.db.read(
-            lambda c: c.execute(f"{USER_SELECT} WHERE u.id = ?", (user_id,)).fetchone()
+            lambda c: c.execute(f"{USER_SELECT} WHERE u.id = %s", (user_id,)).fetchone()
         )
         if row is None:
             return False
@@ -470,16 +467,10 @@ class AccountService:
             raise InvalidCredentials("That password does not match.")
         self._failures.pop(email, None)
 
-        def tx(conn: sqlite3.Connection) -> None:
-            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
-            conn.execute(
-                "INSERT INTO mirror_deleted_user(user_id, at) VALUES (?,?) "
-                "ON CONFLICT(user_id) DO UPDATE SET at = excluded.at",
-                (user_id, int(self._clock())),
-            )
+        def tx(conn: Cursor) -> None:
+            conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
 
         await self.db.write(tx)
-        self._mirrored(("delete", user_id))
         await asyncio.to_thread(self.photos.delete, user_id)
         # Authentications remembered in memory must not outlive the account.
         self._memo = {digest: memo for digest, memo in self._memo.items() if memo[0].id != user_id}
@@ -496,7 +487,7 @@ class AccountService:
                 "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at, a.role, a.banned, "
                 "t.expires_at AS t_expires, t.last_used_at AS t_used "
                 "FROM auth_tokens t JOIN users u ON u.id = t.user_id "
-                "LEFT JOIN profile_photo p ON p.user_id = u.id LEFT JOIN account_access a ON a.user_id=u.id WHERE t.token_hash = ?",
+                "LEFT JOIN profile_photo p ON p.user_id = u.id LEFT JOIN account_access a ON a.user_id=u.id WHERE t.token_hash = %s",
                 (digest,),
             ).fetchone()
         )
@@ -506,7 +497,7 @@ class AccountService:
         user = self._user(row)
         if now - int(row["t_used"]) > HOUR:
             await self.db.write(
-                lambda c: c.execute("UPDATE auth_tokens SET last_used_at = ? WHERE token_hash = ?", (int(now), digest))
+                lambda c: c.execute("UPDATE auth_tokens SET last_used_at = %s WHERE token_hash = %s", (int(now), digest))
             )
         if len(self._memo) > 5000:
             self._memo.clear()
@@ -516,7 +507,7 @@ class AccountService:
     async def fresh(self, user_id: str) -> User | None:
         """The account as stored now, with its photo version. Used after a photo change."""
         row = await self.db.read(
-            lambda c: c.execute(f"{USER_SELECT} WHERE u.id = ?", (user_id,)).fetchone()
+            lambda c: c.execute(f"{USER_SELECT} WHERE u.id = %s", (user_id,)).fetchone()
         )
         return self._user(row) if row is not None else None
 
@@ -536,15 +527,20 @@ class AccountService:
         except PhotoRejected as exc:
             raise InvalidRequest(exc.message, detail={"field": "photo"}) from exc
 
-        def tx(conn: sqlite3.Connection) -> None:
+        # The photo is also put on the image host, so it is served from there.
+        # The host is an addition: without a key the photo stays on this server.
+        hosted = await self._host_photo(rendered)
+
+        def tx(conn: Cursor) -> None:
             conn.execute(
-                "INSERT INTO profile_photo(user_id, digest, uploaded_at) VALUES (?,?,?) "
-                "ON CONFLICT(user_id) DO UPDATE SET digest = excluded.digest, uploaded_at = excluded.uploaded_at",
-                (user_id, digest, int(self._clock())),
+                "INSERT INTO profile_photo(user_id, digest, uploaded_at, hosted) VALUES (%s,%s,%s,%s) "
+                "ON CONFLICT(user_id) DO UPDATE SET digest = excluded.digest, "
+                "uploaded_at = excluded.uploaded_at, hosted = excluded.hosted",
+                (user_id, digest, int(self._clock()), json.dumps(hosted, separators=(",", ":"))),
             )
 
         try:
-            await asyncio.to_thread(store.save, user_id, rendered, digest)
+            await asyncio.to_thread(store.save, user_id, rendered, digest, hosted)
         except OSError as exc:
             log.warning("profile photo could not be written", extra={"extra_fields": {"user": user_id}})
             raise InvalidRequest("That photo could not be saved. Try again in a moment.") from exc
@@ -554,15 +550,25 @@ class AccountService:
             await asyncio.to_thread(store.delete, user_id)
             raise AuthInvalid("Sign in again to continue.")
         self._replace_memo(user)
-        self._mirrored(("photo", user_id), ("user", user_id))
         log.info("profile photo updated", extra={"extra_fields": {"user": user_id}})
         return user
+
+    async def _host_photo(self, rendered: dict[str, bytes]) -> dict[str, str]:
+        """Put each size of a photo on the image host; ``{}`` when it is off."""
+        if self.host is None or not self.host.enabled:
+            return {}
+        hosted: dict[str, str] = {}
+        for name, body in rendered.items():
+            url = await self.host.hosted_url(body, "image/jpeg", f"photo-{name}.jpg")
+            if url:
+                hosted[name] = url
+        return hosted
 
     async def clear_photo(self, user_id: str) -> User:
         """Go back to the generated vector avatar and remove the stored files."""
 
-        def tx(conn: sqlite3.Connection) -> None:
-            conn.execute("DELETE FROM profile_photo WHERE user_id = ?", (user_id,))
+        def tx(conn: Cursor) -> None:
+            conn.execute("DELETE FROM profile_photo WHERE user_id = %s", (user_id,))
 
         await self.db.write(tx)
         await asyncio.to_thread(self.photos.delete, user_id)
@@ -570,18 +576,8 @@ class AccountService:
         if user is None:  # pragma: no cover
             raise AuthInvalid("Sign in again to continue.")
         self._replace_memo(user)
-        self._mirrored(("photo", user_id))
         log.info("profile photo removed", extra={"extra_fields": {"user": user_id}})
         return user
-
-    def _mirrored(self, *jobs: tuple[str, str]) -> None:
-        """Queue what a write changed. Never raises: the local database already has it."""
-        if self.mirror is None:
-            return
-        try:
-            self.mirror.queue_many(jobs)
-        except Exception:  # noqa: BLE001 - a queue failure must not fail the write
-            log.warning("could not queue a change for the durable copy")
 
     def _replace_memo(self, user: User) -> None:
         for digest, (cached, expires, cached_at) in list(self._memo.items()):
@@ -598,12 +594,9 @@ class AccountService:
         digest = token_digest(token)
         memo = self._memo.pop(digest, None)
         row = await self.db.read(
-            lambda c: c.execute("SELECT user_id FROM auth_tokens WHERE token_hash = ?", (digest,)).fetchone()
+            lambda c: c.execute("SELECT user_id FROM auth_tokens WHERE token_hash = %s", (digest,)).fetchone()
         )
-        await self.db.write(lambda c: c.execute("DELETE FROM auth_tokens WHERE token_hash = ?", (digest,)))
-        owner = (memo[0].id if memo else None) or (row["user_id"] if row is not None else None)
-        if owner:
-            self._mirrored(("tokens", owner))
+        await self.db.write(lambda c: c.execute("DELETE FROM auth_tokens WHERE token_hash = %s", (digest,)))
 
     # ------------------------------------------------------------------ events
     async def record_events(self, user_id: str, events: list[dict[str, Any]]) -> dict[str, int]:
@@ -641,28 +634,10 @@ class AccountService:
                 raise
             ops.append(op)
         if ops:
-            def apply(conn: sqlite3.Connection) -> set[str]:
+            def apply(conn: Cursor) -> None:
                 self._apply(conn, ops)
-                # Remember every track liked here, so a later removal can be told apart
-                # from a track this device never had (see services/mirror.py).
-                for name, args in ops:
-                    if name == "like":
-                        conn.execute(
-                            "INSERT OR IGNORE INTO mirror_like_seen(user_id, track_id) VALUES (?,?)", args[:2]
-                        )
-                return {args[0] for name, args in ops if name in ("play", "like", "unlike", "search", "search_seen")}
 
-            touched = await self.db.write(apply)
-            kinds = {name for name, _args in ops}
-            jobs: list[tuple[str, str]] = []
-            for user_id_touched in touched:
-                if kinds & {"play"}:
-                    jobs.append(("plays", user_id_touched))
-                if kinds & {"like", "unlike"}:
-                    jobs.append(("likes", user_id_touched))
-                if kinds & {"search", "search_seen"}:
-                    jobs.append(("searches", user_id_touched))
-            self._mirrored(*jobs)
+            await self.db.write(apply)
         return counts
 
     @staticmethod
@@ -686,33 +661,37 @@ class AccountService:
         return ("like" if liked else "unlike", (user_id, track_id, stamp))
 
     @staticmethod
-    def _apply(conn: sqlite3.Connection, ops: list[tuple[str, tuple[Any, ...]]]) -> None:
+    def _apply(conn: Cursor, ops: list[tuple[str, tuple[Any, ...]]]) -> None:
         for name, args in ops:
             if name == "play":
                 conn.execute(
                     "INSERT INTO plays(user_id, client_id, track_id, started_at, listened_ms, duration_ms, completed, context) "
-                    "VALUES (?,?,?,?,?,?,?,?) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
                     "ON CONFLICT(user_id, client_id) DO UPDATE SET "
-                    "listened_ms = MAX(listened_ms, excluded.listened_ms), "
-                    "duration_ms = MAX(duration_ms, excluded.duration_ms), "
-                    "completed = MAX(completed, excluded.completed)",
+                    "listened_ms = GREATEST(plays.listened_ms, excluded.listened_ms), "
+                    "duration_ms = GREATEST(plays.duration_ms, excluded.duration_ms), "
+                    "completed = GREATEST(plays.completed, excluded.completed)",
                     args,
                 )
             elif name == "like":
-                conn.execute("INSERT OR IGNORE INTO likes(user_id, track_id, created_at) VALUES (?,?,?)", args)
+                conn.execute(
+                    "INSERT INTO likes(user_id, track_id, created_at) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                    args,
+                )
             elif name == "unlike":
-                conn.execute("DELETE FROM likes WHERE user_id = ? AND track_id = ?", args[:2])
+                conn.execute("DELETE FROM likes WHERE user_id = %s AND track_id = %s", args[:2])
             elif name == "search":
                 conn.execute(
-                    "INSERT INTO search_terms(user_id, term, count, last_at) VALUES (?,?,1,?) "
-                    "ON CONFLICT(user_id, term) DO UPDATE SET count = count + 1, last_at = excluded.last_at",
+                    "INSERT INTO search_terms(user_id, term, count, last_at) VALUES (%s,%s,1,%s) "
+                    "ON CONFLICT(user_id, term) DO UPDATE SET count = search_terms.count + 1, "
+                    "last_at = excluded.last_at",
                     args,
                 )
             elif name == "search_seen":
                 # Sync only says "this term exists in the browser's library". Repeating
                 # the same sync must not inflate the count the recommender reads.
                 conn.execute(
-                    "INSERT INTO search_terms(user_id, term, count, last_at) VALUES (?,?,1,?) "
+                    "INSERT INTO search_terms(user_id, term, count, last_at) VALUES (%s,%s,1,%s) "
                     "ON CONFLICT(user_id, term) DO NOTHING",
                     args,
                 )
@@ -720,8 +699,8 @@ class AccountService:
         users = {args[0] for _name, args in ops if _name in ("search", "search_seen")}
         for user_id in users:
             conn.execute(
-                "DELETE FROM search_terms WHERE user_id = ? AND term NOT IN "
-                "(SELECT term FROM search_terms WHERE user_id = ? ORDER BY last_at DESC LIMIT 300)",
+                "DELETE FROM search_terms WHERE user_id = %s AND term NOT IN "
+                "(SELECT term FROM search_terms WHERE user_id = %s ORDER BY last_at DESC LIMIT 300)",
                 (user_id, user_id),
             )
 
@@ -750,24 +729,23 @@ class AccountService:
                 seen.append(("search_seen", (user_id, normal, int(now))))
         if seen:
             await self.db.write(lambda c: self._apply(c, seen))
-            self._mirrored(("searches", user_id))
-        return await self.library(user_id)
+            return await self.library(user_id)
 
     async def library(self, user_id: str, history_limit: int = 200) -> dict[str, Any]:
-        def read(conn: sqlite3.Connection) -> dict[str, Any]:
+        def read(conn: Cursor) -> dict[str, Any]:
             likes = conn.execute(
-                "SELECT track_id, created_at FROM likes WHERE user_id = ? ORDER BY created_at DESC LIMIT 2000", (user_id,)
+                "SELECT track_id, created_at FROM likes WHERE user_id = %s ORDER BY created_at DESC LIMIT 2000", (user_id,)
             ).fetchall()
             history = conn.execute(
-                "SELECT track_id, MAX(started_at) AS at, SUM(listened_ms) AS ms FROM plays WHERE user_id = ? "
-                "GROUP BY track_id ORDER BY at DESC LIMIT ?",
+                "SELECT track_id, MAX(started_at) AS at, SUM(listened_ms) AS ms FROM plays WHERE user_id = %s "
+                "GROUP BY track_id ORDER BY at DESC LIMIT %s",
                 (user_id, history_limit),
             ).fetchall()
             terms = conn.execute(
-                "SELECT term, count FROM search_terms WHERE user_id = ? ORDER BY last_at DESC LIMIT 30", (user_id,)
+                "SELECT term, count FROM search_terms WHERE user_id = %s ORDER BY last_at DESC LIMIT 30", (user_id,)
             ).fetchall()
             totals = conn.execute(
-                "SELECT COUNT(*) AS plays, COALESCE(SUM(listened_ms), 0) AS ms FROM plays WHERE user_id = ?", (user_id,)
+                "SELECT COUNT(*) AS plays, COALESCE(SUM(listened_ms), 0) AS ms FROM plays WHERE user_id = %s", (user_id,)
             ).fetchone()
             return {
                 "likes": [{"id": r["track_id"], "at": r["created_at"]} for r in likes],
@@ -792,20 +770,20 @@ class AccountService:
         """
         now = self._clock()
 
-        def read(conn: sqlite3.Connection) -> tuple[list[sqlite3.Row], list[sqlite3.Row], list[sqlite3.Row]]:
+        def read(conn: Cursor) -> tuple[list[Row], list[Row], list[Row]]:
             plays = conn.execute(
                 "SELECT p.track_id, p.started_at, p.listened_ms, p.duration_ms, p.completed, "
                 "t.artist_id, t.artist, t.genre FROM plays p LEFT JOIN tracks t ON t.id = p.track_id "
-                "WHERE p.user_id = ? ORDER BY p.started_at DESC LIMIT 500",
+                "WHERE p.user_id = %s ORDER BY p.started_at DESC LIMIT 500",
                 (user_id,),
             ).fetchall()
             likes = conn.execute(
                 "SELECT l.track_id, l.created_at, t.artist_id, t.artist, t.genre FROM likes l "
-                "LEFT JOIN tracks t ON t.id = l.track_id WHERE l.user_id = ? ORDER BY l.created_at DESC LIMIT 300",
+                "LEFT JOIN tracks t ON t.id = l.track_id WHERE l.user_id = %s ORDER BY l.created_at DESC LIMIT 300",
                 (user_id,),
             ).fetchall()
             terms = conn.execute(
-                "SELECT term, count, last_at FROM search_terms WHERE user_id = ? ORDER BY last_at DESC LIMIT 60",
+                "SELECT term, count, last_at FROM search_terms WHERE user_id = %s ORDER BY last_at DESC LIMIT 60",
                 (user_id,),
             ).fetchall()
             return plays, likes, terms
@@ -854,9 +832,9 @@ class AccountService:
         now = int(self._clock())
         cutoff_plays = now - 365 * 86400
 
-        def tx(conn: sqlite3.Connection) -> dict[str, int]:
-            tokens = conn.execute("DELETE FROM auth_tokens WHERE expires_at < ?", (now,)).rowcount
-            plays = conn.execute("DELETE FROM plays WHERE started_at < ?", (cutoff_plays,)).rowcount
+        def tx(conn: Cursor) -> dict[str, int]:
+            tokens = conn.execute("DELETE FROM auth_tokens WHERE expires_at < %s", (now,)).rowcount
+            plays = conn.execute("DELETE FROM plays WHERE started_at < %s", (cutoff_plays,)).rowcount
             return {"tokens": tokens, "plays": plays}
 
         return await self.db.write(tx)

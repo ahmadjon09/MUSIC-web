@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi.responses import RedirectResponse
 
 from ..core.errors import NotFound
 from ..services.artwork import ArtResult, open_remote
@@ -23,6 +24,17 @@ SizeParam = Annotated[str, Query(pattern="^(sm|md|lg)$")]
 
 
 def _respond(result: ArtResult, if_none_match: str | None) -> Response:
+    # A picture that lives on the image host is served from there: the browser
+    # asks the host, not this server, and the host's own cache does the rest.
+    if result.hosted:
+        return RedirectResponse(
+            result.hosted,
+            status_code=302,
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
     headers = {
         "Cache-Control": result.cache_control,
         "ETag": result.etag,

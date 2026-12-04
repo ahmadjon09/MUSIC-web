@@ -146,12 +146,12 @@ class DiscoveryClient:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self._client: httpx.AsyncClient | None = None
-        # Small client_id pool: spreads rate limits and gives per-key affinity.
-        # Each slot is {"id": str|None, "ok_at": float|None, "failed_at": float|None, "lock": asyncio.Lock()}
-        self._client_id_pool: list[dict[str, Any]] = []
-        self._client_id_pool_size = 3
-        self._client_id_rr = 0
-        self._client_id_pool_lock = asyncio.Lock()
+        # One guest key for the whole client, with the lock and the cooldown that
+        # decide when it may be (re)fetched. See client_id().
+        self._client_id: str | None = None
+        self._client_id_ok_at: float | None = None
+        self._client_id_failed_at: float | None = None
+        self._client_id_lock = asyncio.Lock()
         self._request_timeout = self.settings.upstream_timeout_seconds
         # Last observed upstream outcome. Surfaced on /healthz so "the empty
         # lists are the upstream's fault, not ours" needs one curl instead of a
@@ -183,25 +183,6 @@ class DiscoveryClient:
             await self._client.aclose()
 
     # ------------------------------------------------------------------ client_id
-    async def _ensure_pool(self) -> None:
-        if self._client_id_pool:
-            return
-        async with self._client_id_pool_lock:
-            if self._client_id_pool:
-                return
-            self._client_id_pool = [
-                {"id": None, "ok_at": None, "failed_at": None, "lock": asyncio.Lock()}
-                for _ in range(self._client_id_pool_size)
-            ]
-
-    def _slot_for_key(self, key: str | None) -> int:
-        if not key or not self._client_id_pool:
-            slot = self._client_id_rr % max(1, len(self._client_id_pool))
-            self._client_id_rr += 1
-            return slot
-        # Stable affinity: same account/session tends to hit the same client_id slot.
-        return sum(ord(ch) for ch in str(key)) % len(self._client_id_pool)
-
     async def _bootstrap_client_id(self) -> str:
         """Ask the extractor library for a guest client_id (it maintains this)."""
         loop = asyncio.get_running_loop()
@@ -233,36 +214,33 @@ class DiscoveryClient:
         return cached
 
     async def client_id(self, *, force: bool = False, key: str | None = None) -> str:
-        """Return a guest client_id, with optional per-key affinity across a small pool."""
-        await self._ensure_pool()
-        slot = self._slot_for_key(key)
-        entry = self._client_id_pool[slot]
-        if entry["id"] and not force:
-            return str(entry["id"])
-        async with entry["lock"]:
-            if entry["id"] and not force:
-                return str(entry["id"])
+        """The guest key every discovery call is signed with.
+
+        One key, one lock. The extractor hands out a single key per cache namespace,
+        so a pool of slots would only bootstrap the same key several times over —
+        and a failed bootstrap would then be retried by each slot, which is exactly
+        the stampede the cooldown exists to stop. One lock, one attempt, one
+        cooldown: a failure is answered instantly until it is worth trying again.
+        """
+        async with self._client_id_lock:
+            if self._client_id and not force:
+                return self._client_id
             now = time.monotonic()
-            if force and entry["id"] and entry["ok_at"] and now - entry["ok_at"] < REFRESH_MIN_GAP:
-                return str(entry["id"])
-            if entry["failed_at"] is not None and now - entry["failed_at"] < BOOTSTRAP_COOLDOWN:
-                # Fall back to any other healthy slot before giving up.
-                for other in self._client_id_pool:
-                    if other is not entry and other["id"]:
-                        return str(other["id"])
+            if self._client_id and force and self._client_id_ok_at is not None and now - self._client_id_ok_at < REFRESH_MIN_GAP:
+                # A refresh this soon cannot produce a different key.
+                return self._client_id
+            if self._client_id_failed_at is not None and now - self._client_id_failed_at < BOOTSTRAP_COOLDOWN:
                 raise UpstreamError("The catalogue is temporarily unavailable.")
             try:
-                entry["id"] = await self._bootstrap_client_id()
+                client_id = await self._bootstrap_client_id()
             except UpstreamError:
-                entry["failed_at"] = time.monotonic()
-                for other in self._client_id_pool:
-                    if other is not entry and other["id"]:
-                        return str(other["id"])
+                self._client_id_failed_at = time.monotonic()
                 raise
-            entry["failed_at"] = None
-            entry["ok_at"] = time.monotonic()
-            log.info("discovery client_id acquired", extra={"extra_fields": {"slot": slot}})
-            return str(entry["id"])
+            self._client_id = client_id
+            self._client_id_ok_at = time.monotonic()
+            self._client_id_failed_at = None
+            log.info("discovery client_id acquired")
+            return client_id
 
     # ------------------------------------------------------------------ catalogue API
     async def api(self, path: str, params: dict[str, Any] | None = None, *, retries: int = 2, key: str | None = None) -> Any:
@@ -303,10 +281,10 @@ class DiscoveryClient:
 
             self.last_status = response.status_code
             if response.status_code in (401, 403):
-                for entry in self._client_id_pool:
-                    if entry.get("id") == cid:
-                        entry["id"] = None
-                        entry["ok_at"] = None
+                # The key was refused, so it is no good for the next attempt.
+                if self._client_id == cid:
+                    self._client_id = None
+                    self._client_id_ok_at = None
                 self.last_error = f"auth_rejected_{response.status_code}"
                 log.warning(
                     "discovery catalogue rejected the client_id; re-bootstrapping",
@@ -350,10 +328,8 @@ class DiscoveryClient:
 
     def diagnostics(self) -> dict[str, Any]:
         """Upstream health for /healthz — no network call, no secrets."""
-        pool = self._client_id_pool or []
         return {
-            "key_cached": any(bool(e.get("id")) for e in pool),
-            "key_pool": sum(1 for e in pool if e.get("id")),
+            "key_cached": bool(self._client_id),
             "last_status": self.last_status,
             "last_error": self.last_error,
             "last_ok_age_s": (

@@ -10,7 +10,7 @@ from src.services.admin import Sampler
 def operator(stack):
     auth = stack.register('operator@example.com')
     stack.services.db.write_sync(lambda c: c.execute(
-        "INSERT INTO account_access(user_id,role,updated_at) VALUES (?,'admin',?)", (auth['user']['id'], int(time.time()))
+        "INSERT INTO account_access(user_id,role,updated_at) VALUES (%s,'admin',%s)", (auth['user']['id'], int(time.time()))
     ))
     return auth
 
@@ -148,19 +148,17 @@ def test_new_default_cover_and_og_use_generated_assets(stack):
         assert image.size == (1200, 630)
 
 
-async def test_operator_command_promotes_only_an_existing_account(tmp_path, monkeypatch):
+async def test_operator_command_promotes_only_an_existing_account(postgres_dsn, monkeypatch):
     from src import manage_admin
     from src.core.config import Settings
-    from src.core.db import Database
+    from src.core.pg import Database
     from src.services.accounts import AccountService
-    cfg = Settings(session_secret='test', db_path=str(tmp_path / 'operator.db'))
-    db = Database(cfg.database_path)
+    cfg = Settings(session_secret='test', database_url=postgres_dsn)
+    db = Database(postgres_dsn, min_size=1, max_size=4)
     accounts = AccountService(db, cfg)
     user, _, _ = await accounts.register('trusted@example.com', 'correct horse battery')
     monkeypatch.setattr(manage_admin, 'get_settings', lambda: cfg)
     monkeypatch.setattr('sys.argv', ['manage_admin', 'trusted@example.com'])
     manage_admin.main()
     assert (await accounts.fresh(user.id)).role == 'admin'
-    assert db.read_sync(lambda c: c.execute('SELECT COUNT(*) FROM admin_audit').fetchone()[0]) == 1
-    assert db.read_sync(lambda c: c.execute("SELECT COUNT(*) FROM mirror_outbox WHERE kind='documents'").fetchone()[0]) == 1
-    db.close()
+    assert db.read_sync(lambda c: c.execute("SELECT COUNT(*) FROM admin_audit").fetchone()[0]) == 1

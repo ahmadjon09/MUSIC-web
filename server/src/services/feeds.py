@@ -7,7 +7,7 @@ import logging
 import time
 from typing import Any
 
-from ..core.db import Database
+from ..core.pg import Database
 from .catalog.recommend import Recommender
 
 TTL = 12 * 3600
@@ -15,8 +15,7 @@ log = logging.getLogger("auralis.feeds")
 
 
 class FeedWorker:
-    def __init__(self, db: Database, recommender: Recommender, mirror=None):
-        self.mirror = mirror
+    def __init__(self, db: Database, recommender: Recommender):
         self.db = db
         self.recommender = recommender
         self.pending: dict[str, asyncio.Task] = {}
@@ -24,7 +23,7 @@ class FeedWorker:
 
     async def get(self, user_id: str, *, refresh: bool = False) -> dict[str, Any]:
         row = await self.db.read(lambda c: c.execute(
-            "SELECT items,generated_at FROM recommendation_feed WHERE user_id=?", (user_id,)
+            "SELECT items,generated_at FROM recommendation_feed WHERE user_id=%s", (user_id,)
         ).fetchone())
         if row is not None and not refresh:
             if time.time() - row["generated_at"] >= TTL:
@@ -56,12 +55,10 @@ class FeedWorker:
         # Empty upstream results must not destroy a usable old feed.
         if items:
             await self.db.write(lambda c: c.execute(
-                "INSERT INTO recommendation_feed(user_id,items,generated_at) VALUES (?,?,?) "
+                "INSERT INTO recommendation_feed(user_id,items,generated_at) VALUES (%s,%s,%s) "
                 "ON CONFLICT(user_id) DO UPDATE SET items=excluded.items,generated_at=excluded.generated_at",
                 (user_id, json.dumps(items), now),
             ))
-        if items and self.mirror is not None:
-            self.mirror.queue("documents", user_id)
         return {"items": items, "next_cursor": None, "generated_at": now}
 
     async def run(self) -> None:
@@ -70,7 +67,7 @@ class FeedWorker:
                 rows = await self.db.read(lambda c: c.execute(
                     "SELECT DISTINCT u.id FROM users u JOIN auth_tokens t ON t.user_id=u.id "
                     "LEFT JOIN recommendation_feed f ON f.user_id=u.id "
-                    "WHERE t.expires_at>? AND t.last_used_at>? AND (f.generated_at IS NULL OR f.generated_at<=?)",
+                    "WHERE t.expires_at>%s AND t.last_used_at>%s AND (f.generated_at IS NULL OR f.generated_at<=%s)",
                     (int(time.time()), int(time.time()) - 30 * 86400, int(time.time()) - TTL),
                 ).fetchall())
                 # Bound upstream work on small hosts.

@@ -19,6 +19,7 @@ import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Header, Request, Response, UploadFile
+from fastapi.responses import RedirectResponse
 
 from ..core.errors import AuthRequired, InvalidRequest, NotFound
 from ..models.schemas import (
@@ -241,6 +242,17 @@ async def profile_photo(
     if size not in PHOTO_SIZES:
         raise NotFound("Photo not found.")
     accounts = services.accounts
+    # A photo that lives on the image host is served from there.
+    hosted = await asyncio.to_thread(accounts.photos.hosted, user_id) if accounts is not None else {}
+    if hosted.get(size):
+        return RedirectResponse(
+            hosted[size],
+            status_code=302,
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
     found = await asyncio.to_thread(accounts.photos.read, user_id, size) if accounts is not None else None
     if found is None:
         raise NotFound("Photo not found.")
@@ -293,7 +305,7 @@ async def account_state(services: ServicesDep, user: UserDep, response: Response
 async def patch_account_state(services: ServicesDep, user: UserDep, body: DocumentPatch, response: Response) -> dict:
     from ..services.account_documents import AccountDocuments
     response.headers["Cache-Control"] = "private, no-store"
-    return await AccountDocuments(_need(services.db, "database"), services.mirror).patch(user.id, body.changes)
+    return await AccountDocuments(_need(services.db, "database")).patch(user.id, body.changes)
 
 
 @router.get("/me/feed")

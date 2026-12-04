@@ -24,7 +24,7 @@ router = APIRouter(dependencies=[Depends(require_origin_header)])
 
 
 def service(services):
-    return AdminService(services.db, services.accounts, services.mirror)
+    return AdminService(services.db, services.accounts)
 
 
 class BootstrapRequest(BaseModel):
@@ -80,25 +80,10 @@ async def audit_log(services: ServicesDep, admin: AdminDep, response: Response):
     return {"items": await service(services).audit()}
 
 
-@router.get("/admin/mirror")
-async def mirror_status(services: ServicesDep, admin: AdminDep, response: Response):
+@router.get("/admin/storage")
+async def storage_status(services: ServicesDep, admin: AdminDep, response: Response):
+    """What the database holds, and whether it is answering."""
     response.headers["Cache-Control"] = "private, no-store"
-    mirror = services.mirror
-    if mirror is None:
-        return {"enabled": False, "reason": "not_configured"}
-    out = mirror.status()
-    try:
-        out["schema_version"] = await asyncio.wait_for(mirror.version(), 5.0)
-    except Exception:
-        pass
-    return out
-
-
-@router.post("/admin/mirror/flush")
-async def mirror_flush(services: ServicesDep, admin: AdminDep, response: Response):
-    response.headers["Cache-Control"] = "private, no-store"
-    mirror = services.mirror
-    if mirror is None or not mirror.enabled:
-        raise NotFound()
-    cleared = await mirror.flush(limit=200)
-    return {"ok": True, "cleared": cleared, **mirror.status()}
+    if services.db is None:
+        return {"connected": False, "reason": "not_configured"}
+    return await services.db.storage_report()

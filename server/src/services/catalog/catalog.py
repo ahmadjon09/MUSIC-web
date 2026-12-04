@@ -108,15 +108,19 @@ def merge_source_page(
     *,
     primary_keys: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], int, int]:
-    """Interleave two already-ranked pages and report source rows consumed."""
+    """Two ranked pages, one list: the regional listing first, then the wider catalogue.
+
+    The primary source is the one this app is built around, so its rows lead the
+    page and the discovery rows fill the rest of it. A discovery row that is only
+    another upload of a recording the primary source already lists is dropped: the
+    canonical row stays.
+    """
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     primary_keys = (primary_keys or set()) | {_track_key(track) for track in primary}
     p_used = d_used = 0
     while len(out) < limit and (p_used < len(primary) or d_used < len(discovery)):
-        take_primary = p_used < len(primary) and (
-            d_used >= len(discovery) or len(out) % 3 == 2
-        )
+        take_primary = p_used < len(primary)
         if take_primary:
             track = primary[p_used]
             p_used += 1
@@ -426,8 +430,7 @@ class Catalog:
             ]
             primary_page = await self.publish_rows(rows[p_off : p_off + limit])
             discovery_page = await self.publish_discovery_tracks(d_items)
-            # Put discovery first and reserve roughly one third of each page for
-            # the regional listing without hiding the wider catalogue beneath it.
+            # The regional listing leads the page and the wider catalogue fills the rest.
             out, p_used, d_used = merge_source_page(
                 primary_page,
                 discovery_page,

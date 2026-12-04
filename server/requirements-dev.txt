@@ -1,4 +1,7 @@
 -r requirements.txt
+# A real PostgreSQL for the test suite: the schema, the transactions and the SQL
+# dialect are part of what is being tested, so the tests use the real thing.
+pgserver==0.1.4
 pytest==8.4.2
 pytest-asyncio==1.2.0
 ruff==0.14.4

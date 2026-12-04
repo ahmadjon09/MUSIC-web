@@ -11,8 +11,10 @@ const testing = Boolean(process.env.VITEST);
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env } as Record<string, string | undefined>;
-  // Which origin the BROWSER calls. Empty means "my own origin": /api/* is served by
-  // the Worker in production and proxied by this dev server locally.
+  // Which origin the BROWSER calls. Empty means "my own origin", which is the
+  // local dev server: it forwards /api to the API so the browser can talk to
+  // one origin while you work. A production build always names the API
+  // outright (see scripts/deployment.mjs).
   const { publicApi, internalApi } = deployment(env, false);
 
   const apiProxy = publicApi
@@ -46,41 +48,15 @@ export default defineConfig(({ mode }) => {
               registerType: 'prompt',
               injectRegister: false,
               manifest: false,
+              // The service worker is written by hand (src/sw.ts), so the cache
+              // rules live in one place with the rest of the app's code.
+              strategies: 'injectManifest',
+              srcDir: 'src',
+              filename: 'sw.ts',
               // The big install icons are fetched by the OS when installing, not needed offline.
               includeAssets: ['favicon.svg', 'default-artwork.svg', 'icons/icon-192.png', 'icons/maskable-192.png', 'apple-touch-icon.png'],
-              workbox: {
+              injectManifest: {
                 globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
-                navigateFallback: '/index.html',
-                // The API, the service worker itself and anything with a file extension are not pages.
-                navigateFallbackDenylist: [/^\/api\//, /^\/sw\.js$/, /\/[^/?]+\.[^/]+$/],
-                cleanupOutdatedCaches: true,
-                runtimeCaching: [
-                  {
-                    // Covers never change under the same address and cost the API a wake-up.
-                    urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/art/'),
-                    handler: 'StaleWhileRevalidate',
-                    options: {
-                      cacheName: 'auralis-art-v1',
-                      expiration: { maxEntries: 500, maxAgeSeconds: 30 * 24 * 3600 },
-                      cacheableResponse: { statuses: [200] },
-                    },
-                  },
-                  {
-                    // Public catalogue reads: show the last answer at once, refresh behind it.
-                    // Never account data, tickets or streams, and never a request that
-                    // carries the account token: those answers belong to one person.
-                    urlPattern: ({ url, request }) =>
-                      request.method === 'GET' &&
-                      !request.headers.has('x-auth-token') &&
-                      /^\/api\/v1\/(charts|genres|search|tracks|artists|playlists|uptime)(\/|$)/.test(url.pathname),
-                    handler: 'StaleWhileRevalidate',
-                    options: {
-                      cacheName: 'auralis-catalogue-v1',
-                      expiration: { maxEntries: 250, maxAgeSeconds: 24 * 3600 },
-                      cacheableResponse: { statuses: [200] },
-                    },
-                  },
-                ],
               },
             }),
           ]),

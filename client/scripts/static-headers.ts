@@ -25,7 +25,23 @@ export interface HeaderOptions {
   turnstile?: boolean;
 }
 
+import { IMAGE_HOST_ORIGIN } from '../src/lib/image-host';
+
 const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
+
+/**
+ * Where the pictures live.
+ *
+ * The API uploads every cover and profile photo to an image host and serves it
+ * from that host's CDN, so the browser loads pictures from there and the API
+ * is not woken for one. The host has to be in `img-src`, or every picture is
+ * blocked by the policy.
+ *
+ * The list comes from `src/lib/image-host`, which is the same one the app uses
+ * when it decides whether an address may be rendered: what the policy allows
+ * is exactly what the app shows.
+ */
+export { IMAGE_HOST_ORIGIN };
 
 export function contentSecurityPolicy(scriptHashes: string[], apiOrigin: string, turnstile = false): string {
   const api = apiOrigin ? ` ${apiOrigin}` : '';
@@ -36,7 +52,7 @@ export function contentSecurityPolicy(scriptHashes: string[], apiOrigin: string,
     // React sets styles through the CSSOM, which CSP allows; the inline <style>
     // is the first-paint splash.
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob:${api}`,
+    `img-src 'self' data: blob:${api} ${IMAGE_HOST_ORIGIN}`,
     `media-src 'self' blob:${api}`,
     `connect-src 'self'${api}`,
     "font-src 'self'",

@@ -10,7 +10,7 @@ os.environ.setdefault("SESSION_SECRET", "catalog-test-secret")
 os.environ.setdefault("LOG_JSON", "false")
 
 from src.core.config import Settings  # noqa: E402
-from src.core.db import Database  # noqa: E402
+from src.core.pg import Database  # noqa: E402
 from src.core.errors import NotFound, UpstreamError  # noqa: E402
 from src.services.catalog import catalog as catalog_module  # noqa: E402
 from src.services.catalog.catalog import (  # noqa: E402
@@ -32,10 +32,10 @@ from .fakes import FakeAudioStore, FakeDiscoveryClient, FakePrimary, dtrack, row
 SETTINGS = Settings(session_secret="catalog-test-secret", search_cache_ttl_seconds=60, related_cache_ttl_seconds=60)
 
 
-def make_catalog(primary: FakePrimary | None = None, discovery: FakeDiscoveryClient | None = None) -> tuple[Catalog, FakePrimary, FakeDiscoveryClient, TrackDirectory]:
+def make_catalog(db: Database, primary: FakePrimary | None = None, discovery: FakeDiscoveryClient | None = None) -> tuple[Catalog, FakePrimary, FakeDiscoveryClient, TrackDirectory]:
     primary = primary if primary is not None else FakePrimary()
     discovery = discovery or FakeDiscoveryClient()
-    directory = TrackDirectory(Database(":memory:"))
+    directory = TrackDirectory(db)
     catalog = Catalog(SETTINGS, discovery=discovery, primary=primary, directory=directory)  # type: ignore[arg-type]
     return catalog, primary, discovery, directory
 
@@ -48,8 +48,8 @@ def ids(items: list[dict]) -> list[str]:
 # search: merge, dedupe, order
 # --------------------------------------------------------------------------- #
 class TestSearchMerge:
-    async def test_search_blends_discovery_on_page_one_and_deduplicates(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_search_blends_discovery_on_page_one_and_deduplicates(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.set("rayhon", [row("Rayhon", "Sevgi", 1), row("Rayhon", "Another", 2)])
         discovery.search_data["rayhon"] = [
             dtrack("9001", "RAYHON", "Sevgi (Official Video)"),  # same recording as primary row 1
@@ -64,8 +64,8 @@ class TestSearchMerge:
         assert len(set(ids(items))) == len(items)
         assert cursor is None and total >= 4
 
-    async def test_published_tracks_never_carry_source_addresses(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_published_tracks_never_carry_source_addresses(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.set("q", [row("A", "One", 1)])
         discovery.search_data["q"] = [dtrack("9001", "B", "Two")]
         items, _c, _t = await catalog.search_tracks("q", limit=10)
@@ -76,8 +76,8 @@ class TestSearchMerge:
         assert all(t["permalink_url"] == "" and t["waveform_url"] is None for t in items)
         assert all(t["artist"]["avatar_url"].startswith("/api/v1/art/") for t in items)
 
-    async def test_cursor_walks_both_sources_without_repeats(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_cursor_walks_both_sources_without_repeats(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.set("many", [row(f"Artist {i}", f"Song {i}", i) for i in range(23)])
         discovery.search_data["many"] = [dtrack(str(7000 + i), f"Other {i}", f"Tune {i}") for i in range(31)]
         seen: list[str] = []
@@ -90,8 +90,8 @@ class TestSearchMerge:
         assert cursor is None
         assert len(seen) == len(set(seen)) == 23 + 31
 
-    async def test_duplicate_discovery_upload_does_not_preempt_a_later_primary_page(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_duplicate_discovery_upload_does_not_preempt_a_later_primary_page(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.set("mix", [row("Local", f"Song {i}", i) for i in range(12)])
         discovery.search_data["mix"] = [
             dtrack("9300", "Local", "Song 8"),
@@ -121,8 +121,8 @@ class TestSearchMerge:
 # genres
 # --------------------------------------------------------------------------- #
 class TestGenreMerge:
-    async def test_non_uzbek_genres_do_not_get_unfiltered_regional_search_results(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_non_uzbek_genres_do_not_get_unfiltered_regional_search_results(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.set("pop music", [row("Local singer", "Local pop", 1)])
         discovery.search_data["pop music"] = [dtrack("9101", "Global artist", "Pop song")]
 
@@ -131,8 +131,8 @@ class TestGenreMerge:
         assert ids(items) == ["9101"]
         assert primary.searches == []
 
-    async def test_uzbek_genre_pages_blend_both_sources_and_keep_paging(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_uzbek_genre_pages_blend_both_sources_and_keep_paging(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.set("uzbek music", [row("Local singer", f"Local {i}", i) for i in range(12)])
         discovery.search_data["uzbek music"] = [dtrack(str(9200 + i), f"Global {i}", f"Song {i}") for i in range(13)]
         cursor = None
@@ -153,8 +153,8 @@ class TestGenreMerge:
 # primary artists
 # --------------------------------------------------------------------------- #
 class TestPrimaryArtists:
-    async def test_artist_page_keeps_only_that_artist_and_repairs_missing_card_labels(self) -> None:
-        catalog, primary, _discovery, directory = make_catalog()
+    async def test_artist_page_keeps_only_that_artist_and_repairs_missing_card_labels(self, db) -> None:
+        catalog, primary, _discovery, directory = make_catalog(db)
         first = row("Xamdam Sobirov", "Peshta", 1)
         artist_id = primary_ids(first)[1]
         page_path = "/artist/xamdam-sobirov"
@@ -172,8 +172,8 @@ class TestPrimaryArtists:
         assert [track["title"] for track in tracks] == ["Raqse", "Unrelated"]
         assert {track["artist"]["username"] for track in tracks} == {"Xamdam Sobirov"}
 
-    async def test_artist_search_fallback_does_not_leak_other_performers(self) -> None:
-        catalog, primary, _discovery, directory = make_catalog()
+    async def test_artist_search_fallback_does_not_leak_other_performers(self, db) -> None:
+        catalog, primary, _discovery, directory = make_catalog(db)
         own = row("Xamdam Sobirov", "Peshta", 1)
         artist_id = primary_ids(own)[1]
         await directory.put(artists=[DirArtist(
@@ -191,24 +191,24 @@ class TestPrimaryArtists:
 # --------------------------------------------------------------------------- #
 class TestSilentFallback:
     @pytest.mark.parametrize("error", [SourceUnavailable("down"), UpstreamError("x"), TimeoutError()])
-    async def test_search_falls_back_to_discovery_when_the_primary_fails(self, error: Exception) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_search_falls_back_to_discovery_when_the_primary_fails(self, error: Exception, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.error = error
         discovery.search_data["q"] = [dtrack("9001", "B", "Two"), dtrack("9002", "C", "Three")]
         items, _c, _t = await catalog.search_tracks("q", limit=10)
         assert ids(items) == ["9001", "9002"]
 
-    async def test_a_slow_primary_does_not_hold_the_page_hostage(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_a_slow_primary_does_not_hold_the_page_hostage(self, monkeypatch: pytest.MonkeyPatch, db) -> None:
         monkeypatch.setattr(catalog_module, "PRIMARY_BUDGET", 0.05)
-        catalog, primary, discovery, _ = make_catalog()
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.delay = 0.5
         primary.set("q", [row("A", "Slow", 1)])
         discovery.search_data["q"] = [dtrack("9001", "B", "Fast")]
         items, _c, _t = await catalog.search_tracks("q", limit=10)
         assert ids(items) == ["9001"]
 
-    async def test_every_source_down_is_an_empty_page_not_an_error(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_every_source_down_is_an_empty_page_not_an_error(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.error = SourceUnavailable("down")
         discovery.error = UpstreamError("down")
         assert await catalog.search_tracks("q", limit=10) == ([], None, 0)
@@ -217,15 +217,15 @@ class TestSilentFallback:
         items, cursor = await catalog.chart(limit=10)
         assert items == [] and cursor is None
 
-    async def test_charts_fall_back_to_the_primary_source(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_charts_fall_back_to_the_primary_source(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         discovery.error = UpstreamError("down")
         primary.set("top hits", [row("Hit", "Parade", n) for n in range(5)])
         items, _cursor = await catalog.chart(limit=10)
         assert len(items) == 5 and all(is_primary_track(t["id"]) for t in items)
 
-    async def test_unknown_track_is_a_clean_not_found(self) -> None:
-        catalog, *_ = make_catalog()
+    async def test_unknown_track_is_a_clean_not_found(self, db) -> None:
+        catalog, *_ = make_catalog(db)
         with pytest.raises(NotFound):
             await catalog.get_track("p0123456789abcdef")
 
@@ -233,8 +233,8 @@ class TestSilentFallback:
 # --------------------------------------------------------------------------- #
 # depth: related and playlists
 # --------------------------------------------------------------------------- #
-def seeded_related() -> tuple[Catalog, FakePrimary, FakeDiscoveryClient]:
-    catalog, primary, discovery, _ = make_catalog()
+def seeded_related(db) -> tuple[Catalog, FakePrimary, FakeDiscoveryClient]:
+    catalog, primary, discovery, _ = make_catalog(db)
     discovery.tracks["100"] = dtrack("100", "Seed Artist", "Seed Song", artist_id="55")
     discovery.related_data["100"] = [dtrack(str(2000 + i), f"Rel {i % 17}", f"Rel Song {i}") for i in range(150)]
     discovery.artist_data["55"] = [dtrack(str(3000 + i), "Seed Artist", f"Own Song {i}", artist_id="55") for i in range(30)]
@@ -244,8 +244,8 @@ def seeded_related() -> tuple[Catalog, FakePrimary, FakeDiscoveryClient]:
 
 
 class TestRelatedDepth:
-    async def test_related_is_deep_and_pageable_until_the_pool_is_spent(self) -> None:
-        catalog, *_ = seeded_related()
+    async def test_related_is_deep_and_pageable_until_the_pool_is_spent(self, db) -> None:
+        catalog, *_ = seeded_related(db)
         collected: list[dict] = []
         cursor: str | None = None
         pages = 0
@@ -261,8 +261,8 @@ class TestRelatedDepth:
         assert "100" not in ids(collected)  # never suggests the seed itself
         assert all(t["playable"] for t in collected)
 
-    async def test_related_mixes_sources_and_keeps_artists_varied(self) -> None:
-        catalog, *_ = seeded_related()
+    async def test_related_mixes_sources_and_keeps_artists_varied(self, db) -> None:
+        catalog, *_ = seeded_related(db)
         items, _cursor = await catalog.related("100", limit=50)
         assert any(is_primary_track(t["id"]) for t in items)
         assert any(not is_primary_track(t["id"]) for t in items)
@@ -272,14 +272,14 @@ class TestRelatedDepth:
             run = run + 1 if same else 1
             assert run <= 3
 
-    async def test_related_survives_one_source_failing(self) -> None:
-        catalog, primary, _discovery = seeded_related()
+    async def test_related_survives_one_source_failing(self, db) -> None:
+        catalog, primary, _discovery = seeded_related(db)
         primary.error = SourceUnavailable("down")
         items, _cursor = await catalog.related("100", limit=30)
         assert len(items) == 30
 
-    async def test_related_for_a_primary_track_bridges_to_discovery(self) -> None:
-        catalog, primary, discovery, directory = make_catalog()
+    async def test_related_for_a_primary_track_bridges_to_discovery(self, db) -> None:
+        catalog, primary, discovery, directory = make_catalog(db)
         primary.set("seed artist seed song", [row("Seed Artist", "Seed Song", 1)])
         discovery.search_data["seed artist seed song"] = [dtrack("100", "Seed Artist", "Seed Song")]
         discovery.related_data["100"] = [dtrack(str(2000 + i), f"Rel {i}", f"Rel Song {i}") for i in range(40)]
@@ -289,8 +289,8 @@ class TestRelatedDepth:
         assert len(items) == 30 and cursor is not None
         assert primary_id not in ids(items)
 
-    async def test_playlist_related_never_repeats_playlist_members(self) -> None:
-        catalog, _primary, discovery = seeded_related()
+    async def test_playlist_related_never_repeats_playlist_members(self, db) -> None:
+        catalog, _primary, discovery = seeded_related(db)
         discovery.tracks["101"] = dtrack("101", "Second Artist", "Second Song", artist_id="56")
         discovery.related_data["101"] = [dtrack(str(5000 + i), f"Other {i}", f"Other Song {i}") for i in range(60)]
         discovery.playlists["77"] = {
@@ -320,8 +320,8 @@ class TestRelatedDepth:
                 break
         return collected
 
-    async def test_a_thin_pool_is_topped_up_from_the_genre_and_then_the_chart(self) -> None:
-        catalog, _primary, discovery, _ = make_catalog()
+    async def test_a_thin_pool_is_topped_up_from_the_genre_and_then_the_chart(self, db) -> None:
+        catalog, _primary, discovery, _ = make_catalog(db)
         discovery.tracks["100"] = dtrack("100", "Seed Artist", "Seed Song", genre="Electronic")
         discovery.related_data["100"] = [dtrack(str(2000 + i), f"Rel {i}", f"Rel Song {i}") for i in range(5)]
         discovery.search_data["electronic music"] = [dtrack(str(3000 + i), f"Gen {i}", f"Genre Song {i}") for i in range(20)]
@@ -337,10 +337,10 @@ class TestRelatedDepth:
         assert max(where("2")) < min(where("3")) and max(where("3")) < min(where("4"))
         assert len(where("3")) == 20  # the whole genre page was taken before the chart was touched
 
-    async def test_a_primary_track_with_no_twin_in_discovery_still_gets_a_deep_list(self) -> None:
+    async def test_a_primary_track_with_no_twin_in_discovery_still_gets_a_deep_list(self, db) -> None:
         # What the demo exposed: an artist with six songs and no counterpart elsewhere used to
         # have a "related" list of six, and the page had nothing to load as you scrolled.
-        catalog, primary, discovery, _ = make_catalog()
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.set("seed artist", [row("Seed Artist", f"Own Song {i}", i) for i in range(6)])
         discovery.chart = [dtrack(str(4000 + i), f"Chart {i}", f"Chart Song {i}") for i in range(80)]
         listed, _c, _t = await catalog.search_tracks("seed artist", limit=10)
@@ -357,14 +357,14 @@ class TestRelatedDepth:
             assert run <= 3
         assert len(set(ids(pool))) == len(pool)
 
-    async def test_a_deep_pool_is_not_padded_and_costs_no_extra_calls(self) -> None:
-        catalog, _primary, discovery = seeded_related()
+    async def test_a_deep_pool_is_not_padded_and_costs_no_extra_calls(self, db) -> None:
+        catalog, _primary, discovery = seeded_related(db)
         pool = await self._everything(catalog, "100")
         assert len(pool) >= 150
         assert not any(kind == "chart" for kind, _args in discovery.calls)
 
-    async def test_a_top_up_that_fails_leaves_the_real_list_as_it_was(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_a_top_up_that_fails_leaves_the_real_list_as_it_was(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.set("seed artist", [row("Seed Artist", f"Own Song {i}", i) for i in range(6)])
         listed, _c, _t = await catalog.search_tracks("seed artist", limit=10)
         seed = next(t for t in listed if is_primary_track(t["id"]))
@@ -372,8 +372,8 @@ class TestRelatedDepth:
         pool = await self._everything(catalog, seed["id"])
         assert len(pool) == 5 and all(is_primary_track(t["id"]) for t in pool)
 
-    async def test_playlist_related_is_topped_up_too(self) -> None:
-        catalog, _primary, discovery, _ = make_catalog()
+    async def test_playlist_related_is_topped_up_too(self, db) -> None:
+        catalog, _primary, discovery, _ = make_catalog(db)
         discovery.tracks["101"] = dtrack("101", "Second Artist", "Second Song", artist_id="56", genre="Jazz")
         discovery.related_data["101"] = [dtrack(str(5000 + i), f"Other {i}", f"Other Song {i}") for i in range(3)]
         discovery.search_data["jazz"] = [dtrack(str(6000 + i), f"Jazz {i}", f"Jazz Song {i}") for i in range(15)]
@@ -396,8 +396,8 @@ class TestRelatedDepth:
         assert found[:3] and all(i.startswith("5") for i in found[:3])  # the playlist's own neighbours lead
         assert min(found.index(i) for i in found if i.startswith("6")) < min(found.index(i) for i in found if i.startswith("7"))
 
-    async def test_playlist_cover_goes_through_our_proxy(self) -> None:
-        catalog, _primary, discovery, _ = make_catalog()
+    async def test_playlist_cover_goes_through_our_proxy(self, db) -> None:
+        catalog, _primary, discovery, _ = make_catalog(db)
         discovery.tracks["100"] = dtrack("100", "A", "B")
         discovery.playlists["77"] = {
             "id": "77", "title": "Mine", "artist": {"id": "9", "username": "C", "permalink": "c", "avatar_url": "https://img.example.test/u.jpg", "verified": False},
@@ -439,8 +439,8 @@ class TestRelatedDepth:
 # recognition: the primary match plus at least five more
 # --------------------------------------------------------------------------- #
 class TestRecognitionMatches:
-    async def test_primary_match_plus_at_least_five_relevant_results(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_primary_match_plus_at_least_five_relevant_results(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.set("rayhon sevgi", [row("Rayhon", "Sevgi", 1)])
         primary.set("rayhon", [row("Rayhon", f"Other {i}", 10 + i) for i in range(8)])
         discovery.search_data["rayhon sevgi"] = [dtrack("9001", "Rayhon", "Sevgi (Live)", likes=500)]
@@ -450,8 +450,8 @@ class TestRecognitionMatches:
         assert top["id"] not in ids(rest)
         assert len(set(ids(rest))) == len(rest)
 
-    async def test_sparse_sources_still_fill_the_list_from_related_and_charts(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_sparse_sources_still_fill_the_list_from_related_and_charts(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.error = SourceUnavailable("down")
         discovery.search_data["x song"] = [dtrack("9001", "X", "Song")]
         discovery.related_data["9001"] = [dtrack(str(2000 + i), f"R{i}", f"Related {i}") for i in range(3)]
@@ -461,8 +461,8 @@ class TestRecognitionMatches:
         assert top is not None and top["id"] == "9001"
         assert len(rest) >= 5
 
-    async def test_nothing_found_is_not_an_error(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_nothing_found_is_not_an_error(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.error = SourceUnavailable("down")
         discovery.error = UpstreamError("down")
         assert await catalog.recognition_matches("Nobody", "Nothing") == (None, [])
@@ -477,15 +477,15 @@ class TestEnsureAudio:
         items, _c, _t = await catalog.search_tracks("a b", limit=5)
         return items[0]["id"]
 
-    async def test_primary_tracks_download_directly(self) -> None:
-        catalog, primary, _discovery, _ = make_catalog()
+    async def test_primary_tracks_download_directly(self, db) -> None:
+        catalog, primary, _discovery, _ = make_catalog(db)
         audio = FakeAudioStore()
         track_id = await self._primary_track(catalog, primary)
         await catalog.ensure_audio(audio, track_id)  # type: ignore[arg-type]
         assert audio.direct == [track_id] and audio.hls == []
 
-    async def test_expired_audio_address_is_refreshed_once(self) -> None:
-        catalog, primary, _discovery, _ = make_catalog()
+    async def test_expired_audio_address_is_refreshed_once(self, db) -> None:
+        catalog, primary, _discovery, _ = make_catalog(db)
         audio = FakeAudioStore()
         track_id = await self._primary_track(catalog, primary)
         primary.refreshed = "https://media.example.test/fresh.mp3"
@@ -504,8 +504,8 @@ class TestEnsureAudio:
         stored = await catalog.directory.track(track_id)
         assert stored is not None and stored.ref["mp3"].endswith("fresh.mp3")
 
-    async def test_dead_primary_audio_silently_switches_to_the_alternate_source(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_dead_primary_audio_silently_switches_to_the_alternate_source(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         audio = FakeAudioStore()
         track_id = await self._primary_track(catalog, primary)
         audio.fail_direct.add(track_id)
@@ -513,26 +513,26 @@ class TestEnsureAudio:
         await catalog.ensure_audio(audio, track_id)  # type: ignore[arg-type]
         assert audio.hls and audio.hls[0][0] == track_id  # cached under the track's own id
 
-    async def test_no_route_left_is_a_clean_upstream_error(self) -> None:
-        catalog, primary, _discovery, _ = make_catalog()
+    async def test_no_route_left_is_a_clean_upstream_error(self, db) -> None:
+        catalog, primary, _discovery, _ = make_catalog(db)
         audio = FakeAudioStore()
         track_id = await self._primary_track(catalog, primary)
         audio.fail_direct.add(track_id)
         with pytest.raises(UpstreamError):
             await catalog.ensure_audio(audio, track_id)  # type: ignore[arg-type]
 
-    async def test_discovery_tracks_use_the_remux_route(self) -> None:
-        catalog, _primary, discovery, _ = make_catalog()
+    async def test_discovery_tracks_use_the_remux_route(self, db) -> None:
+        catalog, _primary, discovery, _ = make_catalog(db)
         audio = FakeAudioStore()
         discovery.tracks["9001"] = dtrack("9001", "A", "B")
         await catalog.ensure_audio(audio, "9001")  # type: ignore[arg-type]
         assert audio.hls[0][0] == "9001" and audio.direct == []
 
-    async def test_primary_failure_records_source_header_and_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
+    async def test_primary_failure_records_source_header_and_logs_warning(self, caplog: pytest.LogCaptureFixture, db) -> None:
         import logging
         from src.services.catalog.fetcher import SourceBlocked
 
-        catalog, primary, discovery, _ = make_catalog()
+        catalog, primary, discovery, _ = make_catalog(db)
         blocked = SourceBlocked("blocked")
         blocked.code = "geo_blocked"
         primary.error = blocked
@@ -544,8 +544,8 @@ class TestEnsureAudio:
         assert catalog.source_header() == "primary=geo_blocked;discovery=ok"
         assert any("primary catalogue unavailable" in rec.message for rec in caplog.records)
 
-    async def test_chart_blends_primary_home_listing_with_discovery(self) -> None:
-        catalog, primary, discovery, _ = make_catalog()
+    async def test_chart_blends_primary_home_listing_with_discovery(self, db) -> None:
+        catalog, primary, discovery, _ = make_catalog(db)
         primary.pages["/"] = [row("Rayhon", "Sevgi", 1), row("Lola", "Yomg'ir", 2)]
         discovery.chart = [dtrack("9001", "D1", "Track 1"), dtrack("9002", "D2", "Track 2")]
         items, _cursor = await catalog.chart(limit=10)

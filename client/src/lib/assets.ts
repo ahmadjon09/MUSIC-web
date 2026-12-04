@@ -8,8 +8,12 @@
  * another origin (`PUBLIC_API_BASE`), the same path would hit this site instead
  * and 404, so the API origin has to go in front.
  *
- * `absolutizeAssets` does that once, where a response is parsed, instead of every
- * component remembering to. With no API origin configured it does nothing at all.
+ * A picture that lives on the image host already carries its own absolute
+ * address, and is left exactly as it is: nothing rewrites it.
+ *
+ * `absolutizeAssets` does the rewriting once, where a response is parsed, instead
+ * of every component remembering to. With no API origin configured it does
+ * nothing at all.
  */
 
 const CONFIGURED_BASE = __API_BASE__.replace(/\/$/, '');

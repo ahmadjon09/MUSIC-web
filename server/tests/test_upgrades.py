@@ -10,7 +10,7 @@ from PIL import Image
 
 from src.api.routes_seo import render_card
 from src.core.config import Settings
-from src.core.db import Database
+from src.core.pg import Database
 from src.core.errors import InvalidRequest
 from src.services.account_documents import AccountDocuments
 from src.services.accounts import AccountService
@@ -23,8 +23,7 @@ async def account(db):
     return (await AccountService(db, Settings(session_secret="test")).register("new@example.com", "correct horse battery"))[0]
 
 
-async def test_documents_conflicts_tombstones_and_isolation():
-    db = Database(":memory:")
+async def test_documents_conflicts_tombstones_and_isolation(db):
     user = await account(db)
     service = AccountDocuments(db)
     first = await service.patch(user.id, {"playlist:pl_one": {"value": {"name": "One"}, "revision": 0}})
@@ -40,23 +39,19 @@ async def test_documents_conflicts_tombstones_and_isolation():
         await service.patch(user.id, {"invalid": {"value": True}})
     await AccountService(db, Settings(session_secret="test")).delete_account(user.id, "correct horse battery")
     assert await service.read(user.id) == {}
-    db.close()
 
 
-async def test_registration_consent_is_atomic():
-    db = Database(":memory:")
+async def test_registration_consent_is_atomic(db):
     service = AccountService(db, Settings(session_secret="test"))
     with pytest.raises(InvalidRequest):
         await service.register("name@example.com", "correct horse battery", display_name="New Name", terms_accepted=False)
     assert db.read_sync(lambda c: c.execute("SELECT COUNT(*) FROM users").fetchone()[0]) == 0
     user, _, _ = await service.register("name@example.com", "correct horse battery", display_name="New Name", terms_accepted=True)
     assert user.display_name == "New Name"
-    assert db.read_sync(lambda c: c.execute("SELECT version FROM account_consent WHERE user_id=?", (user.id,)).fetchone()[0]) == "2026-11"
-    db.close()
+    assert db.read_sync(lambda c: c.execute("SELECT version FROM account_consent WHERE user_id=%s", (user.id,)).fetchone()[0]) == "2026-11"
 
 
-async def test_status_uses_only_actual_measurements_and_records_starts():
-    db = Database(":memory:")
+async def test_status_uses_only_actual_measurements_and_records_starts(db):
     store = StatusStore(db, Settings(session_secret="test"))
     await store.bootstrap()
     before = await store.snapshot()
@@ -69,10 +64,10 @@ async def test_status_uses_only_actual_measurements_and_records_starts():
     assert live["components"][0]["uptime_90d"] == 100
     assert live["components"][0]["days"][-1]["ms"] == 42
     await store.bootstrap()
-    count = db.read_sync(lambda c: c.execute("SELECT COUNT(*) FROM status_daily WHERE synthetic=1").fetchone()[0])
-    assert count == 0
+    # Only measurements are stored: no row says a day was fine when nothing was checked.
+    count = db.read_sync(lambda c: c.execute("SELECT COUNT(*) FROM status_daily").fetchone()[0])
+    assert count == 1
     assert len((await store.snapshot())["restarts"]) == 2
-    db.close()
 
 
 class Recommendations:
@@ -83,8 +78,7 @@ class Recommendations:
         return [{"id": str(self.calls)}], None
 
 
-async def test_feeds_singleflight_persist_and_refresh_after_12_hours():
-    db = Database(":memory:")
+async def test_feeds_singleflight_persist_and_refresh_after_12_hours(db):
     user = await account(db)
     recommendations = Recommendations()
     worker = FeedWorker(db, recommendations)
@@ -93,13 +87,12 @@ async def test_feeds_singleflight_persist_and_refresh_after_12_hours():
     assert (await FeedWorker(db, recommendations).get(user.id)) == a
     await worker.get(user.id, refresh=True)
     assert recommendations.calls == 2
-    await db.write(lambda c: c.execute("UPDATE recommendation_feed SET generated_at=?", (int(time.time()) - TTL - 1,)))
+    await db.write(lambda c: c.execute("UPDATE recommendation_feed SET generated_at=%s", (int(time.time()) - TTL - 1,)))
     stale = await worker.get(user.id)
     assert stale["items"][0]["id"] == "2"
     await asyncio.gather(*list(worker.pending.values()))
     assert recommendations.calls == 3
     await worker.stop()
-    db.close()
 
 
 def test_uzbek_apostrophes_and_cyrillic():

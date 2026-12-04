@@ -1,0 +1,12 @@
+# The Rust toolchain ships without the bundled linker, so the system one is
+# used. `link-self-contained=no` stops rustc from looking for the linker it
+# no longer has, and the last flag tells gcc to use the system linker rather
+# than the `lld` the default target spec asks for.
+[build]
+rustflags = ["-C", "link-self-contained=no", "-C", "linker=cc", "-C", "link-arg=-fuse-ld=bfd"]
+
+# The crate registry is not reachable from every build host, and this crate has
+# no dependencies anyway. Building offline keeps a build from hanging on a
+# network that is not there.
+[net]
+offline = true

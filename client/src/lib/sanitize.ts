@@ -1,13 +1,16 @@
 /**
  * Keeps foreign addresses out of anything the browser renders.
  *
- * Everything the API publishes is a path on the API itself. Data saved by earlier
- * versions of the app (a library, a queue, a cached track page) can still carry
- * absolute image addresses of the places covers used to be fetched from. Rendering
- * one would contact a third-party host, which the Content-Security-Policy refuses
- * anyway, and would put that host's name in the page. They are dropped here instead,
- * and the cover falls back to the generated one.
+ * Everything the API publishes is either a path on the API itself or an address
+ * on the image host, which serves the pictures the API uploaded there. Data
+ * saved by earlier versions of the app (a library, a queue, a cached track page)
+ * can still carry absolute image addresses of the places covers used to be
+ * fetched from. Rendering one would contact a third-party host, which the
+ * Content-Security-Policy refuses anyway, and would put that host's name in the
+ * page. They are dropped here instead, and the cover falls back to the generated
+ * one.
  */
+import { isImageHostUrl } from './image-host';
 import type { Artwork, Track } from './types';
 
 const isForeign = (value: unknown): boolean => typeof value === 'string' && /^(?:https?:)?\/\//i.test(value);
@@ -16,6 +19,8 @@ const isForeign = (value: unknown): boolean => typeof value === 'string' && /^(?
 export function ownImage(value: string | null | undefined): string | null {
   if (!value) return null;
   if (isForeign(value)) {
+    // A picture the API put on the image host keeps its own address.
+    if (isImageHostUrl(value)) return value;
     try {
       const url = new URL(value, typeof location === 'undefined' ? undefined : location.href);
       const allowed = [__API_BASE__, typeof location === 'undefined' ? '' : location.origin].filter(Boolean);

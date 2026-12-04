@@ -225,7 +225,7 @@ class TestPhotoOverHttp:
         second = upload(stack, token, png(300, 300, (200, 10, 10))).json()
         assert first["avatar_url"] != second["avatar_url"]  # a new version, so a new address
         sizes = os.listdir(os.path.join(stack.services.accounts.photos.root, second["id"]))
-        assert sorted(sizes) == ["digest", "lg.jpg", "md.jpg", "sm.jpg"]
+        assert sorted(sizes) == ["digest", "hosted", "lg.jpg", "md.jpg", "sm.jpg"]
 
     def test_deleting_the_account_leaves_no_photo_behind(self, stack: Stack) -> None:
         registered = stack.register()
@@ -319,7 +319,7 @@ class TestPhotoStore:
         store.save(user_id, second, digest_two)
         assert store.digest(user_id) == digest_two
         assert store.read(user_id, "lg")[0] == second["lg"]
-        assert sorted(os.listdir(os.path.join(str(tmp_path), user_id))) == ["digest", "lg.jpg", "md.jpg", "sm.jpg"]
+        assert sorted(os.listdir(os.path.join(str(tmp_path), user_id))) == ["digest", "hosted", "lg.jpg", "md.jpg", "sm.jpg"]
 
     def test_the_address_is_versioned_by_the_digest(self) -> None:
         assert photo_url("abc12345", None) is None

@@ -13,7 +13,7 @@ os.environ.setdefault("SESSION_SECRET", "status-test-secret")
 os.environ.setdefault("LOG_JSON", "false")
 
 from src.core.config import Settings  # noqa: E402
-from src.core.db import Database  # noqa: E402
+from src.core.pg import Database  # noqa: E402
 from src.services import status_store  # noqa: E402
 from src.services.status_store import (  # noqa: E402
     COMPONENTS,
@@ -39,9 +39,8 @@ class Clock:
         return self.now
 
 
-def make_store(clock: Clock | None = None, retention: int = 90) -> tuple[StatusStore, Clock, Database]:
+def make_store(db: Database, clock: Clock | None = None, retention: int = 90) -> tuple[StatusStore, Clock, Database]:
     clock = clock or Clock()
-    db = Database(":memory:")
     settings = Settings(session_secret="x", status_retention_days=retention)
     return StatusStore(db, settings, clock=clock), clock, db
 
@@ -81,8 +80,8 @@ class TestJudgement:
 
 
 class TestSnapshot:
-    async def test_empty_store_says_collecting_data_without_inventing_numbers(self) -> None:
-        store, _clock, _db = make_store()
+    async def test_empty_store_says_collecting_data_without_inventing_numbers(self, db) -> None:
+        store, _clock, _db = make_store(db)
         snap = await store.snapshot()
         assert snap["retention_days"] == 90
         assert snap["overall"] == {"state": "unknown", "message": "Collecting data", "uptime_90d": None}
@@ -92,8 +91,8 @@ class TestSnapshot:
             assert all(cell["s"] == "none" and cell["u"] is None for cell in comp["days"])
             assert comp["uptime_90d"] is None and comp["state"] == "unknown"
 
-    async def test_ninety_daily_cells_ending_today_with_real_numbers(self) -> None:
-        store, clock, _db = make_store()
+    async def test_ninety_daily_cells_ending_today_with_real_numbers(self, db) -> None:
+        store, clock, _db = make_store(db)
         for day in range(0, 10):
             clock.now = T0 - (9 - day) * DAY
             for i in range(20):
@@ -125,8 +124,8 @@ class TestSnapshot:
         assert api["latency_p50_ms"] is not None and api["latency_p95_ms"] >= api["latency_p50_ms"]
         assert api["endpoint"] == "/api/v1/healthz"
 
-    async def test_overall_state_is_the_worst_current_component(self) -> None:
-        store, clock, _db = make_store()
+    async def test_overall_state_is_the_worst_current_component(self, db) -> None:
+        store, clock, _db = make_store(db)
         await store.record("api", OK, 30, at=clock.now - 10)
         await store.record("search", DEGRADED, 900, "fallback", at=clock.now - 10)
         snap = await store.snapshot()
@@ -135,22 +134,22 @@ class TestSnapshot:
         await store.record("accounts", DOWN, 0, "x", at=clock.now - 5)
         assert (await store.snapshot())["overall"]["message"] == "Some systems are unavailable"
 
-    async def test_a_component_that_stopped_reporting_is_unknown_not_green(self) -> None:
-        store, clock, _db = make_store()
+    async def test_a_component_that_stopped_reporting_is_unknown_not_green(self, db) -> None:
+        store, clock, _db = make_store(db)
         await store.record("api", OK, 30, at=clock.now - 3600)
         api = component(await store.snapshot(), "api")
         assert api["state"] == "unknown"
 
-    async def test_payload_is_safe_to_publish(self) -> None:
-        store, clock, _db = make_store()
+    async def test_payload_is_safe_to_publish(self, db) -> None:
+        store, clock, _db = make_store(db)
         await store.record("search", DOWN, 0, "layout_drift_secret_code", at=clock.now - 5)
         blob = repr(await store.snapshot())
         assert "layout_drift_secret_code" not in blob  # probe codes stay in the database
         for leak in ("http://", "https://", ".example", "mp3"):
             assert leak not in blob
 
-    async def test_hour_buckets_cover_the_last_24_hours(self) -> None:
-        store, clock, _db = make_store()
+    async def test_hour_buckets_cover_the_last_24_hours(self, db) -> None:
+        store, clock, _db = make_store(db)
         await store.record("api", OK, 100, at=clock.now - 60)
         await store.record("api", DOWN, 0, "x", at=clock.now - 2 * 3600)
         series = component(await store.snapshot(), "api")["latency_24h"]
@@ -160,8 +159,8 @@ class TestSnapshot:
 
 
 class TestIncidents:
-    async def test_incident_opens_after_about_three_minutes_and_closes_on_recovery(self) -> None:
-        store, clock, _db = make_store()
+    async def test_incident_opens_after_about_three_minutes_and_closes_on_recovery(self, db) -> None:
+        store, clock, _db = make_store(db)
         interval = 60  # api
         for i in range(2):
             await store.record("api", DOWN, 0, "x", at=T0 + i * interval)
@@ -179,16 +178,16 @@ class TestIncidents:
         clock.now = T0 + 4 * interval
         assert (await store.snapshot())["incidents"][0]["resolved_at"] == T0 + 4 * interval
 
-    async def test_slow_service_is_a_minor_incident(self) -> None:
-        store, clock, _db = make_store()
+    async def test_slow_service_is_a_minor_incident(self, db) -> None:
+        store, clock, _db = make_store(db)
         for i in range(3):
             await store.record("accounts", DEGRADED, 900, "slow", at=T0 + i * 60)
         clock.now = T0 + 120
         incident = (await store.snapshot())["incidents"][0]
         assert incident["severity"] == "minor" and "slowly" in incident["title"]
 
-    async def test_open_incident_survives_a_restart(self) -> None:
-        store, clock, db = make_store()
+    async def test_open_incident_survives_a_restart(self, db) -> None:
+        store, clock, db = make_store(db)
         for i in range(3):
             await store.record("api", DOWN, 0, "x", at=T0 + i * 60)
         reborn = StatusStore(db, Settings(session_secret="x"), clock=clock)
@@ -200,8 +199,8 @@ class TestIncidents:
 
 
 class TestRestartGaps:
-    async def test_a_short_gap_is_booked_as_downtime(self) -> None:
-        store, clock, _db = make_store()
+    async def test_a_short_gap_is_booked_as_downtime(self, db) -> None:
+        store, clock, _db = make_store(db)
         await store.record("api", OK, 30, at=T0)
         clock.now = T0 + 300  # five minutes of silence: a deploy or a crash
         booked = await store.book_gap(["api"])
@@ -209,21 +208,21 @@ class TestRestartGaps:
         day = component(await store.snapshot(), "api")["days"][-1]
         assert day["u"] < 100
 
-    async def test_a_long_gap_is_monitor_offline_not_an_outage(self) -> None:
-        store, clock, _db = make_store()
+    async def test_a_long_gap_is_monitor_offline_not_an_outage(self, db) -> None:
+        store, clock, _db = make_store(db)
         await store.record("api", OK, 30, at=T0)
         clock.now = T0 + 3 * 3600  # a sleeping free-tier Space
         assert await store.book_gap(["api"]) == 0
         assert component(await store.snapshot(), "api")["days"][-1]["u"] == 100.0
 
-    async def test_no_history_books_nothing(self) -> None:
-        store, _clock, _db = make_store()
+    async def test_no_history_books_nothing(self, db) -> None:
+        store, _clock, _db = make_store(db)
         assert await store.book_gap(["api"]) == 0
 
 
 class TestRetention:
-    async def test_rolling_window_drops_the_old_and_keeps_the_new(self) -> None:
-        store, clock, db = make_store()
+    async def test_rolling_window_drops_the_old_and_keeps_the_new(self, db) -> None:
+        store, clock, db = make_store(db)
         for age_days in (200, 95, 89, 1):
             await store.record("api", OK, 30, at=T0 - age_days * DAY)
         await store.prune()
@@ -233,23 +232,23 @@ class TestRetention:
         assert raw == 1  # raw samples keep 48 hours: only the 1-day-old one remains
         assert component(await store.snapshot(), "api")["uptime_90d"] == 100.0
 
-    async def test_raw_samples_are_kept_for_two_days(self) -> None:
-        store, clock, db = make_store()
+    async def test_raw_samples_are_kept_for_two_days(self, db) -> None:
+        store, clock, db = make_store(db)
         await store.record("api", OK, 30, at=T0 - 47 * 3600)
         await store.record("api", OK, 30, at=T0 - 49 * 3600)
         await store.prune()
         assert await db.read(lambda c: c.execute("SELECT COUNT(*) AS n FROM status_probe").fetchone()["n"]) == 1
 
-    async def test_unknown_components_and_states_are_ignored(self) -> None:
-        store, _clock, db = make_store()
+    async def test_unknown_components_and_states_are_ignored(self, db) -> None:
+        store, _clock, db = make_store(db)
         await store.record("nope", OK, 1)
         await store.record("api", "weird", 1)
         assert await db.read(lambda c: c.execute("SELECT COUNT(*) AS n FROM status_probe").fetchone()["n"]) == 0
 
 
 class TestProbeRunner:
-    async def test_runs_each_probe_on_its_own_interval(self) -> None:
-        store, _clock, _db = make_store()
+    async def test_runs_each_probe_on_its_own_interval(self, db) -> None:
+        store, _clock, _db = make_store(db)
         calls: dict[str, int] = {"api": 0, "search": 0}
 
         async def api() -> tuple[str, float, str]:
@@ -267,8 +266,8 @@ class TestProbeRunner:
         assert await runner.run_due(now=1301.0) == 2
         assert calls == {"api": 3, "search": 2}
 
-    async def test_a_crashing_or_hanging_probe_is_an_outage_sample_not_a_crash(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        store, clock, _db = make_store()
+    async def test_a_crashing_or_hanging_probe_is_an_outage_sample_not_a_crash(self, monkeypatch: pytest.MonkeyPatch, db) -> None:
+        store, clock, _db = make_store(db)
 
         async def boom() -> tuple[str, float, str]:
             raise RuntimeError("secret internals")
@@ -285,8 +284,8 @@ class TestProbeRunner:
         assert component(snap, "search")["state"] == DOWN
         assert "secret internals" not in repr(snap)
 
-    async def test_the_loop_starts_and_stops_cleanly(self) -> None:
-        store, _clock, _db = make_store()
+    async def test_the_loop_starts_and_stops_cleanly(self, db) -> None:
+        store, _clock, _db = make_store(db)
         seen: list[str] = []
 
         async def api() -> tuple[str, float, str]:

@@ -17,7 +17,7 @@ os.environ.setdefault("SESSION_SECRET", "accounts-test-secret")
 os.environ.setdefault("LOG_JSON", "false")
 
 from src.core.config import Settings  # noqa: E402
-from src.core.db import Database  # noqa: E402
+from src.core.pg import Database  # noqa: E402
 from src.core.errors import AccountLocked, EmailTaken, InvalidCredentials, InvalidRequest  # noqa: E402
 from src.services.accounts import (  # noqa: E402
     AccountService,
@@ -47,10 +47,10 @@ class Clock:
         return self.now
 
 
-def service(clock: Clock | None = None, **settings: Any) -> tuple[AccountService, Clock]:
+def service(db: Database, clock: Clock | None = None, **settings: Any) -> tuple[AccountService, Clock]:
     clock = clock or Clock()
     cfg = Settings(session_secret="x", auth_lockout_failures=3, auth_lockout_seconds=600, **settings)
-    return AccountService(Database(":memory:"), cfg, clock=clock), clock
+    return AccountService(db, cfg, clock=clock), clock
 
 
 def pid(n: int) -> str:
@@ -125,15 +125,15 @@ class TestHelpers:
 # service
 # --------------------------------------------------------------------------- #
 class TestRegistration:
-    async def test_registering_signs_you_in_with_no_verification_step(self) -> None:
-        accounts, _clock = service()
+    async def test_registering_signs_you_in_with_no_verification_step(self, db) -> None:
+        accounts, _clock = service(db)
         user, token, expires = await accounts.register("Ada.Lovelace@Example.com", PASSWORD)
         assert user.email == "ada.lovelace@example.com" and user.display_name == "ada.lovelace"
         assert (await accounts.authenticate(token)) == user
         assert expires > T0 + 29 * 86400  # thirty days
 
-    async def test_each_account_gets_its_own_avatar(self) -> None:
-        accounts, _clock = service()
+    async def test_each_account_gets_its_own_avatar(self, db) -> None:
+        accounts, _clock = service(db)
         a, *_ = await accounts.register("one@example.com", PASSWORD)
         b, *_ = await accounts.register("two@example.com", PASSWORD)
         assert a.avatar_seed != b.avatar_seed
@@ -143,28 +143,28 @@ class TestRegistration:
         again, *_ = await accounts.login("one@example.com", PASSWORD)
         assert again.avatar_seed == a.avatar_seed
 
-    async def test_duplicate_email_is_refused_case_insensitively(self) -> None:
-        accounts, _clock = service()
+    async def test_duplicate_email_is_refused_case_insensitively(self, db) -> None:
+        accounts, _clock = service(db)
         await accounts.register("ada@example.com", PASSWORD)
         with pytest.raises(EmailTaken):
             await accounts.register("ADA@example.com", "another long password")
 
-    async def test_password_is_stored_only_as_a_hash(self) -> None:
-        accounts, _clock = service()
+    async def test_password_is_stored_only_as_a_hash(self, db) -> None:
+        accounts, _clock = service(db)
         await accounts.register("ada@example.com", PASSWORD)
         row = await accounts.db.read(lambda c: c.execute("SELECT * FROM users").fetchone())
         assert PASSWORD not in repr(tuple(row)) and row["password_hash"].startswith("scrypt$")
 
-    async def test_tokens_are_stored_hashed(self) -> None:
-        accounts, _clock = service()
+    async def test_tokens_are_stored_hashed(self, db) -> None:
+        accounts, _clock = service(db)
         _user, token, _exp = await accounts.register("ada@example.com", PASSWORD)
         stored = await accounts.db.read(lambda c: [r["token_hash"] for r in c.execute("SELECT token_hash FROM auth_tokens")])
         assert token not in stored and len(stored[0]) == 64
 
 
 class TestSignIn:
-    async def test_wrong_password_and_unknown_email_look_the_same(self) -> None:
-        accounts, _clock = service()
+    async def test_wrong_password_and_unknown_email_look_the_same(self, db) -> None:
+        accounts, _clock = service(db)
         await accounts.register("ada@example.com", PASSWORD)
         with pytest.raises(InvalidCredentials) as wrong:
             await accounts.login("ada@example.com", "not the password")
@@ -172,8 +172,8 @@ class TestSignIn:
             await accounts.login("nobody@example.com", "not the password")
         assert str(wrong.value) == str(unknown.value)
 
-    async def test_lockout_after_repeated_failures_then_it_expires(self) -> None:
-        accounts, clock = service()
+    async def test_lockout_after_repeated_failures_then_it_expires(self, db) -> None:
+        accounts, clock = service(db)
         await accounts.register("ada@example.com", PASSWORD)
         for _ in range(3):
             with pytest.raises(InvalidCredentials):
@@ -185,8 +185,8 @@ class TestSignIn:
         user, *_ = await accounts.login("ada@example.com", PASSWORD)
         assert user.email == "ada@example.com"
 
-    async def test_success_clears_the_failure_count(self) -> None:
-        accounts, _clock = service()
+    async def test_success_clears_the_failure_count(self, db) -> None:
+        accounts, _clock = service(db)
         await accounts.register("ada@example.com", PASSWORD)
         for _ in range(2):
             with pytest.raises(InvalidCredentials):
@@ -197,8 +197,8 @@ class TestSignIn:
                 await accounts.login("ada@example.com", "nope nope nope")  # fresh count: still not locked
         await accounts.login("ada@example.com", PASSWORD)
 
-    async def test_tokens_expire_and_logout_revokes_immediately(self) -> None:
-        accounts, clock = service()
+    async def test_tokens_expire_and_logout_revokes_immediately(self, db) -> None:
+        accounts, clock = service(db)
         _user, token, _exp = await accounts.register("ada@example.com", PASSWORD)
         assert await accounts.authenticate(token) is not None
         await accounts.logout(token)
@@ -207,8 +207,8 @@ class TestSignIn:
         clock.now += 31 * 86400
         assert await accounts.authenticate(token2) is None
 
-    async def test_only_a_handful_of_sessions_per_account_stay_valid(self) -> None:
-        accounts, clock = service()
+    async def test_only_a_handful_of_sessions_per_account_stay_valid(self, db) -> None:
+        accounts, clock = service(db)
         await accounts.register("ada@example.com", PASSWORD)
         tokens = []
         for _ in range(10):
@@ -217,15 +217,15 @@ class TestSignIn:
         live = [t for t in tokens if await accounts.authenticate(t)]
         assert len(live) <= 8 and tokens[-1] in live
 
-    async def test_garbage_tokens_are_not_users(self) -> None:
-        accounts, _clock = service()
+    async def test_garbage_tokens_are_not_users(self, db) -> None:
+        accounts, _clock = service(db)
         for token in ("", "x", "a" * 500, "../../etc/passwd"):
             assert await accounts.authenticate(token) is None
 
 
 class TestHistory:
-    async def test_a_play_is_recorded_once_however_often_it_is_sent(self) -> None:
-        accounts, _clock = service()
+    async def test_a_play_is_recorded_once_however_often_it_is_sent(self, db) -> None:
+        accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         base = {"type": "play", "client_id": "play-0001", "track_id": pid(1), "duration_ms": 200_000}
         await accounts.record_events(user.id, [{**base, "listened_ms": 20_000}])
@@ -237,15 +237,15 @@ class TestHistory:
         assert library["history"][0]["listened_ms"] == 120_000  # never goes backwards
         assert library["stats"]["listened_minutes"] == 2
 
-    async def test_full_listens_are_marked_completed(self) -> None:
-        accounts, _clock = service()
+    async def test_full_listens_are_marked_completed(self, db) -> None:
+        accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         await accounts.record_events(user.id, [{"type": "play", "client_id": "play-0002", "track_id": pid(2), "duration_ms": 100_000, "listened_ms": 95_000}])
         row = await accounts.db.read(lambda c: c.execute("SELECT completed FROM plays").fetchone())
         assert row["completed"] == 1
 
-    async def test_likes_toggle_and_searches_accumulate(self) -> None:
-        accounts, _clock = service()
+    async def test_likes_toggle_and_searches_accumulate(self, db) -> None:
+        accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         await accounts.record_events(user.id, [
             {"type": "like", "track_id": pid(3)}, {"type": "like", "track_id": pid(3)}, {"type": "like", "track_id": "12345"},
@@ -257,8 +257,8 @@ class TestHistory:
         await accounts.record_events(user.id, [{"type": "unlike", "track_id": pid(3)}])
         assert {e["id"] for e in (await accounts.library(user.id))["likes"]} == {"12345"}
 
-    async def test_bad_events_are_skipped_and_counted_never_fatal(self) -> None:
-        accounts, _clock = service()
+    async def test_bad_events_are_skipped_and_counted_never_fatal(self, db) -> None:
+        accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         counts = await accounts.record_events(user.id, [
             "not a dict",  # type: ignore[list-item]
@@ -273,15 +273,15 @@ class TestHistory:
         stored = await accounts.db.read(lambda c: c.execute("SELECT listened_ms, duration_ms FROM plays").fetchone())
         assert (stored["listened_ms"], stored["duration_ms"]) == (0, 0)  # clamped, not rejected
 
-    async def test_events_belong_to_their_owner_only(self) -> None:
-        accounts, _clock = service()
+    async def test_events_belong_to_their_owner_only(self, db) -> None:
+        accounts, _clock = service(db)
         a, *_ = await accounts.register("a@example.com", PASSWORD)
         b, *_ = await accounts.register("b@example.com", PASSWORD)
         await accounts.record_events(a.id, [{"type": "like", "track_id": pid(5)}])
         assert (await accounts.library(b.id))["likes"] == []
 
-    async def test_the_same_client_id_from_two_users_does_not_collide(self) -> None:
-        accounts, _clock = service()
+    async def test_the_same_client_id_from_two_users_does_not_collide(self, db) -> None:
+        accounts, _clock = service(db)
         a, *_ = await accounts.register("a@example.com", PASSWORD)
         b, *_ = await accounts.register("b@example.com", PASSWORD)
         event = {"type": "play", "client_id": "play-same-id", "track_id": pid(6), "duration_ms": 1000, "listened_ms": 1000}
@@ -289,15 +289,15 @@ class TestHistory:
         await accounts.record_events(b.id, [event])
         assert (await accounts.library(a.id))["stats"]["plays"] == 1 == (await accounts.library(b.id))["stats"]["plays"]
 
-    async def test_a_batch_is_capped(self) -> None:
-        accounts, _clock = service()
+    async def test_a_batch_is_capped(self, db) -> None:
+        accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         events = [{"type": "like", "track_id": str(1000 + i)} for i in range(250)]
         counts = await accounts.record_events(user.id, events)
         assert counts["likes"] == 100
 
-    async def test_sync_merges_a_browser_library_and_is_idempotent(self) -> None:
-        accounts, _clock = service()
+    async def test_sync_merges_a_browser_library_and_is_idempotent(self, db) -> None:
+        accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         snapshot = {
             "likes": [{"id": pid(1), "at": T0 - 100}, {"id": "777", "at": T0 - 50}],
@@ -314,8 +314,8 @@ class TestHistory:
         again = await accounts.sync(user.id, snapshot)
         assert {(s["q"], s["count"]) for s in again["searches"]} == {("rayhon", 2), ("ummon", 1)}
 
-    async def test_event_times_cannot_come_from_the_far_future(self) -> None:
-        accounts, _clock = service()
+    async def test_event_times_cannot_come_from_the_far_future(self, db) -> None:
+        accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         await accounts.record_events(user.id, [
             {"type": "play", "client_id": "play-future", "track_id": pid(7), "at": (T0 + 10**7) * 1000, "listened_ms": 1000, "duration_ms": 2000},
@@ -328,12 +328,12 @@ class TestAffinity:
     async def _seed_track(self, accounts: AccountService, track_id: str, artist_id: str, artist: str, genre: str) -> None:
         await accounts.db.write(lambda c: c.execute(
             "INSERT INTO tracks(id, source, title, artist, artist_id, duration_ms, genre, art_url, ref, first_seen, last_seen) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (track_id, "x", "t", artist, artist_id, 200000, genre, None, "{}", int(T0), int(T0)),
         ))
 
-    async def test_taste_ranks_what_was_finished_above_what_was_skipped(self) -> None:
-        accounts, _clock = service()
+    async def test_taste_ranks_what_was_finished_above_what_was_skipped(self, db) -> None:
+        accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         await self._seed_track(accounts, pid(1), "q1", "Loved Artist", "Pop")
         await self._seed_track(accounts, pid(2), "q2", "Skipped Artist", "Metal")
@@ -349,8 +349,8 @@ class TestAffinity:
         assert affinity.known == {pid(1), pid(2)}
         assert affinity.terms == ["rayhon"] and not affinity.cold
 
-    async def test_recent_listening_outweighs_old_listening(self) -> None:
-        accounts, clock = service()
+    async def test_recent_listening_outweighs_old_listening(self, db) -> None:
+        accounts, clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         await self._seed_track(accounts, pid(1), "q1", "Old Favourite", "Jazz")
         await self._seed_track(accounts, pid(2), "q2", "New Favourite", "Rock")
@@ -360,13 +360,13 @@ class TestAffinity:
         affinity = await accounts.affinity(user.id)
         assert affinity.seed_tracks[:2] == [pid(2), pid(1)]
 
-    async def test_a_new_listener_is_cold(self) -> None:
-        accounts, _clock = service()
+    async def test_a_new_listener_is_cold(self, db) -> None:
+        accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         assert (await accounts.affinity(user.id)).cold
 
-    async def test_prune_removes_expired_tokens_and_year_old_plays(self) -> None:
-        accounts, clock = service()
+    async def test_prune_removes_expired_tokens_and_year_old_plays(self, db) -> None:
+        accounts, clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
         await accounts.record_events(user.id, [{"type": "play", "client_id": "old-play", "track_id": pid(1), "at": T0 - 29 * 86400, "listened_ms": 1, "duration_ms": 2}])
         clock.now += 400 * 86400

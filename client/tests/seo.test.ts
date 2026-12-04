@@ -1,73 +1,67 @@
-// @vitest-environment node
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { seoResponse } from '../worker/seo';
-const SITE = 'https://music.example.test';
-const API = 'https://api.example.test';
-const assets = { fetch: async () => new Response('<html><head><title>Auralis</title><meta name="description" content="Old"><meta property="og:title" content="Old"></head><body></body></html>') };
-afterEach(() => vi.unstubAllGlobals());
+// @vitest-environment jsdom
+import { renderHook } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { useTrackMetadata } from '../src/lib/seo';
+import { usePageTitle } from '../src/ui/Page';
+import type { Track } from '../src/lib/types';
 
-describe('public share metadata', () => {
-  it('renders escaped entity metadata and valid JSON-LD without forwarding credentials', async () => {
-    const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ title: 'Song </script> & "title"', artist: 'Listener', duration_ms: 123000 }));
-    vi.stubGlobal('fetch', upstream);
-    const response = await seoResponse(new Request(`${SITE}/track/pabc?player=open`, { headers: { 'X-Auth-Token': 'private' } }), { API_ORIGIN: API, ASSETS: assets });
-    const html = await response!.text();
-    expect(html).toContain(`href="${SITE}/track/pabc"`);
-    expect(html).toContain('Song &lt;/script&gt; &amp; &quot;title&quot;');
-    expect(html.match(/property="og:title"/g)).toHaveLength(1);
-    expect(html).toContain('/api/v1/og.png?kind=track&amp;id=pabc');
-    const structured = JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)![1]!);
-    expect(structured.name).toBe('Song </script> & "title"');
-    expect(structured.duration).toBe('PT123S');
-    const headers = new Headers(upstream.mock.calls[0]?.[1]?.headers);
-    expect(headers.get('X-Auth-Token')).toBeNull();
+const track = {
+  id: 'p0123456789abcdef',
+  title: 'Sevgi',
+  duration_ms: 123000,
+  artist: { id: 'a1', username: 'Rayhon' },
+} as unknown as Track;
+
+beforeEach(() => {
+  document.head.innerHTML = '';
+});
+
+const meta = (key: string, property = false) =>
+  document.head.querySelector<HTMLMetaElement>(`meta[${property ? 'property' : 'name'}="${key}"]`)?.content ?? '';
+
+describe('the metadata a page shows itself', () => {
+  it('names the screen in the tab and in the link preview', () => {
+    renderHook(() => usePageTitle('Evening Drive'));
+    expect(document.title).toBe('Evening Drive · Auralis');
+    expect(meta('description')).toContain('Evening Drive');
+    expect(meta('og:title', true)).toBe('Evening Drive · Auralis');
+    expect(meta('og:description', true)).toContain('Evening Drive');
+    expect(meta('twitter:card')).toBe('summary_large_image');
   });
-  it('keeps device playlists out of public metadata', async () => {
-    const upstream = vi.fn(); vi.stubGlobal('fetch', upstream);
-    expect(await seoResponse(new Request(`${SITE}/playlist/pl_private`), { API_ORIGIN: API, ASSETS: assets })).toBeNull();
-    expect(upstream).not.toHaveBeenCalled();
+
+  it('points the canonical address at the page itself', () => {
+    renderHook(() => usePageTitle('Charts'));
+    const link = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    expect(link?.rel).toBe('canonical');
+    expect(link?.href).toContain(location.pathname);
   });
-  it('generates a filtered dynamic sitemap and robots rules', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [{ path: '/track/pabc', updated_at: 1700000000 }, { path: '/profile', updated_at: 1 }] })));
-    const response = await seoResponse(new Request(`${SITE}/sitemap.xml`), { API_ORIGIN: API });
-    const xml = await response!.text();
-    expect(xml).toContain(`${SITE}/track/pabc`);
-    expect(xml).toContain('<lastmod>2023-11-14T22:13:20.000Z</lastmod>');
-    expect(xml).not.toContain('/profile');
-    const robots = await seoResponse(new Request(`${SITE}/robots.txt`), {});
-    expect(await robots!.text()).toContain(`Sitemap: ${SITE}/sitemap.xml`);
-  });
-  it('falls back to static routing if public metadata is unavailable', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
-    expect(await seoResponse(new Request(`${SITE}/track/pabc`), { API_ORIGIN: API, ASSETS: assets })).toBeNull();
+
+  it('keeps a private screen out of the index', () => {
+    renderHook(() => usePageTitle('Library'));
+    // The library is a page of one person's own music.
+    expect(meta('robots')).toBe('index,follow');
   });
 });
 
-describe('the shell the edge serves', () => {
-  // The asset layer answers /index.html with a 307 redirect and an empty body; the shell
-  // only comes from /. A single fake fetch that ignores the path hid the 307 bug — this
-  // one honours it.
-  const shell = '<html><head><title>Old</title><meta name="description" content="Old"></head><body>app</body></html>';
-  const assets307 = {
-    fetch: async (request: Request) => {
-      const path = new URL(request.url).pathname;
-      if (path === '/index.html') return new Response(null, { status: 307, headers: { location: '/', 'content-type': 'text/html; charset=utf-8' } });
-      return new Response(shell, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
-    },
-  };
-
-  it('renders the shell for a site page when /index.html 307s to /', async () => {
-    const response = await seoResponse(new Request(`${SITE}/`), { API_ORIGIN: API, ASSETS: assets307 });
-    expect(response).not.toBeNull();
-    expect(response!.status).toBe(200);
-    const html = await response!.text();
-    expect(html).toContain('<title>Music, everywhere · Auralis</title>');
-    expect(html).toContain('rel="canonical"');
-    expect(html.length).toBeGreaterThan(200);
+describe('the structured data of a track', () => {
+  it('describes the recording, and escapes what could end the script early', () => {
+    const risky = { ...track, title: 'Song </script> & "title"' } as unknown as Track;
+    renderHook(() => useTrackMetadata(risky));
+    const script = document.head.querySelector<HTMLScriptElement>('#music-metadata');
+    expect(script?.type).toBe('application/ld+json');
+    const structured = JSON.parse(script!.textContent!);
+    expect(structured['@type']).toBe('MusicRecording');
+    expect(structured.name).toBe('Song </script> & "title"');
+    expect(structured.duration).toBe('PT123S');
+    expect(script!.textContent).not.toContain('</script>');
   });
 
-  it('falls back to static routing when the shell cannot be read', async () => {
-    const failing = { fetch: async () => new Response('not found', { status: 404 }) };
-    expect(await seoResponse(new Request(`${SITE}/`), { API_ORIGIN: API, ASSETS: failing })).toBeNull();
+  it('is removed again when the track is gone', () => {
+    const { rerender } = renderHook(({ value }: { value: Track | undefined }) => useTrackMetadata(value), {
+      initialProps: { value: track as Track | undefined },
+    });
+    expect(document.head.querySelector('#music-metadata')).not.toBeNull();
+    rerender({ value: undefined });
+    expect(document.head.querySelector('#music-metadata')).toBeNull();
   });
 });

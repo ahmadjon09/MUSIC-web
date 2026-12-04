@@ -12,12 +12,13 @@ from fastapi import Depends, Header, Request
 from ..core.blocklist import Blocklist, load_blocklist
 from ..core.blocklist import default_path as default_blocklist_path
 from ..core.config import Settings, get_settings
-from ..core.db import Database
+from ..core.pg import Database
 from ..core.errors import AuthRequired, ForbiddenOrigin, SessionRequired
 from ..core.ratelimit import ByteBudget, ConcurrencyGuard, TokenBucketLimiter
 from ..core.security import OriginPolicy, Session, SessionStore, client_ip
 from ..services.accounts import AccountService, User
 from ..services.artwork import ArtworkService
+from ..services.imgbb import DEFAULT_API_URL, ImageHost
 from ..services.audio import AudioCache
 from ..services.catalog.catalog import Catalog
 from ..services.catalog.directory import TrackDirectory
@@ -28,7 +29,6 @@ from ..services.catalog.recommend import Recommender
 from ..services.discovery import DiscoveryClient
 from ..services.dm import DMService
 from ..services.feeds import FeedWorker
-from ..services.mirror import Mirror
 from ..services.lyrics import LyricsService
 from ..services.recognize import Recognizer
 from ..services.social import SocialService
@@ -69,33 +69,36 @@ class Services:
     dm: DMService | None = None
     artwork: ArtworkService | None = None
     accounts: AccountService | None = None
+    #: Where pictures are uploaded. None when the API serves them itself.
+    host: ImageHost | None = None
     auth_limiter: TokenBucketLimiter | None = None
     status: StatusStore | None = None
     probes: ProbeRunner | None = None
-    #: The durable copy in the edge database. Present but disabled when unconfigured.
-    mirror: Mirror | None = None
     # Fire-and-forget tasks (prefetch warm-ups), held so they are not collected mid-flight.
     background: set = field(default_factory=set)
 
     @classmethod
     def create(cls, settings: Settings) -> "Services":
-        db = Database(settings.database_path)
+        dsn = settings.database_path
+        if not dsn:
+            raise RuntimeError(
+                "DATABASE_URL is not set. The accounts, the listening history and the "
+                "uptime record live in PostgreSQL; point DATABASE_URL at that database."
+            )
+        db = Database(dsn)
         directory = TrackDirectory(db)
         discovery = DiscoveryClient(settings)
         primary = PrimarySource(settings)
         catalog = Catalog(settings, discovery=discovery, primary=primary, directory=directory)
         catalog.extended = ExtendedSource()
         catalog.uz = UzSourceAggregator()
-        accounts = AccountService(db, settings)
+        # Pictures are uploaded to an image host and served from its CDN. With
+        # no key the API keeps serving them itself.
+        host = ImageHost(db, api_key=settings.imgbb_api_key, api_url=settings.imgbb_api_url or DEFAULT_API_URL)
+        accounts = AccountService(db, settings, host=host)
         status = StatusStore(db, settings)
-        mirror = Mirror(db, settings=settings, photos=accounts.photos)
-        # One place decides that a write to an account or a probe is also a job for the
-        # durable copy; the services themselves only say what changed.
-        accounts.mirror = mirror
-        status.mirror = mirror
         recommender = Recommender(catalog, accounts)
         social = SocialService(db, settings)
-        social.mirror = mirror
         dm = DMService(db, settings)
         return cls(
             settings=settings,
@@ -119,14 +122,14 @@ class Services:
             primary=primary,
             catalog=catalog,
             recommender=recommender,
-            feeds=FeedWorker(db, recommender, mirror),
+            feeds=FeedWorker(db, recommender),
             social=social,
             dm=dm,
-            artwork=ArtworkService(settings, directory),
+            artwork=ArtworkService(settings, directory, host=host),
             accounts=accounts,
+            host=host,
             auth_limiter=TokenBucketLimiter(settings.rate_auth),
             status=status,
-            mirror=mirror,
         )
 
 

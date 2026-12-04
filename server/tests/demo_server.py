@@ -45,7 +45,7 @@ os.environ.setdefault("LOG_JSON", "false")
 
 from src.api import deps, routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_admin, routes_seo  # noqa: E402
 from src.core.config import Settings  # noqa: E402
-from src.core.db import Database  # noqa: E402
+from src.core.pg import Database  # noqa: E402
 from src.core.errors import NotFound, register_error_handlers  # noqa: E402
 from src.services.accounts import AccountService  # noqa: E402
 from src.services.artwork import ArtworkService  # noqa: E402
@@ -341,6 +341,22 @@ async def backfill_status(store: StatusStore) -> None:
 # --------------------------------------------------------------------------- #
 # assembly
 # --------------------------------------------------------------------------- #
+def _database_url(root: str) -> str:
+    """Where the demo keeps its data.
+
+    ``DATABASE_URL`` wins. Otherwise the bundled PostgreSQL is started for the
+    lifetime of the demo, so the browser suites exercise the real database.
+    """
+    configured = os.environ.get("DATABASE_URL", "").strip()
+    if configured:
+        return configured
+    import pgserver
+
+    server = pgserver.get_server(os.path.join(root, "postgres"))
+    server.psql("CREATE DATABASE auralis_demo;")
+    return server.get_uri("auralis_demo")
+
+
 def build_app() -> FastAPI:
     root = tempfile.mkdtemp(prefix="auralis-demo-")
     cfg = Settings(
@@ -348,7 +364,7 @@ def build_app() -> FastAPI:
         audio_cache_dir=os.path.join(root, "audio"), data_dir=os.path.join(root, "data"),
         rate_recognize=100, rate_search=10000, rate_stream=10000, rate_ip=10000, rate_session=10000, rate_auth=1000,
     )
-    db = Database(":memory:")
+    db = Database(_database_url(root))
     directory = TrackDirectory(db)
     primary, discovery = DemoPrimary(), DemoDiscovery()
     catalog = DemoCatalog(cfg, discovery=discovery, primary=primary, directory=directory)  # type: ignore[arg-type]
@@ -377,7 +393,7 @@ def build_app() -> FastAPI:
         admin_password = os.environ.get('DEMO_ADMIN_PASSWORD')
         if admin_email and admin_password:
             admin, _, _ = await accounts.register(admin_email, admin_password, display_name='Demo Operator', terms_accepted=True)
-            await db.write(lambda c: c.execute("INSERT INTO account_access(user_id,role,updated_at) VALUES (?,'admin',?)", (admin.id, int(time.time()))))
+            await db.write(lambda c: c.execute("INSERT INTO account_access(user_id,role,updated_at) VALUES (%s,'admin',%s)", (admin.id, int(time.time()))))
         # On the serving loop, so nothing loop-bound is created on a throwaway one.
         await backfill_status(status)
 

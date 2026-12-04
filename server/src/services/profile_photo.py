@@ -31,6 +31,7 @@ import asyncio
 import contextlib
 import hashlib
 import io
+import json
 import logging
 import os
 import re
@@ -275,7 +276,8 @@ class PhotoStore:
         except OSError:
             return None
 
-    def save(self, user_id: str, rendered: dict[str, bytes], digest: str) -> None:
+    def save(self, user_id: str, rendered: dict[str, bytes], digest: str,
+             hosted: dict[str, str] | None = None) -> None:
         directory = self._dir(user_id)
         os.makedirs(directory, exist_ok=True)
         for name, body in rendered.items():
@@ -289,6 +291,20 @@ class PhotoStore:
         with open(tmp, "w", encoding="ascii") as handle:
             handle.write(digest)
         os.replace(tmp, meta)
+        addresses = os.path.join(directory, "hosted")
+        tmp = f"{addresses}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="ascii") as handle:
+            handle.write(json.dumps(hosted or {}))
+        os.replace(tmp, addresses)
+
+    def hosted(self, user_id: str) -> dict[str, str]:
+        """The address of each size on the image host, when the photo has one."""
+        try:
+            with open(os.path.join(self._dir(user_id), "hosted"), "r", encoding="ascii") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return {}
+        return {str(name): str(url) for name, url in data.items()} if isinstance(data, dict) else {}
 
     def export(self, user_id: str) -> tuple[bytes, str] | None:
         """``(largest jpeg, digest)``: everything the durable copy needs to keep a photo."""

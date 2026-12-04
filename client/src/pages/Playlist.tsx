@@ -1,6 +1,6 @@
 import { t } from '../lib/i18n';
 import { ImagePlus, Pencil, Plus, Share2, Trash2, X } from 'lucide-react';
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { framedSquare } from '../features/crop';
 import { startCrop } from '../features/cropSession';
@@ -23,6 +23,55 @@ import { Skeleton } from '../ui/Spinner';
 import { TrackList, TrackQueryList } from '../ui/TrackList';
 import type { Track } from '../lib/types';
 import { Ellipsis } from 'lucide-react';
+
+/**
+ * The shape of a playlist page.
+ *
+ * On a phone everything is one column: the cover on top, the name under it, the
+ * songs below. On a wide screen that leaves a very long, very empty row of
+ * songs, so the page becomes two columns instead: the cover and what you can do
+ * with it on the left, the name and the songs on the right. The music keeps the
+ * width it needs and the page stops looking stretched.
+ */
+function PlaylistLayout({
+  cover,
+  kind,
+  title,
+  meta,
+  description,
+  controls,
+  children,
+}: {
+  cover: ReactNode;
+  /** The line above the name: "PLAYLIST", "ALBUM". */
+  kind: ReactNode;
+  title: ReactNode;
+  /** The line under the name: who made it, how many songs, how long. */
+  meta: ReactNode;
+  description?: ReactNode;
+  /** The play and shuffle buttons. */
+  controls: ReactNode;
+  /** The songs, and whatever comes after them. */
+  children: ReactNode;
+}) {
+  return (
+    <div className="lg:grid lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)] lg:items-start lg:gap-8 lg:px-6">
+      <div className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center lg:items-stretch lg:px-0 lg:text-left">
+        {cover}
+        {controls}
+        {description}
+      </div>
+      <div className="min-w-0">
+        <header className="px-4 pb-3">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{kind}</p>
+          <h1 className="mt-1 text-[30px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[42px]">{title}</h1>
+          <p className="text-[14px] text-ink-1">{meta}</p>
+        </header>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 /** A playlist made on this device. Its tracks are yours; the recommendations beneath are drawn from them. */
 function LocalPlaylist({ id }: { id: string }) {
@@ -95,16 +144,6 @@ function LocalPlaylist({ id }: { id: string }) {
             </>
           }
         />
-        <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:text-left md:px-6">
-          <PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="size-44 shrink-0 shadow-3" />
-          <div className="min-w-0">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{t("Playlist")}</p>
-            <h1 className="mt-1 text-[30px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[42px]">{playlist.name}</h1>
-            <p className="text-[14px] text-ink-1">
-              {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
-              {ms > 0 && ` · ${formatLongDuration(ms)}`} {t("· on this device")}</p>
-          </div>
-        </header>
       </div>
 
       <input
@@ -117,63 +156,53 @@ function LocalPlaylist({ id }: { id: string }) {
         aria-hidden
         onChange={(event) => pickCover(event.target.files?.[0])}
       />
-      {playlist.cover && (
-        <div className="px-4 pb-1 md:px-6">
-          <button
-            type="button"
-            onClick={() => {
-              useLibrary.getState().setPlaylistCover(playlist.id, null);
-              toast.success(t("Back to the track covers"));
-            }}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-ink-1 transition-colors hover:bg-surface-2 hover:text-ink-0"
-          >
-            <X size={14} aria-hidden />
-            {t("Remove cover")}</button>
-        </div>
-      )}
 
-      <div className="px-4 pb-2 pt-1 md:px-6">
-        <PlayControls tracks={tracks} label={label} href={playlistPath(playlist.id)} />
-      </div>
-
-      {tracks.length === 0 ? (
-        <EmptyState
-          title={t("Nothing here yet")}
-          body={t("Add songs from anywhere with the menu on a track, or start from the suggestions below.")}
-          action={<Link to="/search" className={buttonClasses({ variant: 'primary' })}>{t("Find songs")}</Link>}
-        />
-      ) : (
-        <TrackList
-          tracks={tracks}
-          label={label}
-          href={playlistPath(playlist.id)}
-          trailing={(track) => (
-            <>
-              <IconButton label={t("Remove {v0} from this playlist", { v0: track.title })} onClick={() => { useLibrary.getState().removeFromPlaylist(playlist.id, track.id); toast.info(t("Removed from playlist")); }}>
-                <X size={20} aria-hidden />
-              </IconButton>
-              <IconButton label={t("More options for {v0}", { v0: track.title })} onClick={() => open('track', track.id)}>
-                <Ellipsis size={22} aria-hidden />
-              </IconButton>
-            </>
-          )}
-        />
-      )}
-
-      {seeds.length > 0 && (
-        <section className="mt-8" aria-labelledby="suggest-title">
-          <h2 id="suggest-title" className="px-4 pb-1 text-[20px] font-bold tracking-tight md:px-6">
-            {t("Recommended for this playlist")}</h2>
-          <p className="px-4 pb-2 text-[13px] text-ink-2 md:px-6">{t("Chosen from what is already in it. Tap + to add. It keeps going as you scroll.")}</p>
-          <TrackQueryList
-            query={picks}
-            label={t("Recommended for {v0}", { v0: playlist.name })}
+      <PlaylistLayout
+        cover={<PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="size-44 shrink-0 shadow-3 lg:size-[280px]" />}
+        kind={t("Playlist")}
+        title={playlist.name}
+        meta={
+          <>
+            {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+            {ms > 0 && ` · ${formatLongDuration(ms)}`} {t("· on this device")}
+          </>
+        }
+        description={
+          playlist.cover ? (
+            <button
+              type="button"
+              onClick={() => {
+                useLibrary.getState().setPlaylistCover(playlist.id, null);
+                toast.success(t("Back to the track covers"));
+              }}
+              className="inline-flex min-h-9 items-center gap-1.5 self-start rounded-full px-3 text-[13px] font-semibold text-ink-1 transition-colors hover:bg-surface-2 hover:text-ink-0"
+            >
+              <X size={14} aria-hidden />
+              {t("Remove cover")}
+            </button>
+          ) : null
+        }
+        controls={
+          <div className="w-full">
+            <PlayControls tracks={tracks} label={label} href={playlistPath(playlist.id)} />
+          </div>
+        }
+      >
+        {tracks.length === 0 ? (
+          <EmptyState
+            title={t("Nothing here yet")}
+            body={t("Add songs from anywhere with the menu on a track, or start from the suggestions below.")}
+            action={<Link to="/search" className={buttonClasses({ variant: 'primary' })}>{t("Find songs")}</Link>}
+          />
+        ) : (
+          <TrackList
+            tracks={tracks}
+            label={label}
             href={playlistPath(playlist.id)}
-            empty={{ title: t("No suggestions yet"), body: t("Add a few more songs and ideas will appear here.") }}
-            trailing={(track: Track) => (
+            trailing={(track) => (
               <>
-                <IconButton label={t("Add {v0} to {v1}", { v0: track.title, v1: playlist.name })} onClick={() => { useLibrary.getState().addToPlaylist(playlist.id, track); toast.success(t("Added to {v0}", { v0: playlist.name })); }}>
-                  <Plus size={22} aria-hidden />
+                <IconButton label={t("Remove {v0} from this playlist", { v0: track.title })} onClick={() => { useLibrary.getState().removeFromPlaylist(playlist.id, track.id); toast.info(t("Removed from playlist")); }}>
+                  <X size={20} aria-hidden />
                 </IconButton>
                 <IconButton label={t("More options for {v0}", { v0: track.title })} onClick={() => open('track', track.id)}>
                   <Ellipsis size={22} aria-hidden />
@@ -181,8 +210,32 @@ function LocalPlaylist({ id }: { id: string }) {
               </>
             )}
           />
-        </section>
-      )}
+        )}
+
+        {seeds.length > 0 && (
+          <section className="mt-8" aria-labelledby="suggest-title">
+            <h2 id="suggest-title" className="px-4 pb-1 text-[20px] font-bold tracking-tight">
+              {t("Recommended for this playlist")}</h2>
+            <p className="px-4 pb-2 text-[13px] text-ink-2">{t("Chosen from what is already in it. Tap + to add. It keeps going as you scroll.")}</p>
+            <TrackQueryList
+              query={picks}
+              label={t("Recommended for {v0}", { v0: playlist.name })}
+              href={playlistPath(playlist.id)}
+              empty={{ title: t("No suggestions yet"), body: t("Add a few more songs and ideas will appear here.") }}
+              trailing={(track: Track) => (
+                <>
+                  <IconButton label={t("Add {v0} to {v1}", { v0: track.title, v1: playlist.name })} onClick={() => { useLibrary.getState().addToPlaylist(playlist.id, track); toast.success(t("Added to {v0}", { v0: playlist.name })); }}>
+                    <Plus size={22} aria-hidden />
+                  </IconButton>
+                  <IconButton label={t("More options for {v0}", { v0: track.title })} onClick={() => open('track', track.id)}>
+                    <Ellipsis size={22} aria-hidden />
+                  </IconButton>
+                </>
+              )}
+            />
+          </section>
+        )}
+      </PlaylistLayout>
     </div>
   );
 }
@@ -229,30 +282,37 @@ function CataloguePlaylist({ id }: { id: string }) {
             </IconButton>
           }
         />
-        <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:text-left md:px-6">
-          <Artwork art={{ small: playlist.artwork, medium: playlist.artwork, large: playlist.artwork }} seed={`playlist-${playlist.id}`} priority alt="" sizes="176px" className="size-44 shrink-0 shadow-3" />
-          <div className="min-w-0">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{playlist.is_album ? t("Album") : t("Playlist")}</p>
-            <h1 className="mt-1 text-[30px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[42px]">{playlist.title}</h1>
-            <p className="text-[14px] text-ink-1">
-              {playlist.artist.username} · {playlist.track_count} {playlist.track_count === 1 ? 'track' : 'tracks'}
-              {playlist.duration_ms > 0 && ` · ${formatLongDuration(playlist.duration_ms)}`}
-            </p>
+      </div>
+      <PlaylistLayout
+        cover={<Artwork art={{ small: playlist.artwork, medium: playlist.artwork, large: playlist.artwork }} seed={`playlist-${playlist.id}`} priority alt="" sizes="280px" className="size-44 shrink-0 shadow-3 lg:size-[280px]" />}
+        kind={playlist.is_album ? t("Album") : t("Playlist")}
+        title={playlist.title}
+        meta={
+          <>
+            {playlist.artist.username} · {playlist.track_count} {playlist.track_count === 1 ? 'track' : 'tracks'}
+            {playlist.duration_ms > 0 && ` · ${formatLongDuration(playlist.duration_ms)}`}
+          </>
+        }
+        description={
+          playlist.description.trim() ? (
+            <p className="selectable max-w-prose text-[14.5px] leading-relaxed text-ink-1">{playlist.description.trim().slice(0, 600)}</p>
+          ) : null
+        }
+        controls={
+          <div className="w-full">
+            <PlayControls tracks={members} label={label} href={playlistPath(playlist.id)} />
           </div>
-        </header>
-      </div>
-      {playlist.description.trim() && <p className="selectable max-w-prose px-4 pb-2 text-[14.5px] leading-relaxed text-ink-1 md:px-6">{playlist.description.trim().slice(0, 600)}</p>}
-      <div className="px-4 pb-2 pt-1 md:px-6">
-        <PlayControls tracks={members} label={label} href={playlistPath(playlist.id)} />
-      </div>
-      <TrackList tracks={members} label={label} href={playlistPath(playlist.id)} />
+        }
+      >
+        <TrackList tracks={members} label={label} href={playlistPath(playlist.id)} />
 
-      <section className="mt-8" aria-labelledby="more-title">
-        <h2 id="more-title" className="px-4 pb-1 text-[20px] font-bold tracking-tight md:px-6">
-          {t("More like this playlist")}</h2>
-        <p className="px-4 pb-2 text-[13px] text-ink-2 md:px-6">{t("It keeps going: scroll and more loads.")}</p>
-        <TrackQueryList query={related} label={t("More like {v0}", { v0: playlist.title })} href={playlistPath(playlist.id)} empty={{ title: t("No more to show yet"), body: t("We could not find similar music right now.") }} footer={<p className="px-4 py-6 text-center text-[13px] text-ink-2">{t("That's everything we found.")}</p>} />
-      </section>
+        <section className="mt-8" aria-labelledby="more-title">
+          <h2 id="more-title" className="px-4 pb-1 text-[20px] font-bold tracking-tight">
+            {t("More like this playlist")}</h2>
+          <p className="px-4 pb-2 text-[13px] text-ink-2">{t("It keeps going: scroll and more loads.")}</p>
+          <TrackQueryList query={related} label={t("More like {v0}", { v0: playlist.title })} href={playlistPath(playlist.id)} empty={{ title: t("No more to show yet"), body: t("We could not find similar music right now.") }} footer={<p className="px-4 py-6 text-center text-[13px] text-ink-2">{t("That's everything we found.")}</p>} />
+        </section>
+      </PlaylistLayout>
     </div>
   );
 }

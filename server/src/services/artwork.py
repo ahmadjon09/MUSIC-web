@@ -41,6 +41,7 @@ from .catalog.directory import TrackDirectory
 from .catalog.fetcher import UA_PROFILES
 from .catalog.text import match_score, similarity
 from .discovery import artwork_variants
+from .imgbb import ImageHost
 
 log = logging.getLogger("auralis.art")
 
@@ -63,6 +64,8 @@ class ArtResult:
     body: bytes
     content_type: str
     real: bool  # False for a generated placeholder
+    #: The address of this picture on the image host, when it has been uploaded.
+    hosted: str | None = None
 
     @property
     def cache_control(self) -> str:
@@ -165,6 +168,7 @@ class ArtworkService:
         lookup_alt_url: str | None = None,
         guard: Any = assert_public_url,
         max_cache_bytes: int = 300 * 1024 * 1024,
+        host: "ImageHost | None" = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.directory = directory
@@ -173,12 +177,15 @@ class ArtworkService:
         self.lookup_url = lookup_url if lookup_url is not None else endpoint("ART_LOOKUP_URL")
         self.lookup_alt_url = lookup_alt_url if lookup_alt_url is not None else endpoint("ART_LOOKUP_ALT_URL")
         self.max_cache_bytes = max_cache_bytes
+        self.host = host
         self._guard = guard
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
         self._gate = asyncio.Semaphore(6)
         self._inflight: dict[str, asyncio.Task[ArtResult]] = {}
         self._misses: dict[str, float] = {}
+        self._hosted: dict[str, str] = {}
+        self._host_failed: set[str] = set()
         self.fetched = 0
         self.lookups = 0
         self.fallbacks = 0
@@ -360,7 +367,7 @@ class ArtworkService:
     async def _single_flight(self, key: str, factory: Any) -> ArtResult:
         cached = await asyncio.to_thread(self._read_cached, key)
         if cached is not None:
-            return cached
+            return await self._host(cached)
         task = self._inflight.get(key)
         if task is None or task.done():
             task = asyncio.create_task(factory())
@@ -372,7 +379,30 @@ class ArtworkService:
                 self._inflight.pop(key, None)
         if result.real:
             await asyncio.to_thread(self._write_cached, key, result)
+            result = await self._host(result)
         return result
+
+    async def _host(self, result: ArtResult) -> ArtResult:
+        """Put a picture on the image host, so it is served from there.
+
+        The host is an addition, never a requirement: when there is no key, or
+        the upload fails, the picture is served from here exactly as before. A
+        picture that could not be uploaded is not tried again on every request.
+        """
+        if self.host is None or not self.host.enabled or not result.real:
+            return result
+        digest = hashlib.sha256(result.body).hexdigest()
+        known = self._hosted.get(digest)
+        if known:
+            return ArtResult(result.body, result.content_type, result.real, known)
+        if digest in self._host_failed:
+            return result
+        url = await self.host.hosted_url(result.body, result.content_type)
+        if not url:
+            self._host_failed.add(digest)
+            return result
+        self._hosted[digest] = url
+        return ArtResult(result.body, result.content_type, result.real, url)
 
     def _missed(self, key: str) -> bool:
         stamp = self._misses.get(key)

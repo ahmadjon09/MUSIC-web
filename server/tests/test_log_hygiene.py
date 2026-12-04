@@ -235,12 +235,10 @@ class TestErrorHandlersAndProbesLogErrors:
         assert _safe_primary_error("https://secret.example/x") == "unavailable"
 
     async def test_probe_runner_logs_degraded_and_recovery(
-        self, tmp_path, caplog: pytest.LogCaptureFixture
+        self, db, caplog: pytest.LogCaptureFixture
     ) -> None:
-        from src.core.db import Database
         from src.services.status_store import DEGRADED, OK, ProbeRunner, StatusStore
 
-        db = Database(str(tmp_path / "status.db"))
         store = StatusStore(db)
         states = [(DEGRADED, 120.0, "http_404"), (OK, 35.0, "")]
 
@@ -254,5 +252,4 @@ class TestErrorHandlersAndProbesLogErrors:
         msgs = [rec.message for rec in caplog.records]
         assert "status probe failed" in msgs
         assert "status probe recovered" in msgs
-        db.close()
 

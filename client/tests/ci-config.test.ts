@@ -30,7 +30,7 @@ describe('the CI workflow', () => {
     expect(ci).toMatch(/python3 scripts\/check_anonymity\.py --dist client\/dist/);
   });
 
-  it('builds the client the way Cloudflare does, then dry-runs the Worker', () => {
+  it('builds the client the way Cloudflare does, then checks the built site', () => {
     // Each as a whole line, so `npm run build` is not satisfied by a longer command that starts with it.
     const steps = ['npm ci', 'npm run typecheck', 'npm test', 'npm run build', 'npm run check:cf'];
     for (const step of steps) expect(ci, step).toMatch(new RegExp(`^\\s*(?:- )?run: ${step.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm')); // `- run:` or a `run:` under a named step
@@ -55,13 +55,20 @@ describe('the Cloudflare deploy workflow', () => {
 
   it('runs the same checks as CI before it ships anything', () => {
     const at = (step: string) => deploy.indexOf(step);
-    const steps = ['npm run typecheck', 'npm test', 'npm run build\n', 'npm run check:cf', 'wrangler deploy -c dist/server/wrangler.json'];
+    const steps = ['npm run typecheck', 'npm test', 'npm run build\n', 'npm run check:cf', 'wrangler deploy'];
     steps.forEach((step) => expect(at(step), step).toBeGreaterThan(-1));
     expect(steps.map(at)).toEqual([...steps.map(at)].sort((a, b) => a - b)); // in this order
   });
 
   it('checks the live site afterwards: the shell, a deep link, the service worker, the manifest', () => {
     for (const path of ['check "/" 200', 'check "/library" 200', 'check "/sw.js" 200', 'check "/manifest.webmanifest" 200']) expect(deploy).toContain(path);
+  });
+
+  it('deploys the static build, with no Worker script anywhere', () => {
+    expect(deploy).not.toContain('wrangler deploy -c');
+    expect(deploy).not.toContain('dist/server/wrangler.json');
+    // The API origin is required: the browser calls the API directly.
+    expect(deploy).toContain('PUBLIC_API_BASE');
   });
 
   it('never puts a credential in the file', () => {

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.config import Settings, get_settings
-from ..core.db import Database
+from ..core.pg import Database
 
 log = logging.getLogger("auralis.dm")
 
@@ -45,8 +45,8 @@ class DMService:
                 """
                 SELECT c.id, c.created_at, c.updated_at
                 FROM dm_conversation c
-                JOIN dm_participant p1 ON p1.conversation_id=c.id AND p1.user_id=?
-                JOIN dm_participant p2 ON p2.conversation_id=c.id AND p2.user_id=?
+                JOIN dm_participant p1 ON p1.conversation_id=c.id AND p1.user_id=%s
+                JOIN dm_participant p2 ON p2.conversation_id=c.id AND p2.user_id=%s
                 WHERE c.kind='direct'
                 LIMIT 1
                 """,
@@ -57,12 +57,12 @@ class DMService:
             now = _now()
             cid = _id("dm")
             conn.execute(
-                "INSERT INTO dm_conversation(id,kind,created_at,updated_at) VALUES (?,?,?,?)",
+                "INSERT INTO dm_conversation(id,kind,created_at,updated_at) VALUES (%s,%s,%s,%s)",
                 (cid, "direct", now, now),
             )
             for uid in users:
                 conn.execute(
-                    "INSERT INTO dm_participant(conversation_id,user_id,joined_at,last_read_at) VALUES (?,?,?,?)",
+                    "INSERT INTO dm_participant(conversation_id,user_id,joined_at,last_read_at) VALUES (%s,%s,%s,%s)",
                     (cid, uid, now, 0),
                 )
             return {"id": cid, "created_at": now, "updated_at": now}
@@ -79,14 +79,14 @@ class DMService:
                        (SELECT body FROM dm_message m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_body,
                        (SELECT kind FROM dm_message m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_kind,
                        (SELECT created_at FROM dm_message m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_at,
-                       (SELECT COUNT(*) FROM dm_message m WHERE m.conversation_id=c.id AND m.created_at > p.last_read_at AND m.sender_id != ?) AS unread
+                       (SELECT COUNT(*) FROM dm_message m WHERE m.conversation_id=c.id AND m.created_at > p.last_read_at AND m.sender_id != %s) AS unread
                 FROM dm_participant p
                 JOIN dm_conversation c ON c.id=p.conversation_id
                 JOIN dm_participant p2 ON p2.conversation_id=c.id AND p2.user_id != p.user_id
                 JOIN users u ON u.id=p2.user_id
                 LEFT JOIN profile_photo ph ON ph.user_id=u.id
-                WHERE p.user_id=?
-                ORDER BY c.updated_at DESC LIMIT ?
+                WHERE p.user_id=%s
+                ORDER BY c.updated_at DESC LIMIT %s
                 """,
                 (user_id, user_id, max(1, min(limit, 100))),
             ).fetchall()
@@ -115,11 +115,11 @@ class DMService:
                 SELECT c.id, c.kind, c.created_at, c.updated_at,
                        u.id AS other_id, u.display_name, u.avatar_seed, ph.digest AS photo_digest
                 FROM dm_conversation c
-                JOIN dm_participant me ON me.conversation_id=c.id AND me.user_id=?
-                JOIN dm_participant p2 ON p2.conversation_id=c.id AND p2.user_id != ?
+                JOIN dm_participant me ON me.conversation_id=c.id AND me.user_id=%s
+                JOIN dm_participant p2 ON p2.conversation_id=c.id AND p2.user_id != %s
                 JOIN users u ON u.id=p2.user_id
                 LEFT JOIN profile_photo ph ON ph.user_id=u.id
-                WHERE c.id=?
+                WHERE c.id=%s
                 """,
                 (user_id, user_id, conversation_id),
             ).fetchone()
@@ -142,7 +142,7 @@ class DMService:
     async def list_messages(self, conversation_id: str, user_id: str, limit: int = 50, before: int | None = None) -> list[dict[str, Any]]:
         await self._assert_member(conversation_id, user_id)
         params: list[Any] = [conversation_id]
-        where = "WHERE conversation_id=?"
+        where = "WHERE conversation_id=%s"
         if before:
             where += " AND created_at < ?"
             params.append(int(before))
@@ -152,7 +152,7 @@ class DMService:
                 f"""
                 SELECT id, sender_id, kind, body, track_id, media_path, media_mime, media_size, expires_at, created_at
                 FROM dm_message {where}
-                ORDER BY created_at DESC LIMIT ?
+                ORDER BY created_at DESC LIMIT %s
                 """,
                 tuple(params),
             ).fetchall()
@@ -222,12 +222,12 @@ class DMService:
             conn.execute(
                 """
                 INSERT INTO dm_message(id,conversation_id,sender_id,kind,body,track_id,media_path,media_mime,media_size,expires_at,created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 """,
                 (msg_id, conversation_id, sender_id, kind, body, track_id, media_path, media_mime, media_size, expires_at, now),
             )
-            conn.execute("UPDATE dm_conversation SET updated_at=? WHERE id=?", (now, conversation_id))
-            conn.execute("UPDATE dm_participant SET last_read_at=? WHERE conversation_id=? AND user_id=?", (now, conversation_id, sender_id))
+            conn.execute("UPDATE dm_conversation SET updated_at=%s WHERE id=%s", (now, conversation_id))
+            conn.execute("UPDATE dm_participant SET last_read_at=%s WHERE conversation_id=%s AND user_id=%s", (now, conversation_id, sender_id))
         await self.db.write(tx)
         return {
             "id": msg_id, "conversation_id": conversation_id, "sender_id": sender_id, "kind": kind,
@@ -241,7 +241,7 @@ class DMService:
         now = _now()
         await self.db.write(
             lambda conn: conn.execute(
-                "UPDATE dm_participant SET last_read_at=? WHERE conversation_id=? AND user_id=?",
+                "UPDATE dm_participant SET last_read_at=%s WHERE conversation_id=%s AND user_id=%s",
                 (now, conversation_id, user_id),
             )
         )
@@ -252,8 +252,8 @@ class DMService:
                 """
                 SELECT m.media_path, m.media_mime, m.expires_at, m.conversation_id
                 FROM dm_message m
-                JOIN dm_participant p ON p.conversation_id=m.conversation_id AND p.user_id=?
-                WHERE m.id=?
+                JOIN dm_participant p ON p.conversation_id=m.conversation_id AND p.user_id=%s
+                WHERE m.id=%s
                 """,
                 (user_id, message_id),
             ).fetchone()
@@ -272,7 +272,7 @@ class DMService:
     async def _assert_member(self, conversation_id: str, user_id: str) -> None:
         row = await self.db.read(
             lambda conn: conn.execute(
-                "SELECT 1 FROM dm_participant WHERE conversation_id=? AND user_id=?",
+                "SELECT 1 FROM dm_participant WHERE conversation_id=%s AND user_id=%s",
                 (conversation_id, user_id),
             ).fetchone()
         )
@@ -283,7 +283,7 @@ class DMService:
         now = _now()
         rows = await self.db.read(
             lambda conn: conn.execute(
-                "SELECT id, media_path FROM dm_message WHERE expires_at IS NOT NULL AND expires_at <= ? AND media_path IS NOT NULL",
+                "SELECT id, media_path FROM dm_message WHERE expires_at IS NOT NULL AND expires_at <= %s AND media_path IS NOT NULL",
                 (now,),
             ).fetchall()
         )
@@ -299,7 +299,7 @@ class DMService:
         if rows:
             await self.db.write(
                 lambda conn: conn.executemany(
-                    "UPDATE dm_message SET media_path=NULL, media_mime=NULL, media_size=NULL WHERE id=?",
+                    "UPDATE dm_message SET media_path=NULL, media_mime=NULL, media_size=NULL WHERE id=%s",
                     [(r["id"],) for r in rows],
                 )
             )

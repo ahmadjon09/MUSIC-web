@@ -23,7 +23,7 @@ os.environ.setdefault("ENFORCE_ORIGIN", "false")
 
 from src.api import deps, routes_account, routes_art, routes_catalog, routes_media, routes_system  # noqa: E402
 from src.core.config import Settings  # noqa: E402
-from src.core.db import Database  # noqa: E402
+from src.core.pg import Database  # noqa: E402
 from src.core.errors import register_error_handlers  # noqa: E402
 from src.services.accounts import AccountService  # noqa: E402
 from src.services.artwork import ArtworkService  # noqa: E402
@@ -225,7 +225,7 @@ class FakeRecognizer:
 
 
 @pytest.fixture(scope="module")
-def client() -> TestClient:
+def client(postgres_dsn: str) -> TestClient:
     cfg = Settings(
         session_secret="api-test-secret",
         environment="test",
@@ -247,7 +247,7 @@ def client() -> TestClient:
     for router in (routes_system, routes_catalog, routes_media, routes_art, routes_account):
         app.include_router(router.router, prefix="/api/v1")
 
-    db = Database(":memory:")
+    db = Database(postgres_dsn, min_size=1, max_size=4)
     directory = TrackDirectory(db)
     discovery = FakeDiscovery()
     catalog = Catalog(cfg, discovery=discovery, primary=None, directory=directory)  # type: ignore[arg-type]

@@ -6,7 +6,7 @@ import re
 import time
 from typing import Any
 
-from ..core.db import Database
+from ..core.pg import Database
 from ..core.errors import InvalidRequest
 
 KEY = re.compile(r"^(playlist|track|preference|interest|like|history|search):[A-Za-z0-9_:-]{1,100}$")
@@ -14,17 +14,16 @@ MAX_VALUE = 600_000
 
 
 class AccountDocuments:
-    def __init__(self, db: Database, mirror=None):
+    def __init__(self, db: Database):
         self.db = db
-        self.mirror = mirror
 
     async def read(self, user_id: str, version: int | None = None) -> dict[str, Any]:
         if version is not None:
-            current = await self.db.read(lambda c: c.execute("SELECT COALESCE(SUM(revision),0) FROM account_document WHERE user_id=?", (user_id,)).fetchone()[0])
+            current = await self.db.read(lambda c: c.execute("SELECT COALESCE(SUM(revision),0) FROM account_document WHERE user_id=%s", (user_id,)).fetchone()[0])
             if current == version:
                 return {}
         rows = await self.db.read(lambda c: c.execute(
-            "SELECT key,value,revision FROM account_document WHERE user_id=?", (user_id,)
+            "SELECT key,value,revision FROM account_document WHERE user_id=%s", (user_id,)
         ).fetchall())
         return {r["key"]: {"value": json.loads(r["value"]), "revision": r["revision"]} for r in rows}
 
@@ -44,20 +43,18 @@ class AccountDocuments:
             raise InvalidRequest("Account update is too large.")
 
         def tx(conn):
-            keys = {row[0] for row in conn.execute("SELECT key FROM account_document WHERE user_id=?", (user_id,))}
+            keys = {row[0] for row in conn.execute("SELECT key FROM account_document WHERE user_id=%s", (user_id,))}
             if len(keys | {key for key, _, _ in encoded}) > 12_000:
                 raise InvalidRequest("Account storage limit reached.")
             for key, value, revision in encoded:
                 conn.execute(
-                    "INSERT INTO account_document(user_id,key,value,revision,updated_at) SELECT ?,?,?,1,? WHERE ?=0 "
+                    "INSERT INTO account_document(user_id,key,value,revision,updated_at) SELECT %s,%s,%s,1,%s WHERE %s=0 "
                     "ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value, revision=account_document.revision+1, "
-                    "updated_at=excluded.updated_at WHERE account_document.revision=?",
+                    "updated_at=excluded.updated_at WHERE account_document.revision=%s",
                     (user_id, key, value, int(time.time()), revision, revision),
                 ) if revision == 0 else conn.execute(
-                    "UPDATE account_document SET value=?,revision=revision+1,updated_at=? WHERE user_id=? AND key=? AND revision=?",
+                    "UPDATE account_document SET value=%s,revision=revision+1,updated_at=%s WHERE user_id=%s AND key=%s AND revision=%s",
                     (value, int(time.time()), user_id, key, revision),
                 )
         await self.db.write(tx)
-        if self.mirror is not None:
-            self.mirror.queue("documents", user_id)
         return await self.read(user_id)

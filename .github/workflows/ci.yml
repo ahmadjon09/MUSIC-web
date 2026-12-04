@@ -29,7 +29,7 @@ jobs:
       - run: python -m pytest tests/ -q
 
   client:
-    name: Client (typecheck, unit tests, build, Worker dry-run, anonymity)
+    name: Client (typecheck, unit tests, build, deploy check, anonymity)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -47,10 +47,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run i18n:check
       - run: npm test
-      # The whole Cloudflare build: the app (dist/client), the Worker and the config the
-      # dashboard's deploy command points at (dist/server). `build:cf` is an alias for it.
+      # The whole Cloudflare build: the app (dist/client), the crawler files and the
+      # record of what it was built against (dist/server). `build:cf` is an alias for it.
       - run: npm run build
-      - name: Validate the Worker bundle (wrangler dry-run)
+        env:
+          PUBLIC_API_BASE: https://api.example.test
+      - name: Check the built site is deployable
         run: npm run check:cf
       # Source, docs, workflows and the bundle that ships to browsers: no service names.
       - name: No service names in the repository or the shipped bundle
@@ -89,6 +91,8 @@ jobs:
             client/e2e/package-lock.json
       - run: npm ci
         working-directory: client
+      # The browser suites use the same-origin proxy: the preview forwards /api
+      # to the demo API, so the build does not name an API origin.
       - run: npm run build
         working-directory: client
       - run: npm ci

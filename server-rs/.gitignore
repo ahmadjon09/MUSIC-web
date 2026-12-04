@@ -1,0 +1,2 @@
+# The Rust build output. It is rebuilt from the sources, and it is large.
+/target/

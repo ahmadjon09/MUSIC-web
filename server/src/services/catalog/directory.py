@@ -24,7 +24,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from ...core.db import Database
+from ...core.pg import Database
 
 log = logging.getLogger("auralis.directory")
 
@@ -133,7 +133,7 @@ class TrackDirectory:
         conn.executemany(
             """
             INSERT INTO tracks(id, source, title, artist, artist_id, duration_ms, genre, art_url, ref, first_seen, last_seen)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title, artist = excluded.artist, artist_id = excluded.artist_id,
                 duration_ms = excluded.duration_ms,
@@ -150,7 +150,7 @@ class TrackDirectory:
         conn.executemany(
             """
             INSERT INTO artists(id, source, name, permalink, art_url, ref, last_seen)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name, permalink = excluded.permalink,
                 art_url = COALESCE(excluded.art_url, artists.art_url),
@@ -167,7 +167,7 @@ class TrackDirectory:
         if entry is not None:
             entry.art_url = art_url
         if self.db is not None:
-            await self.db.write(lambda c: c.execute("UPDATE tracks SET art_url = ? WHERE id = ?", (art_url, track_id)))
+            await self.db.write(lambda c: c.execute("UPDATE tracks SET art_url = %s WHERE id = %s", (art_url, track_id)))
 
     # ------------------------------------------------------------------ reads
     async def track(self, track_id: str) -> DirTrack | None:
@@ -175,7 +175,7 @@ class TrackDirectory:
         if entry is not None or self.db is None:
             return entry
         rows = await self.db.read(
-            lambda c: c.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchall()
+            lambda c: c.execute("SELECT * FROM tracks WHERE id = %s", (track_id,)).fetchall()
         )
         if not rows:
             return None
@@ -197,7 +197,7 @@ class TrackDirectory:
         if missing and self.db is not None:
             for start in range(0, len(missing), 400):
                 batch = missing[start : start + 400]
-                marks = ",".join("?" * len(batch))
+                marks = ",".join(["%s"] * len(batch))
                 rows = await self.db.read(
                     lambda c, b=batch, m=marks: c.execute(f"SELECT * FROM tracks WHERE id IN ({m})", b).fetchall()
                 )
@@ -212,7 +212,7 @@ class TrackDirectory:
         if entry is not None or self.db is None:
             return entry
         rows = await self.db.read(
-            lambda c: c.execute("SELECT * FROM artists WHERE id = ?", (artist_id,)).fetchall()
+            lambda c: c.execute("SELECT * FROM artists WHERE id = %s", (artist_id,)).fetchall()
         )
         if not rows:
             return None
@@ -241,11 +241,11 @@ class TrackDirectory:
 
         def _delete(conn: Any) -> int:
             cur = conn.execute(
-                "DELETE FROM tracks WHERE last_seen < ? "
+                "DELETE FROM tracks WHERE last_seen < %s "
                 "AND id NOT IN (SELECT track_id FROM likes) AND id NOT IN (SELECT track_id FROM plays)",
                 (cutoff,),
             )
-            conn.execute("DELETE FROM artists WHERE last_seen < ?", (cutoff,))
+            conn.execute("DELETE FROM artists WHERE last_seen < %s", (cutoff,))
             return cur.rowcount
 
         return await self.db.write(_delete)

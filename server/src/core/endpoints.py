@@ -26,9 +26,6 @@ _DEFAULTS: dict[str, str] = {
     "DISCOVERY_CACHE_NAMESPACE": "c291bmRjbG91ZA==",
     "DISCOVERY_TRACK_URL": "aHR0cHM6Ly9hcGkuc291bmRjbG91ZC5jb20vdHJhY2tzL3tpZH0=",
     "LYRICS_API_BASE": "aHR0cHM6Ly9scmNsaWIubmV0",
-    # The edge database's management API. It is not a catalogue source and its name is
-    # not a product secret, so it is listed here unmasked (see `redaction_terms`).
-    "D1_API_URL": "aHR0cHM6Ly9hcGkuY2xvdWRmbGFyZS5jb20vY2xpZW50L3Y0",
     "ART_LOOKUP_URL": "aHR0cHM6Ly9hcGkuZGVlemVyLmNvbS9zZWFyY2g=",
     "ART_LOOKUP_ALT_URL": "aHR0cHM6Ly9pdHVuZXMuYXBwbGUuY29tL3NlYXJjaA==",
 }
@@ -63,7 +60,7 @@ _WORD = re.compile(r"[a-z][a-z0-9]{3,}")
 
 #: Entries that are infrastructure of this project rather than a catalogue behind it.
 #: Redacting their names would hide the operator's own tooling from the operator's logs.
-_SELF_HOSTED = frozenset({"D1_API_URL"})
+_SELF_HOSTED = frozenset()
 
 
 def redaction_terms() -> frozenset[str]:

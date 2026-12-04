@@ -1,46 +1,41 @@
 {
-  // Auralis web — one Worker, deployed with `npx wrangler deploy` from this folder
-  // (or `npm run deploy:cf`, which builds first).
+  // Auralis web — static assets, no code.
   //
-  // The app is a static single-page build. Cloudflare serves it from its asset layer
-  // without running any code; the Worker in worker/index.ts is invoked only for
-  // /api/*, where it proxies to the API and applies the edge cache. That keeps
-  // CPU time and subrequests (the Workers limits) proportional to API traffic, not
-  // page views.
+  // There is no Worker script. The app is a single-page build that Cloudflare
+  // serves from its asset layer; the browser calls the API on its own origin
+  // (PUBLIC_API_BASE, baked into the build), so nothing runs on the way to the
+  // API and no request is billed against a Worker.
+  //
+  // What the platform still does for us:
+  //   · `not_found_handling` serves the app shell for a deep link or a refresh,
+  //     which is why there is no `_redirects` rule (Cloudflare rejects one as
+  //     an infinite loop);
+  //   · `_headers` carries the Content-Security-Policy and the cache rules;
+  //   · the asset layer caches every file with a hashed name forever.
+  //
+  // Deploy:
+  //   npm run build
+  //   npx wrangler deploy
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "auralis-client",
-  "main": "worker/index.ts",
   "compatibility_date": "2025-04-01",
 
   "assets": {
     "directory": "./dist/client",
-    "binding": "ASSETS",
     // Deep links and refreshes on any route (/playlist/…, /library, …) get index.html.
-    "not_found_handling": "single-page-application",
-    // API and public metadata routes run in the Worker; other assets bypass it.
-    "run_worker_first": ["/api/*", "/track/*", "/playlist/*", "/robots.txt", "/sitemap.xml", "/", "/charts", "/genres", "/about", "/terms", "/privacy", "/status"]
+    "not_found_handling": "single-page-application"
   },
 
-  // One Worker, one hostname. Preview URLs mint a separate deployment URL for every
-  // upload, which is the fastest way to end up with a long list of workers you never
-  // open. Test with `wrangler dev --local`.
+  // One deployment, one hostname. Preview URLs mint a separate deployment URL
+  // for every upload, which is the fastest way to end up with a long list of
+  // deployments nobody opens.
   "workers_dev": true,
   "routes": [{ "pattern": "auralis.vebox.uz", "custom_domain": true }],
   "preview_urls": false,
-
-  // Smart Placement moves the isolate next to the API host it waits on, instead of
-  // next to the visitor. For a proxy whose slowest step is the upstream call, that
-  // is most of the latency.
-  "placement": { "mode": "smart" },
 
   "observability": {
     "enabled": true,
     // Full-rate logs on every request is noise you pay for. 10% shows errors and trends.
     "head_sampling_rate": 0.1
-  },
-
-  "vars": {
-    // Origin of the API. A runtime variable: change it in the dashboard without a rebuild.
-    "API_ORIGIN": "https://ahmadjon09-fd33d.hf.space"
   }
 }

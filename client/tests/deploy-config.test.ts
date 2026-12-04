@@ -1,65 +1,77 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { serverConfig, stripJsonc } from '../scripts/build-worker.mjs';
+import { PUBLIC_PAGES, checkBuild, robotsFile, sitemapXml, stripJsonc } from '../scripts/build-static.mjs';
 import { contentSecurityPolicy, headersFile, preconnectTag } from '../scripts/static-headers';
 
 const base = JSON.parse(stripJsonc(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8')));
 
-describe('wrangler.jsonc routing rules', () => {
-  it('serves index.html for deep links and refreshes (the single-page fallback)', () => {
+describe('the deployment config', () => {
+  it('serves the app as static files, with no code to run', () => {
+    // No `main`: there is no Worker script, so no request is billed as an invocation.
+    expect(base).not.toHaveProperty('main');
+    expect(base.assets.directory).toBe('./dist/client');
+  });
+
+  it('serves the app shell for a deep link or a refresh', () => {
     expect(base.assets.not_found_handling).toBe('single-page-application');
   });
 
-  it('runs the Worker for API, public share metadata and crawler files only', () => {
-    expect(base.assets.run_worker_first).toEqual(['/api/*', '/track/*', '/playlist/*', '/robots.txt', '/sitemap.xml', '/', '/charts', '/genres', '/about', '/terms', '/privacy', '/status']);
+  it('names no API origin in the config: the browser calls the API itself', () => {
+    expect(base).not.toHaveProperty('vars');
   });
 
-  it('keeps the asset binding so the Worker can fall through safely', () => {
-    expect(base.assets.binding).toBe('ASSETS');
+  it('keeps one deployment and one hostname', () => {
+    expect(base.preview_urls).toBe(false);
+    expect(base.routes).toEqual([{ pattern: 'auralis.vebox.uz', custom_domain: true }]);
   });
 
   it('does not ship a _redirects rule that Cloudflare rejects as an infinite loop', () => {
     // `/* /index.html 200` (and per-route variants) are ignored with a warning on every deploy.
     expect(() => readFileSync(new URL('../public/_redirects', import.meta.url))).toThrow();
   });
+});
 
-  it('points at the Worker source and a build output folder that exist in the repo layout', () => {
-    expect(base.main).toBe('worker/index.ts');
-    expect(base.assets.directory).toBe('./dist/client');
+describe('the crawler files, written at build time', () => {
+  it('tells a crawler where the sitemap is and what to keep out of the way', () => {
+    const robots = robotsFile('https://music.example.com');
+    expect(robots).toContain('Sitemap: https://music.example.com/sitemap.xml');
+    expect(robots).toContain('Disallow: /api/');
+    expect(robots).toContain('Disallow: /library');
+  });
+
+  it('lists the pages, and the tracks the API published', () => {
+    const xml = sitemapXml('https://music.example.com', [
+      { path: '/track/p0123456789abcdef', updated_at: 1_700_000_000 },
+      { path: '/api/v1/secret', updated_at: 1_700_000_000 },
+    ]);
+    for (const page of PUBLIC_PAGES) {
+      expect(xml, page).toContain(`<loc>https://music.example.com${page}</loc>`);
+    }
+    expect(xml).toContain('/track/p0123456789abcdef');
+    expect(xml).not.toContain('/api/v1/secret');
+    expect(xml).toContain('<lastmod>2023-11-14T22:13:20.000Z</lastmod>');
+  });
+
+  it('escapes what it writes into the sitemap', () => {
+    // A path that is not a track never reaches the sitemap at all.
+    expect(sitemapXml('https://music.example.com', [{ path: '/track/a&b', updated_at: 0 }])).not.toContain('a&b');
+    expect(sitemapXml('https://music.example.com/?a=1&b=2')).toContain('&amp;');
   });
 });
 
-describe('the dashboard-compatible config (dist/server/wrangler.json)', () => {
-  it('re-points every path relative to dist/server and keeps the routing rules', () => {
-    const out = serverConfig(base, 'https://api.example.test');
-    expect(out.main).toBe('index.js');
-    expect(out.assets).toMatchObject({
-      directory: '../client',
-      binding: 'ASSETS',
-      not_found_handling: 'single-page-application',
-      run_worker_first: ['/api/*', '/track/*', '/playlist/*', '/robots.txt', '/sitemap.xml', '/', '/charts', '/genres', '/about', '/terms', '/privacy', '/status'],
-    });
-    expect(out.vars.API_ORIGIN).toBe('https://api.example.test');
-    expect(out).not.toHaveProperty('$schema');
-  });
-});
-
-describe('stripJsonc', () => {
-  it('removes comments and trailing commas but leaves strings alone', () => {
-    const parsed = JSON.parse(
-      stripJsonc(`{
-        // a line comment
-        "url": "https://example.test/a//b", /* block */
-        "list": [1, 2,],
-        "text": "not // a comment",
-      }`),
-    );
-    expect(parsed).toEqual({ url: 'https://example.test/a//b', list: [1, 2], text: 'not // a comment' });
-  });
-
-  it('copes with escaped quotes inside strings', () => {
-    expect(JSON.parse(stripJsonc('{"a": "say \\"hi\\" // still text"}'))).toEqual({ a: 'say "hi" // still text' });
+describe('the built site', () => {
+  it('has everything a deploy needs', () => {
+    // The build has to exist for this to mean anything; skip when it does not.
+    let files: string[];
+    try {
+      files = checkBuild().files;
+    } catch {
+      return;
+    }
+    expect(files).toContain('_headers');
+    expect(files).toContain('robots.txt');
+    expect(files).toContain('sitemap.xml');
   });
 });
 
@@ -79,6 +91,12 @@ describe('generated headers', () => {
     expect(preconnectTag('https://api.example.test')).toContain('rel="preconnect"');
   });
 
+  it('allows the image host, or every cover would be blocked', () => {
+    const csp = contentSecurityPolicy([], 'https://api.example.test');
+    expect(csp).toContain('img-src');
+    expect(csp).toContain('https://i.ibb.co');
+  });
+
   it('lets the app use the microphone for song recognition and nothing else sensitive', () => {
     const file = headersFile(contentSecurityPolicy([], ''));
     expect(file).toContain('microphone=(self)');
@@ -91,20 +109,27 @@ describe('generated headers', () => {
 describe('the build commands a dashboard may run', () => {
   const scripts = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> }).scripts;
 
-  // Cloudflare's dashboard is set up once, by hand, with either `npm run build` or `npm run build:cf`
-  // and a deploy command that may point at dist/server/wrangler.json. Both names must leave
-  // behind everything that deploy command reads; a build that wrote only dist/client would turn
-  // every production build red with a "config not found" at the last step.
-  it('`npm run build` writes the app and the Worker half, so no other step is needed before deploying', () => {
-    expect(scripts.build).toBe('vite build && node scripts/build-worker.mjs');
+  it('`npm run build` writes the app and the crawler files, so no other step is needed before deploying', () => {
+    expect(scripts.build).toBe('vite build && node scripts/build-static.mjs');
   });
 
   it('`npm run build:cf` is the same command, not a second one that can drift', () => {
     expect(scripts['build:cf']).toBe('npm run build');
   });
 
-  it('the dry-run and the deploy script read the file that build writes', () => {
-    expect(scripts['check:cf']).toContain('-c dist/server/wrangler.json');
-    expect(scripts['deploy:cf']).toContain('-c dist/server/wrangler.json');
+  it('deploys the static build, with no Worker script anywhere', () => {
+    expect(scripts['deploy:cf']).toContain('wrangler deploy');
+    expect(scripts['deploy:cf']).not.toContain('wrangler pages deploy');
+  });
+
+  it('checks the build instead of deploying it', () => {
+    // A dry run: the bundle is built and checked, nothing is published.
+    expect(scripts['check:cf']).toContain('wrangler deploy --dry-run');
+    expect(scripts['check:cf']).not.toContain('npm run deploy');
+  });
+
+  it('checks the build before publishing it, so a build without an API origin is never deployed', () => {
+    expect(scripts['check:cf']).toContain('scripts/build-static.mjs --check');
+    expect(scripts['deploy:cf']).toContain('scripts/build-static.mjs --check');
   });
 });

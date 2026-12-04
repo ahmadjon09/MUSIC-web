@@ -1,19 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { cacheControl, cacheKey, cacheRule, storable } from '../worker/cache-policy';
+import { lifetimeOf, mayCache, NEVER_CACHE, PUBLIC_READS, underPrefix } from '../src/lib/cache-policy';
 
-const url = (path: string) => new URL(path, 'https://auralis-client.example.workers.dev');
+const request = (method = 'GET', headers: Record<string, string> = {}) => ({
+  method,
+  headers: { has: (name: string) => name.toLowerCase() in headers, ...headers },
+});
 
 describe('what may be cached', () => {
   it('keeps session-bound and signed endpoints out of the cache', () => {
     for (const path of [
       '/api/v1/session',
       '/api/v1/resolve/123',
-      '/api/v1/stream/123?sig=x',
+      '/api/v1/stream/123',
       '/api/v1/recognize',
       '/api/v1/metrics',
       '/api/v1/diagnostics/catalog',
+      '/api/v1/status',
     ]) {
-      expect(cacheRule('GET', url(path)), path).toBeNull();
+      expect(mayCache(request(), path), path).toBe(false);
     }
   });
 
@@ -21,113 +25,96 @@ describe('what may be cached', () => {
     for (const path of [
       '/api/v1/auth/login',
       '/api/v1/auth/register',
-      '/api/v1/auth/logout',
       '/api/v1/me',
-      '/api/v1/admin/dashboard',
-      '/api/v1/admin/users',
-      '/api/v1/admin/audit',
       '/api/v1/me/events',
-      '/api/v1/me/sync',
+      '/api/v1/admin/users',
+      '/api/v1/dm/conversations',
+      '/api/v1/users/search',
     ]) {
-      expect(cacheRule('GET', url(path)), path).toBeNull();
+      expect(mayCache(request(), path), path).toBe(false);
     }
-    expect(cacheRule('PATCH', url('/api/v1/me'))).toBeNull();
+  });
+
+  it('never caches a request that carried the account token', () => {
+    expect(mayCache(request('GET', { 'x-auth-token': 'abc' }), '/api/v1/charts')).toBe(false);
+    expect(mayCache(request('GET'), '/api/v1/charts')).toBe(true);
+  });
+
+  it('never caches anything but a read', () => {
+    expect(mayCache(request('POST'), '/api/v1/charts')).toBe(false);
+    expect(mayCache(request('DELETE'), '/api/v1/charts')).toBe(false);
+    expect(mayCache(request('HEAD'), '/api/v1/charts')).toBe(true);
   });
 
   it('matches whole path segments, not look-alike prefixes', () => {
-    // `/api/v1/me` must not swallow other routes that merely start with the same letters
-    expect(cacheRule('GET', url('/api/v1/media/anything'))).toBeNull(); // unknown, so uncached
-    expect(cacheRule('GET', url('/api/v1/metrics'))).toBeNull();
-    // and the cacheable list still works under a similar name
-    expect(cacheRule('GET', url('/api/v1/charts?limit=5'))).not.toBeNull();
-    expect(cacheRule('GET', url('/api/v1/statuses'))).toBeNull(); // unknown
-    expect(cacheRule('GET', url('/api/v1/status'))).toBeNull();
-    expect(cacheRule('GET', url('/api/v1/status/anything'))).toBeNull();
+    expect(mayCache(request(), '/api/v1/media/anything')).toBe(false);
+    expect(mayCache(request(), '/api/v1/statuses')).toBe(false);
+    expect(mayCache(request(), '/api/v1/charts?limit=5')).toBe(true);
   });
 
-  it('treats one genre and the list of genres as different things', () => {
-    expect(cacheRule('GET', url('/api/v1/genres'))?.ttl).toBe(600);
-    expect(cacheRule('GET', url('/api/v1/genres/lofi'))?.ttl).toBe(120);
-  });
-
-  it('lets the edge keep the public status data for half a minute', () => {
-    expect(cacheRule('GET', url('/api/v1/uptime'))).toMatchObject({ ttl: 30, swr: 120 });
-  });
-
-  it('caches images and lets the origin decide how long', () => {
-    for (const path of ['/api/v1/art/p0123456789abcdef?s=md', '/api/v1/art/artist/q01234567890abc', '/api/v1/art/u/sig/payload']) {
-      expect(cacheRule('GET', url(path)), path).toMatchObject({ upstream: true });
-    }
-    // avatars carry their own immutable header and are not re-keyed at the edge
-    expect(cacheRule('GET', url('/api/v1/avatar/' + 'a'.repeat(64) + '.svg'))).toBeNull();
-  });
-
-  it('never caches anything but reads', () => {
-    expect(cacheRule('POST', url('/api/v1/session'))).toBeNull();
-    expect(cacheRule('POST', url('/api/v1/charts'))).toBeNull();
-    expect(cacheRule('HEAD', url('/api/v1/charts'))).not.toBeNull();
-  });
-
-  it('caches catalogue reads and pages', () => {
-    expect(cacheRule('GET', url('/api/v1/charts?limit=20'))).toMatchObject({ ttl: 60 });
-    expect(cacheRule('GET', url('/api/v1/genres/lofi?limit=24'))?.ttl).toBe(120);
-    expect(cacheRule('GET', url('/api/v1/search?q=x&type=tracks'))?.ttl).toBe(60);
-  });
-
-  it('only ever decides about API paths: pages and assets belong to the static layer', () => {
-    for (const path of ['/', '/charts', '/track/p0123456789abcdef', '/assets/index.abc123.js', '/favicon.svg', '/sw.js']) {
-      expect(cacheRule('GET', url(path)), path).toBeNull();
+  it('caches the public catalogue reads', () => {
+    for (const path of [
+      '/api/v1/charts',
+      '/api/v1/genres',
+      '/api/v1/genres/lofi',
+      '/api/v1/search?q=x',
+      '/api/v1/tracks/p0123456789abcdef',
+      '/api/v1/artists/q01234567890abc',
+      '/api/v1/playlists/9001',
+      '/api/v1/lyrics/p0123456789abcdef',
+      '/api/v1/uptime',
+      '/api/v1/art/p0123456789abcdef',
+    ]) {
+      expect(mayCache(request(), path), path).toBe(true);
     }
   });
 
-  it('ignores unknown API paths instead of guessing', () => {
-    expect(cacheRule('GET', url('/api/v1/unknown'))).toBeNull();
+  it('keeps the two lists in step with each other', () => {
+    // Every path the API marks as public must be a read the browser may keep,
+    // and every path the API marks as private must not be.
+    for (const prefix of PUBLIC_READS) {
+      expect(NEVER_CACHE.includes(prefix), prefix).toBe(false);
+    }
+    for (const prefix of NEVER_CACHE) {
+      expect(PUBLIC_READS.includes(prefix), prefix).toBe(false);
+    }
   });
 });
 
-describe('cache keys', () => {
-  it('normalises parameter order and drops tracking junk', () => {
-    const a = cacheKey(url('/api/v1/search?q=lofi&type=tracks'));
-    const b = cacheKey(url('/api/v1/search?type=tracks&q=lofi&utm_source=x&fbclid=1'));
-    expect(a).toBe(b);
+describe('path prefixes', () => {
+  it('matches the path itself or something below it', () => {
+    expect(underPrefix('/api/v1/me', '/api/v1/me')).toBe(true);
+    expect(underPrefix('/api/v1/me/state', '/api/v1/me')).toBe(true);
+    expect(underPrefix('/api/v1/media/x', '/api/v1/me')).toBe(false);
   });
 
-  it('keeps parameters that change the response', () => {
-    expect(cacheKey(url('/api/v1/search?q=lofi'))).not.toBe(cacheKey(url('/api/v1/search?q=house')));
+  it('treats a trailing slash as "strictly inside"', () => {
+    expect(underPrefix('/api/v1/genres/lofi', '/api/v1/genres/')).toBe(true);
+    expect(underPrefix('/api/v1/genres', '/api/v1/genres/')).toBe(false);
   });
 });
 
-describe('storing a response', () => {
-  it('refuses anything that belongs to one listener', () => {
-    expect(storable(new Response('x', { status: 200, headers: { 'set-cookie': 'a=b' } }))).toBe(false);
-    expect(storable(new Response('x', { status: 200, headers: { 'cache-control': 'private, max-age=60' } }))).toBe(false);
-    expect(storable(new Response('x', { status: 200, headers: { 'cache-control': 'no-store' } }))).toBe(false);
-    expect(storable(new Response('x', { status: 404 }))).toBe(false);
+describe('the lifetime the API states', () => {
+  it('reads it out of the Cache-Control header', () => {
+    expect(lifetimeOf('public, max-age=60, s-maxage=60, stale-while-revalidate=300')).toEqual({
+      maxAge: 60,
+      staleWhileRevalidate: 300,
+    });
   });
 
-  it('accepts plain public responses', () => {
-    expect(storable(new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } }))).toBe(true);
-    expect(storable(new Response('{}', { headers: { 'content-type': 'application/json' } }))).toBe(true);
+  it('prefers the shared-cache lifetime when there is one', () => {
+    expect(lifetimeOf('public, max-age=30, s-maxage=600')?.maxAge).toBe(600);
   });
 
-  it('writes a Cache-Control the edge understands', () => {
-    expect(cacheControl({ ttl: 60, swr: 300 })).toBe(
-      'public, max-age=60, s-maxage=60, stale-while-revalidate=300',
-    );
+  it('refuses a lifetime for a private answer', () => {
+    expect(lifetimeOf('private, max-age=60')).toBeNull();
+    expect(lifetimeOf('no-store')).toBeNull();
+    expect(lifetimeOf('')).toBeNull();
+    expect(lifetimeOf(null)).toBeNull();
   });
 
-  it("keeps the origin's own lifetime for images, and ours when it gave none", () => {
-    const art = { ttl: 3600, swr: 86_400, upstream: true };
-    expect(cacheControl(art, 'public, max-age=31536000, immutable')).toBe('public, max-age=31536000, immutable');
-    // a generated placeholder is short-lived on purpose; the edge must not stretch it
-    expect(cacheControl(art, 'public, max-age=900')).toBe('public, max-age=900');
-    expect(cacheControl(art, null)).toBe('public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
-    expect(cacheControl(art, 'no-cache')).toBe('public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
-    // an origin that says private or no-store is never turned into a public lifetime
-    expect(cacheControl(art, 'private, max-age=60')).toBe('public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
-    // a rule that is not marked `upstream` always writes its own
-    expect(cacheControl({ ttl: 60, swr: 300 }, 'public, max-age=5')).toBe(
-      'public, max-age=60, s-maxage=60, stale-while-revalidate=300',
-    );
+  it('treats a header without a lifetime as no lifetime', () => {
+    expect(lifetimeOf('public')).toBeNull();
+    expect(lifetimeOf('no-cache')).toBeNull();
   });
 });

@@ -1,0 +1,25 @@
+[package]
+name = "auralis"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.75"
+description = "The Auralis API, in Rust."
+license = "MIT"
+
+# No dependencies, on purpose.
+#
+# The crate registry is not reachable from every place this is built, and a
+# server that depends on nothing has nothing to update and nothing to audit.
+# Everything it needs — HTTP, JSON, PostgreSQL, SHA-256 — is written here.
+[dependencies]
+
+[[bin]]
+name = "auralis"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
