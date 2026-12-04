@@ -35,15 +35,26 @@ _URL_START = re.compile(r"https?://", re.IGNORECASE)
 _MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\((?P<url>.+)\)\s*$", re.DOTALL)
 _STRAY_EQUALS = re.compile(r"%=([0-9A-Fa-f]{2})")
 _UI_LABELS = re.compile(
-    r"(?:\s+(?:play|pause|download|listen|mp3|скачать|слушать|скачать mp3|download mp3))+\s*$", re.IGNORECASE
+    r"(?:\s+(?:play|pause|download|listen|mp3|скачать|слушать|скачать mp3|download mp3|qo['’]?shig['’]?ini\s+yuklab\s+olish|yuklab\s+olish|tinglash))+\s*$",
+    re.IGNORECASE,
 )
+_UI_PHRASE = re.compile(
+    r"^(?:play|pause|download|listen|mp3|скачать|слушать|скачать mp3|download mp3|yuklab olish|tinglash|qo['’]?shig['’]?ini yuklab olish)$",
+    re.IGNORECASE,
+)
+_DOWNLOAD_PHRASE = re.compile(r"download|yuklab\s+olish|qo['’]?shig['’]?ini|скачать|слушать", re.IGNORECASE)
 _MP3_IN_TEXT = re.compile(r"https?://[^\s\"'<>\\]+?\.mp3(?:\?[^\s\"'<>\\]*)?", re.IGNORECASE)
 _DURATION = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})")
+_DURATION_TAIL = re.compile(r"(?:\s*[-–—|•·]?\s*[\(\[]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\)\]]?)\s*$")
+_DURATION_HEAD = re.compile(r"^\s*[\(\[]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\)\]]?(?:\s*[-–—|•·]?\s*|\s+)")
+_BG_IMAGE_URL = re.compile(r"""url\(\s*['"]?([^'")]+)['"]?\s*\)""", re.IGNORECASE)
+_PLACEHOLDER_IMAGE = re.compile(r"(?:^|/)(?:no[_-]?photo|nophoto|no[_-]?image|placeholder|blank|spacer|pixel|default[_-]?(?:track|cover|avatar))\.", re.IGNORECASE)
 _BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _DASH_SPLIT = re.compile(r"\s+[-–—]\s+")
 
 _CONTAINER_TAGS = {"li", "tr", "article", "div", "p", "section"}
 _ATTRIBUTE_NAMES = ("data-mp3", "data-url", "data-src", "data-file", "data-audio", "data-stream", "data-track", "href", "src")
+_IMAGE_ATTRS = ("data-src", "data-lazy-src", "data-lazy", "data-original", "data-thumb", "data-img", "data-image", "data-cover", "src")
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,18 +165,45 @@ def parse_duration(text: str | None) -> int:
     return int(hours_raw or 0) * 3600 + minutes * 60 + seconds
 
 
+def strip_duration(text: str | None) -> tuple[str, int]:
+    """Strip a leading or trailing ``MM:SS`` / ``H:MM:SS`` timestamp and return ``(clean_text, seconds)``."""
+    value = clean(text)
+    if not value:
+        return "", 0
+    found = 0
+    for _ in range(2):
+        tail = _DURATION_TAIL.search(value)
+        if tail:
+            dur = parse_duration(tail.group(1))
+            if dur > 0:
+                found = found or dur
+                value = value[: tail.start()].strip(" \t\r\n-–—|•·")
+                continue
+        head = _DURATION_HEAD.match(value)
+        if head:
+            dur = parse_duration(head.group(1))
+            if dur > 0:
+                found = found or dur
+                value = value[head.end() :].strip(" \t\r\n-–—|•·")
+                continue
+        break
+    return clean(value), found
+
+
 def split_filename(url: str) -> tuple[str, str]:
     """``Artist - Title_(site.net).mp3`` -> (artist, title)."""
     name = unquote(urlsplit(url).path.rsplit("/", 1)[-1])
     name = re.sub(r"\.mp3$", "", name, flags=re.IGNORECASE).replace("_", " ")
-    return split_label(clean(name))
+    cleaned, _ = strip_duration(clean(name))
+    return split_label(cleaned)
 
 
 def split_label(label: str) -> tuple[str, str]:
-    parts = _DASH_SPLIT.split(label, maxsplit=1)
+    cleaned, _ = strip_duration(label)
+    parts = _DASH_SPLIT.split(cleaned, maxsplit=1)
     if len(parts) == 2 and parts[0].strip() and parts[1].strip():
         return clean(parts[0]), clean(parts[1])
-    return "", clean(label)
+    return "", cleaned
 
 
 def _text(node: LexborNode | None) -> str:
@@ -180,21 +218,84 @@ def _first(node: LexborNode, *selectors: str) -> LexborNode | None:
     return None
 
 
-def _image_url(node: LexborNode, origin: str) -> str | None:
-    image = node.css_first("img")
-    if image is None:
-        image = node.css_first("source[srcset]")
-    if image is None:
-        return None
-    attrs = image.attributes
-    value = next((attrs.get(name) for name in (
-        "data-src", "data-lazy-src", "data-original", "data-image", "data-cover", "src"
-    ) if attrs.get(name)), None)
-    if not value and attrs.get("srcset"):
-        value = attrs["srcset"].split(",", 1)[0].strip().split()[0]
+def _is_usable_image(value: str | None) -> bool:
     if not value:
+        return False
+    low = value.strip().lower()
+    if low.startswith(("data:", "javascript:", "#")):
+        return False
+    return _PLACEHOLDER_IMAGE.search(low) is None
+
+
+def _resolve_image_candidate(raw: str | None, origin: str) -> str | None:
+    if not _is_usable_image(raw):
         return None
-    return extract_url(urljoin(origin.rstrip("/") + "/", value), origin)
+    assert raw is not None
+    joined = urljoin(origin.rstrip("/") + "/", raw.strip()) if origin else raw.strip()
+    return extract_url(joined, origin)
+
+
+def _image_url(node: LexborNode, origin: str) -> str | None:
+    for image in node.css("img"):
+        attrs = image.attributes
+        for name in _IMAGE_ATTRS:
+            resolved = _resolve_image_candidate(attrs.get(name), origin)
+            if resolved:
+                return resolved
+        for srcset_attr in ("data-srcset", "srcset"):
+            srcset = attrs.get(srcset_attr)
+            if srcset:
+                first_entry = srcset.split(",", 1)[0].strip().split()[0]
+                resolved = _resolve_image_candidate(first_entry, origin)
+                if resolved:
+                    return resolved
+    for source in node.css("source[srcset], source[data-srcset]"):
+        attrs = source.attributes
+        srcset = attrs.get("data-srcset") or attrs.get("srcset") or ""
+        if srcset:
+            first_entry = srcset.split(",", 1)[0].strip().split()[0]
+            resolved = _resolve_image_candidate(first_entry, origin)
+            if resolved:
+                return resolved
+    for elem in [node, *node.css("[data-bg], [data-background], [data-background-image], [style*='background']")]:
+        attrs = elem.attributes
+        for name in ("data-bg", "data-background", "data-background-image"):
+            resolved = _resolve_image_candidate(attrs.get(name), origin)
+            if resolved:
+                return resolved
+        style = attrs.get("style") or ""
+        if style:
+            match = _BG_IMAGE_URL.search(style)
+            if match:
+                resolved = _resolve_image_candidate(match.group(1), origin)
+                if resolved:
+                    return resolved
+    return None
+
+
+def _leaf_text_segments(node: LexborNode, *, skip_text: str = "") -> list[str]:
+    """Distinct non-UI, non-duration leaf text segments inside a track card."""
+    segments: list[str] = []
+    seen: set[str] = set()
+    for child in node.traverse(include_text=True):
+        if child.tag != "-text":
+            continue
+        parent_tag = child.parent.tag if child.parent is not None else ""
+        if parent_tag in ("script", "style", "noscript"):
+            continue
+        raw = clean(child.text(strip=True))
+        if not raw or (skip_text and raw == skip_text):
+            continue
+        if _UI_PHRASE.match(raw) or _DOWNLOAD_PHRASE.search(raw):
+            continue
+        stripped, _dur = strip_duration(raw)
+        if not stripped or stripped.isdigit() or re.fullmatch(r"\d+[.)]?", stripped):
+            continue
+        key = stripped.casefold()
+        if key not in seen:
+            seen.add(key)
+            segments.append(stripped)
+    return segments
 
 
 def looks_like_challenge(html: str) -> bool:
@@ -310,7 +411,11 @@ def _structured(tree: LexborHTMLParser, origin: str) -> tuple[list[Row], int]:
         mp3 = valid_public_mp3_url(node.attributes.get("data-mp3"), origin)
         if not mp3:
             continue
-        duration = parse_duration(_text(_first(node, ".dur", ".duration", "[class*='dur']")))
+        duration = parse_duration(_text(_first(node, ".dur", ".duration", "[class*='dur']", ".time", "[class*='time']", "time")))
+        if duration <= 0:
+            dur_attr = node.attributes.get("data-duration") or node.attributes.get("data-time")
+            if dur_attr and dur_attr.isdigit():
+                duration = int(dur_attr)
         if duration <= 0:
             # Restricted / non-public tracks on listing & artist pages carry no playable duration.
             continue
@@ -329,11 +434,12 @@ def _structured(tree: LexborHTMLParser, origin: str) -> tuple[list[Row], int]:
             file_artist, file_title = split_filename(mp3)
             artist = artist or file_artist
             title = title or file_title
+        title, _ = strip_duration(title)
         if not title:
             continue
 
         page_path = None
-        for anchor in node.css('a[href*="/song/"]'):
+        for anchor in node.css('a[href*="/song/"], a[href*="/music/"]'):
             page_path = normalize_path(anchor.attributes.get("href"), origin)
             if page_path:
                 break
@@ -349,6 +455,21 @@ def _structured(tree: LexborHTMLParser, origin: str) -> tuple[list[Row], int]:
             )
         )
     return rows, weak
+
+
+def _container_node(node: LexborNode) -> LexborNode:
+    current: LexborNode | None = node
+    fallback: LexborNode = node
+    for _ in range(4):
+        if current is None:
+            break
+        if current.tag in _CONTAINER_TAGS:
+            fallback = current
+            text = _text(current)
+            if len(text) >= 5:
+                return current
+        current = current.parent
+    return fallback
 
 
 def _container_text(node: LexborNode) -> str:
@@ -371,6 +492,90 @@ def _container_text(node: LexborNode) -> str:
     return ""
 
 
+def _extract_attr_metadata(node: LexborNode, container: LexborNode, url: str, origin: str) -> tuple[str, str, int, str | None, str | None, str | None]:
+    own = _text(node)
+    raw_artist = clean(
+        node.attributes.get("data-artist")
+        or container.attributes.get("data-artist")
+        or _text(_first(container, ".track__artist", ".artist", "[class*='artist']", "[class*='singer']", "[class*='author']", 'a[href*="/artist/"]'))
+    )
+    raw_title = clean(
+        node.attributes.get("data-title")
+        or container.attributes.get("data-title")
+        or _text(_first(container, ".track__title", ".title", "[class*='title']", "[class*='song-name']", "[class*='track-name']"))
+    )
+
+    duration = parse_duration(
+        _text(_first(container, ".dur", ".duration", "[class*='dur']", ".time", "[class*='time']", "time"))
+    )
+    if duration <= 0:
+        dur_attr = node.attributes.get("data-duration") or container.attributes.get("data-duration")
+        if dur_attr and dur_attr.isdigit():
+            duration = int(dur_attr)
+
+    container_text = _container_text(node)
+    stripped_container, text_dur = strip_duration(container_text)
+    if duration <= 0:
+        duration = text_dur
+
+    artist, title = raw_artist, raw_title
+    if title:
+        title, t_dur = strip_duration(title)
+        if duration <= 0:
+            duration = t_dur
+
+    if not (artist and title):
+        music_labels: list[str] = []
+        for link in container.css('a[href*="/music/"], a[href*="/song/"]'):
+            val, link_dur = strip_duration(_text(link))
+            if duration <= 0:
+                duration = link_dur
+            if val and len(val) <= 120 and not _DOWNLOAD_PHRASE.search(val) and not _UI_PHRASE.match(val):
+                if val not in music_labels:
+                    music_labels.append(val)
+        if not artist and len(music_labels) >= 2:
+            artist, title = music_labels[0], music_labels[1]
+        elif not artist and not title and len(music_labels) == 1:
+            g_a, g_t = split_label(music_labels[0])
+            artist, title = artist or g_a, title or g_t
+
+    if not (artist and title):
+        segments = _leaf_text_segments(container, skip_text=own)
+        if not artist and not title and len(segments) == 2:
+            artist, title = segments[0], segments[1]
+        elif artist and not title:
+            title = next((s for s in segments if s.casefold() != artist.casefold()), "")
+
+    if not (artist and title):
+        g_artist, g_title = split_label(stripped_container)
+        artist = artist or g_artist
+        title = title or g_title
+
+    if (not artist or not title or len(title) > 160):
+        f_artist, f_title = split_filename(url)
+        if not title or len(title) > 160:
+            artist, title = f_artist, f_title
+        elif not artist and f_artist:
+            artist = f_artist
+            if f_title and len(f_title) < len(title):
+                title = f_title
+
+    title, extra_dur = strip_duration(title)
+    if duration <= 0:
+        duration = extra_dur
+
+    page_path = None
+    for anchor in container.css('a[href*="/song/"], a[href*="/music/"]'):
+        p = normalize_path(anchor.attributes.get("href"), origin)
+        if p and not p.rstrip("/").endswith("/download"):
+            page_path = p
+            break
+    artist_node = _first(container, 'a[href*="/artist/"]')
+    artist_path = normalize_path(artist_node.attributes.get("href"), origin) if artist_node else None
+    image = _image_url(container, origin)
+    return clean(artist), clean(title), duration, page_path, artist_path, image
+
+
 def _attributes(tree: LexborHTMLParser, origin: str) -> list[Row]:
     rows: list[Row] = []
     seen: set[str] = set()
@@ -384,12 +589,22 @@ def _attributes(tree: LexborHTMLParser, origin: str) -> list[Row]:
             if not url or url in seen:
                 continue
             seen.add(url)
-            artist, title = split_label(_container_text(node))
-            if not title or len(title) > 160:
-                artist, title = split_filename(url)
+            container = _container_node(node)
+            artist, title, duration, page_path, artist_path, image = _extract_attr_metadata(node, container, url, origin)
             if not title:
                 continue
-            rows.append(Row(key=_row_key(None, artist, title, url), title=title, artist=artist, mp3_url=url))
+            rows.append(
+                Row(
+                    key=_row_key(page_path, artist, title, url),
+                    title=title,
+                    artist=artist,
+                    mp3_url=url,
+                    duration_s=duration,
+                    page_path=page_path,
+                    artist_path=artist_path,
+                    image_url=image,
+                )
+            )
     return rows
 
 
@@ -475,30 +690,59 @@ def parse_music_pages(html: str, origin: str = "") -> Listing:
         duration = parse_duration(_text(card)) if card is not None else 0
         image = _image_url(card, origin) if card is not None else None
         image_node = card.css_first("img") if card is not None else None
-        image_title = clean(image_node.attributes.get("alt") or "") if image_node is not None else ""
-        labels = []
+        raw_alt = clean(image_node.attributes.get("alt") or "") if image_node is not None else ""
+        if _DOWNLOAD_PHRASE.search(raw_alt) or "audio player" in raw_alt.lower():
+            raw_alt = ""
+        image_title, alt_dur = strip_duration(raw_alt)
+        if duration <= 0:
+            duration = alt_dur
+        labels: list[str] = []
         if card is not None:
             for link in card.css('a[href*="/music/"]'):
                 if normalize_path(link.attributes.get("href"), origin) != page_path:
                     continue
-                value = _text(link)
-                if value and len(value) <= 120 and not re.search(r"download|yuklab olish|qo['’]?shig['’]?ini", value, re.I):
+                value, link_dur = strip_duration(_text(link))
+                if duration <= 0:
+                    duration = link_dur
+                if value and len(value) <= 120 and not _DOWNLOAD_PHRASE.search(value) and not _UI_PHRASE.match(value):
                     if value not in labels:
                         labels.append(value)
+        clean_label, label_dur = strip_duration(_UI_LABELS.sub("", label))
+        if duration <= 0:
+            duration = label_dur
         if not artist and len(labels) > 1:
             # The observed card order is artist first, song title second. Do not
             # infer these roles from string length: short artist names are common.
             artist, title = labels[0], labels[-1]
             if image_title:
-                title = image_title
-                artist = next((value for value in labels if value != title), artist)
+                alt_a, alt_t = split_label(image_title)
+                if alt_a:
+                    artist, title = alt_a, alt_t
+                else:
+                    title = image_title
+                    artist = next((value for value in labels if value.casefold() != title.casefold()), artist)
         elif artist:
-            title = image_title or label
+            title = image_title or clean_label
             if title.casefold() == artist.casefold():
                 title = next((value for value in labels if value.casefold() != artist.casefold()), "")
         else:
-            artist, title = split_label(label)
-            title = image_title or title
+            # When only a single anchor wraps the whole card (e.g. <div>Artist</div><div>Title</div><span>03:54</span>),
+            # recover distinct DOM leaf segments before falling back to dash splitting.
+            segments = _leaf_text_segments(card) if card is not None else []
+            if len(segments) >= 2:
+                artist, title = segments[0], segments[1]
+            else:
+                artist, title = split_label(clean_label)
+            if image_title:
+                alt_a, alt_t = split_label(image_title)
+                if alt_a:
+                    artist = artist or alt_a
+                    title = alt_t
+                elif not artist or image_title.casefold() != artist.casefold():
+                    title = image_title
+        title, tail_dur = strip_duration(title)
+        if duration <= 0:
+            duration = tail_dur
         artist = clean(artist)
         title = clean(title)
         if not title or len(title) > 160:

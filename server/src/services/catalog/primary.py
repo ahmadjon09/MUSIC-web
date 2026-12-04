@@ -177,11 +177,13 @@ class PrimarySource:
             self.fetcher.last_not_found_at = time.time()
             return []
         listing = parse_listing(page.text, self.origin)
-        if not listing.rows:
-            # Some listings expose a stable song page and a download action, not
-            # the media file itself. Keep the card metadata and resolve on play.
+        if not listing.rows or listing.drifted:
+            # Some listings (e.g. uzmp3.net) expose a stable song page and a
+            # download action rather than direct MP3 blocks, even when a footer
+            # player embeds a sample .mp3 URL. Prefer structured track-page cards
+            # over drifted fallback parsing.
             page_rows = parse_music_pages(page.text, self.origin)
-            if page_rows:
+            if page_rows.rows:
                 listing = page_rows
         self._observe(listing, page.text, expect_rows=expect_rows)
         return listing.rows[:MAX_ROWS]

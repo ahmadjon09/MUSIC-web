@@ -3,6 +3,7 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { deployment } from './scripts/deployment.mjs';
+import { staticSitemap } from './scripts/sitemap.ts';
 import { staticHeaders } from './scripts/static-headers.ts';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
@@ -12,7 +13,7 @@ export default defineConfig(({ mode }) => {
   // Production builds (`vite build`) target the backend Space origin directly (no proxy).
   // Local dev (`vite dev`) and E2E preview (`LOCAL_API_PROXY=1`) proxy /api to internalApi.
   const useLocalProxy = env.LOCAL_API_PROXY === '1' || mode !== 'production';
-  const { publicApi, internalApi } = deployment(env, !useLocalProxy);
+  const { site, publicApi, internalApi } = deployment(env, !useLocalProxy);
 
   const apiProxy = publicApi
     ? undefined
@@ -33,6 +34,7 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       staticHeaders({ apiOrigin: publicApi, turnstile: Boolean(env.PUBLIC_TURNSTILE_SITE_KEY?.trim()) }),
+      staticSitemap({ siteOrigin: site, apiOrigin: publicApi }),
     ],
     build: {
       outDir: 'dist/client',

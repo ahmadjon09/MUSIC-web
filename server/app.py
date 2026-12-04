@@ -26,9 +26,10 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
+import anyio
 from fastapi import FastAPI
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import ORJSONResponse, PlainTextResponse
+from fastapi.responses import ORJSONResponse, PlainTextResponse, Response
 
 from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_seo, routes_admin, routes_social, routes_dm
 from src.core.config import get_settings
@@ -64,6 +65,11 @@ def _is_loopback_pattern(entry: str) -> bool:
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     from src.api.deps import Services
 
+    try:
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 128
+    except Exception:  # noqa: BLE001
+        pass
+
     services = Services.create(get_settings())
     application.state.services = services
 
@@ -74,7 +80,28 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     if services.status is not None:
         await services.status.bootstrap()
 
-    from src.services.admin import Sampler
+    from src.services.admin import AdminService, Sampler
+    if services.settings.environment != "test" and services.settings.admin_auto_create and services.db is not None:
+        try:
+            auto_admin = await AdminService(services.db, services.accounts).ensure_initial_admin(
+                email=services.settings.admin_auto_email or services.settings.admin_bootstrap_email,
+                password=services.settings.admin_auto_password,
+            )
+            if auto_admin:
+                if auto_admin.get("password"):
+                    log.warning(
+                        "INITIAL ADMIN ACCOUNT AUTO-GENERATED — email=%s password=%s (change password after first sign-in)",
+                        auto_admin["email"],
+                        auto_admin["password"],
+                    )
+                else:
+                    log.warning(
+                        "INITIAL ADMIN ACCESS AUTO-GRANTED to existing account email=%s",
+                        auto_admin["email"],
+                    )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("auto-admin bootstrap skipped", extra={"extra_fields": {"why": safe_reason(exc)}})
+
     admin_task = asyncio.create_task(Sampler(services).run())
 
     feed_task = asyncio.create_task(services.feeds.run()) if services.feeds is not None else None
@@ -123,6 +150,33 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 log.exception("housekeeping failed")
 
     application.state.housekeeping_task = asyncio.create_task(_housekeeping())
+
+    # Daily/periodic catalogue harvester: keeps Neon DB tracks & artists growing
+    # automatically for sitemap.xml and keeps popular genre/chart caches warm.
+    async def _sitemap_harvester() -> None:
+        if services.settings.environment == "test" or services.catalog is None:
+            return
+        from src.services.catalog.genres import SLUGS
+
+        slug_index = 0
+        await asyncio.sleep(8)
+        while True:
+            try:
+                await services.catalog.chart(limit=50)
+                if SLUGS:
+                    for _ in range(3):
+                        slug = SLUGS[slug_index % len(SLUGS)]
+                        slug_index += 1
+                        await services.catalog.genre(slug, limit=30)
+                        await asyncio.sleep(1.0)
+                log.info("sitemap catalogue refreshed", extra={"extra_fields": {"genre_cursor": slug_index}})
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.warning("sitemap harvester pass skipped", extra={"extra_fields": {"why": safe_reason(exc)}})
+            await asyncio.sleep(6 * 3600)
+
+    application.state.harvester_task = asyncio.create_task(_sitemap_harvester())
 
     # Gradio's queue polls every 1 ms even with nothing queued (~5 % of a core).
     # This shell has no queued events, so the loops are parked once the mount has
@@ -189,6 +243,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if services.imgbb is not None:
             await services.imgbb.close()
         application.state.housekeeping_task.cancel()
+        application.state.harvester_task.cancel()
+        await asyncio.gather(application.state.harvester_task, return_exceptions=True)
         if services.probes is not None:
             await services.probes.stop()
         await keeper.stop()
@@ -196,6 +252,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await services.discovery.close()
         if services.primary is not None:
             await services.primary.close()
+        if services.catalog is not None:
+            await services.catalog.close()
         if services.catalog is not None and services.catalog.extended is not None:
             await services.catalog.extended.close()
         if services.catalog is not None and services.catalog.uz is not None:
@@ -240,6 +298,18 @@ def create_app() -> FastAPI:
     @app.get("/robots.txt", include_in_schema=False)
     async def robots() -> PlainTextResponse:
         return PlainTextResponse(ROBOTS)
+
+    @app.get("/sitemap.xml", include_in_schema=False)
+    async def root_sitemap() -> Response:
+        svc = getattr(app.state, "services", None)
+        if svc is None:
+            return Response(status_code=503)
+        xml = await routes_seo.build_sitemap_xml(svc)
+        return Response(
+            xml,
+            media_type="application/xml; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=1800", "X-Content-Type-Options": "nosniff"},
+        )
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz_alias():  # convenience alias used by uptime monitors

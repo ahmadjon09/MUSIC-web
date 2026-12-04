@@ -716,3 +716,56 @@ class TestPrimarySource404AndErrorVisibility:
         assert any("zero parseable tracks" in rec.message for rec in caplog.records)
         await primary.close()
 
+    async def test_uz_track_page_cards_strip_duration_split_artist_and_ignore_no_photo(self) -> None:
+        html = """
+        <main>
+          <div class="track-card">
+            <a href="https://uzmp3.net/music/gulsanam-mamazoitova-lavanda">
+              <img src="https://uzmp3.net/storage/artists/nat66795585.webp" alt="Lavanda">
+            </a>
+            <a href="https://uzmp3.net/music/gulsanam-mamazoitova-lavanda">Gulsanam Mamazoitova</a>
+            <a href="https://uzmp3.net/music/gulsanam-mamazoitova-lavanda">Lavanda</a>
+            <span>03:54</span>
+            <a href="https://uzmp3.net/music/gulsanam-mamazoitova-lavanda">Gulsanam Mamazoitova - Lavanda qo'shig'ini yuklab olish</a>
+          </div>
+          <div class="track-card">
+            <a href="/music/farhod-tajimetov-onamni-sochida-oqlar">
+              <img src="/images/no_photo.webp" alt="Onamni sochida oqlar">
+              <div>Farhod Tajimetov</div>
+              <div>Onamni sochida oqlar</div>
+              <span>03:37</span>
+            </a>
+          </div>
+          <audio src="https://uzmp3.net/player/sample.mp3"></audio>
+        </main>
+        """
+        primary = make_primary(
+            lambda _r: httpx.Response(200, text=html, headers={"content-type": "text/html; charset=utf-8"})
+        )
+        # Override origin to match uzmp3.net for path normalization in this fixture
+        primary.origin = "https://uzmp3.net"
+        rows = await primary.search("gulsanam")
+        assert len(rows) == 2
+        assert (rows[0].artist, rows[0].title, rows[0].duration_s) == ("Gulsanam Mamazoitova", "Lavanda", 234)
+        assert rows[0].image_url == "https://uzmp3.net/storage/artists/nat66795585.webp"
+        assert (rows[1].artist, rows[1].title, rows[1].duration_s) == ("Farhod Tajimetov", "Onamni sochida oqlar", 217)
+        assert rows[1].image_url is None
+        await primary.close()
+
+    def test_drifted_attributes_strips_duration_and_recovers_cover_and_artist(self) -> None:
+        html = """
+        <div class="row">
+          <img data-src="/storage/covers/lavanda.webp" />
+          <span>Gulsanam Mamazoitova</span>
+          <span>Lavanda</span>
+          <span>03:54</span>
+          <button data-url="https://media3.example.test/f/Gulsanam_Mamazoitova_-_Lavanda.mp3">play</button>
+        </div>
+        """
+        listing = parse_listing(html, ORIGIN)
+        assert len(listing.rows) == 1
+        row = listing.rows[0]
+        assert (row.artist, row.title, row.duration_s) == ("Gulsanam Mamazoitova", "Lavanda", 234)
+        assert row.image_url == f"{ORIGIN}/storage/covers/lavanda.webp"
+
+

@@ -685,5 +685,14 @@
   "Enable admin access": "Admin huquqini berish",
   "Admin access is ready.": "Admin huquqi berildi.",
   "Remove the setup key from the API Space settings, then sign out and sign in again.": "API Space sozlamalaridan kalitni o‘chiring, keyin akkauntdan chiqib qayta kiring.",
-  "The setup key is wrong or setup has already been closed.": "Kalit noto‘g‘ri yoki admin sozlash allaqachon yopilgan."
+  "The setup key is wrong or setup has already been closed.": "Kalit noto‘g‘ri yoki admin sozlash allaqachon yopilgan.",
+  "Edit account": "Akkauntni tahrirlash",
+  "New password": "Yangi parol",
+  "Leave blank to keep current": "O‘zgartirmaslik uchun bo‘sh qoldiring",
+  "Role": "Rol",
+  "Account status": "Akkaunt holati",
+  "Active": "Faol",
+  "Account updated": "Akkaunt yangilandi",
+  "Could not update account. Refresh and try again.": "Akkauntni yangilab bo‘lmadi. Sahifani yangilab qayta urinib ko‘ring.",
+  "Note (optional)": "Izoh (ixtiyoriy)"
 }

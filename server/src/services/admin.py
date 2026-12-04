@@ -3,12 +3,21 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 import shutil
 import time
 from pathlib import Path
 
-from ..core.errors import InvalidRequest, NotFound
+from ..core.db import INTEGRITY_ERRORS
+from ..core.errors import EmailTaken, InvalidRequest, NotFound
 from ..core.logging import metrics
+from .accounts import (
+    check_password,
+    hash_password,
+    make_avatar_seed,
+    normalise_display_name,
+    normalise_email,
+)
 
 
 class AdminService:
@@ -74,6 +83,219 @@ class AdminService:
         if self.accounts:
             self.accounts._memo.clear()
         return {"ok": True}
+
+    async def ensure_initial_admin(self, email: str = "", password: str = ""):
+        """Create or promote an initial administrator automatically when none exists."""
+        has_admin = await self.db.read(
+            lambda c: c.execute(
+                "SELECT 1 FROM account_access WHERE role='admin' AND banned=0 LIMIT 1"
+            ).fetchone()
+            is not None
+        )
+        if has_admin:
+            return None
+
+        target_email = normalise_email(email or "admin@auralis.vebox.uz")
+        plain_password = password.strip() if password else ""
+        generated = False
+        if plain_password:
+            check_password(plain_password, target_email)
+        else:
+            plain_password = secrets.token_urlsafe(14)
+            generated = True
+
+        password_hash = await asyncio.to_thread(hash_password, plain_password)
+        now = int(time.time())
+        new_user_id = secrets.token_hex(8)
+        avatar_seed = make_avatar_seed(new_user_id, target_email)
+
+        def tx(c):
+            if c.execute(
+                "SELECT 1 FROM account_access WHERE role='admin' AND banned=0 LIMIT 1"
+            ).fetchone():
+                return None
+            existing = c.execute(
+                "SELECT id FROM users WHERE email=?", (target_email,)
+            ).fetchone()
+            if existing:
+                uid = existing["id"]
+                created = False
+                if password:
+                    c.execute(
+                        "UPDATE users SET password_hash=? WHERE id=?",
+                        (password_hash, uid),
+                    )
+            else:
+                uid = new_user_id
+                created = True
+                c.execute(
+                    "INSERT INTO users(id, email, display_name, password_hash, avatar_seed, created_at, last_login_at) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (uid, target_email, "Administrator", password_hash, avatar_seed, now, now),
+                )
+                c.execute(
+                    "INSERT INTO account_consent(user_id, version, accepted_at) VALUES (?,?,?) "
+                    "ON CONFLICT(user_id) DO NOTHING",
+                    (uid, "2026-11", now),
+                )
+            c.execute(
+                "INSERT INTO account_access(user_id,role,banned,reason,updated_at) VALUES (?,'admin',0,'',?) "
+                "ON CONFLICT(user_id) DO UPDATE SET role='admin',banned=0,reason='',updated_at=excluded.updated_at",
+                (uid, now),
+            )
+            c.execute(
+                "INSERT INTO admin_audit(actor_id,target_id,action,reason,at) VALUES ('auto',?,'promote','Auto-generated initial administrator',?)",
+                (uid, now),
+            )
+            return {
+                "user_id": uid,
+                "email": target_email,
+                "password": plain_password if (created or bool(password)) else None,
+                "created": created,
+                "generated": generated and created,
+            }
+
+        result = await self.db.write(tx)
+        if result and self.accounts:
+            self.accounts._memo.clear()
+        return result
+
+    async def update_user(
+        self,
+        actor_id: str,
+        target_id: str,
+        *,
+        email: str | None = None,
+        display_name: str | None = None,
+        password: str | None = None,
+        role: str | None = None,
+        banned: bool | None = None,
+        reason: str = "",
+    ):
+        """Full account edit for administrators, including email, display name, password, role, and status."""
+        if email is None and display_name is None and password is None and role is None and banned is None:
+            raise InvalidRequest("Provide at least one account field to update.")
+        if role is not None and role not in ("user", "admin"):
+            raise InvalidRequest("Choose a valid role.")
+
+        clean_email = normalise_email(email) if email is not None else None
+        clean_name = normalise_display_name(display_name) if display_name is not None else None
+        clean_reason = " ".join(reason.split())[:300]
+
+        current_row = await self.db.read(
+            lambda c: c.execute("SELECT email FROM users WHERE id=?", (target_id,)).fetchone()
+        )
+        if not current_row:
+            raise NotFound("Account not found.")
+        old_email = current_row["email"]
+        effective_email = clean_email or old_email
+
+        hashed_password: str | None = None
+        if password is not None:
+            check_password(password, effective_email)
+            hashed_password = await asyncio.to_thread(hash_password, password)
+
+        now = int(time.time())
+
+        def tx(c):
+            actor = c.execute(
+                "SELECT role,banned FROM account_access WHERE user_id=?", (actor_id,)
+            ).fetchone()
+            if not actor or actor["role"] != "admin" or actor["banned"]:
+                raise InvalidRequest("Administrator access required.")
+            target = c.execute(
+                "SELECT u.id,u.email,u.display_name,COALESCE(a.role,'user') role,COALESCE(a.banned,0) banned,COALESCE(a.reason,'') reason "
+                "FROM users u LEFT JOIN account_access a ON a.user_id=u.id WHERE u.id=?",
+                (target_id,),
+            ).fetchone()
+            if not target:
+                raise NotFound("Account not found.")
+
+            next_role = role if role is not None else target["role"]
+            next_banned = int(banned) if banned is not None else int(target["banned"])
+            if actor_id == target_id:
+                if next_banned:
+                    raise InvalidRequest("You cannot suspend your own account.")
+                if next_role != "admin":
+                    raise InvalidRequest("You cannot remove your own admin access.")
+
+            next_reason = clean_reason if next_banned else ""
+            if next_banned and not next_reason:
+                next_reason = target["reason"] or "Suspended by administrator"
+            if next_banned and next_role == "admin":
+                pass  # keep role untouched unless changed explicitly
+
+            user_updates: list[str] = []
+            user_params: list[object] = []
+            changes: list[str] = []
+            if clean_email is not None and clean_email != target["email"]:
+                user_updates.append("email=?")
+                user_params.append(clean_email)
+                changes.append("email")
+            if clean_name is not None and clean_name != target["display_name"]:
+                user_updates.append("display_name=?")
+                user_params.append(clean_name)
+                changes.append("display_name")
+            if hashed_password is not None:
+                user_updates.append("password_hash=?")
+                user_params.append(hashed_password)
+                changes.append("password")
+
+            if user_updates:
+                user_params.append(target_id)
+                try:
+                    c.execute(
+                        f"UPDATE users SET {', '.join(user_updates)} WHERE id=?",
+                        tuple(user_params),
+                    )
+                except INTEGRITY_ERRORS as exc:
+                    raise EmailTaken("An account with this email already exists.") from exc
+
+            access_changed = next_role != target["role"] or next_banned != int(target["banned"]) or (
+                next_banned and next_reason != target["reason"]
+            )
+            if access_changed or role is not None or banned is not None:
+                c.execute(
+                    "INSERT INTO account_access(user_id,role,banned,reason,updated_at) VALUES (?,?,?,?,?) "
+                    "ON CONFLICT(user_id) DO UPDATE SET role=excluded.role,banned=excluded.banned,reason=excluded.reason,updated_at=excluded.updated_at",
+                    (target_id, next_role, next_banned, next_reason, now),
+                )
+                if next_role != target["role"]:
+                    changes.append(f"role={next_role}")
+                if next_banned != int(target["banned"]):
+                    changes.append("banned" if next_banned else "unbanned")
+
+            revoke_sessions = (
+                next_banned
+                or next_role != "admin" and target["role"] == "admin"
+                or (actor_id != target_id and (hashed_password is not None or clean_email is not None))
+            )
+            if revoke_sessions:
+                c.execute("DELETE FROM auth_tokens WHERE user_id=?", (target_id,))
+
+            summary = f"Updated {', '.join(changes)}" if changes else "Updated account"
+            if clean_reason and not next_banned:
+                summary = f"{summary}: {clean_reason}"[:300]
+            c.execute(
+                "INSERT INTO admin_audit(actor_id,target_id,action,reason,at) VALUES (?,?,?,?,?)",
+                (actor_id, target_id, "edit", summary[:300], now),
+            )
+
+            updated = c.execute(
+                "SELECT u.id,u.email,u.display_name,u.created_at,u.last_login_at,COALESCE(a.role,'user') role,"
+                "COALESCE(a.banned,0) banned,COALESCE(a.reason,'') reason,"
+                "(SELECT COUNT(*) FROM auth_tokens t WHERE t.user_id=u.id AND t.expires_at>?) sessions "
+                "FROM users u LEFT JOIN account_access a ON a.user_id=u.id WHERE u.id=?",
+                (now, target_id),
+            ).fetchone()
+            return dict(updated)
+
+        updated_user = await self.db.write(tx)
+        if self.accounts:
+            self.accounts._memo.clear()
+            self.accounts._failures.pop(old_email, None)
+            self.accounts._failures.pop(effective_email, None)
+        return {"ok": True, "user": updated_user}
 
     async def bootstrap(self, email):
         """Grant the one-time initial admin role to the configured account."""

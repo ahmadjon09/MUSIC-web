@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ApiError } from '../lib/api';
-import { adminApi, type AdminAction, type AdminSample, type AdminUser } from '../lib/adminApi';
+import { adminApi, type AdminAction, type AdminSample, type AdminUser, type AdminUserUpdate } from '../lib/adminApi';
 import { formatCount, formatDateTime, formatDuration } from '../lib/format';
 import { localeTag, t } from '../lib/i18n';
 import { useAccount } from '../stores/account';
@@ -13,7 +13,7 @@ import { Field } from '../ui/Field';
 import { PageHeader, usePageTitle } from '../ui/Page';
 import { ErrorState } from '../ui/States';
 
-const actions: Record<AdminAction, string> = { ban: 'Suspend account', unban: 'Restore account', promote: 'Grant admin access', demote: 'Remove admin access', 'revoke-sessions': 'Revoke sessions' };
+const actions: Record<AdminAction, string> = { ban: 'Suspend account', unban: 'Restore account', promote: 'Grant admin access', demote: 'Remove admin access', 'revoke-sessions': 'Revoke sessions', edit: 'Edit account' };
 const display = (value: number | null | undefined, suffix = '') => value == null ? '—' : `${new Intl.NumberFormat(localeTag(), { maximumFractionDigits: 2 }).format(value)}${suffix}`;
 
 function Chart({ title, samples, series, unit = '' }: { title: string; samples: AdminSample[]; series: { key: keyof AdminSample; label: string; color: string }[]; unit?: string }) {
@@ -56,6 +56,13 @@ function AdminContent({ owner }: { owner: string }) {
   const [pending, setPending] = useState<{ user: AdminUser; action: AdminAction } | null>(null);
   const [reason, setReason] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const [editing, setEditing] = useState<AdminUser | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+  const [editRole, setEditRole] = useState<'admin' | 'user'>('user');
+  const [editBanned, setEditBanned] = useState(false);
+  const [editReason, setEditReason] = useState('');
   const dashboard = useQuery({ queryKey: ['admin', owner, 'dashboard'], queryFn: adminApi.dashboard, gcTime: 0, refetchInterval: 5000, refetchIntervalInBackground: false });
   const users = useQuery({ queryKey: ['admin', owner, 'users', query, offset], queryFn: () => adminApi.users(query, offset), gcTime: 0, refetchInterval: 5000 });
   const audit = useQuery({ queryKey: ['admin', owner, 'audit'], queryFn: adminApi.audit, gcTime: 0, refetchInterval: 5000 });
@@ -63,7 +70,44 @@ function AdminContent({ owner }: { owner: string }) {
     mutationFn: () => adminApi.action(pending!.user.id, pending!.action, reason),
     onSuccess: () => { setPending(null); toast.success(t('Account access updated')); void queryClient.invalidateQueries({ queryKey: ['admin', owner] }); },
   });
-  const requestAction = (target: AdminUser, action: AdminAction) => { setPending({ user: target, action }); setReason(''); setConfirmed(false); mutation.reset(); };
+  const editMutation = useMutation({
+    mutationFn: (payload: AdminUserUpdate) => adminApi.updateUser(editing!.id, payload),
+    onSuccess: () => {
+      const wasSelf = editing?.id === owner;
+      setEditing(null);
+      setEditPassword('');
+      toast.success(t('Account updated'));
+      void queryClient.invalidateQueries({ queryKey: ['admin', owner] });
+      if (wasSelf) void useAccount.getState().refresh();
+    },
+  });
+  const requestAction = (target: AdminUser, action: AdminAction) => { setEditing(null); setPending({ user: target, action }); setReason(''); setConfirmed(false); mutation.reset(); };
+  const startEdit = (target: AdminUser) => {
+    setPending(null);
+    setEditing(target);
+    setEditName(target.display_name);
+    setEditEmail(target.email);
+    setEditPassword('');
+    setEditRole(target.role);
+    setEditBanned(Boolean(target.banned));
+    setEditReason(target.reason || '');
+    editMutation.reset();
+  };
+  const submitEdit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!editing) return;
+    const payload: AdminUserUpdate = {
+      display_name: editName.trim(),
+      email: editEmail.trim(),
+      reason: editReason.trim(),
+    };
+    if (editPassword) payload.password = editPassword;
+    if (editing.id !== owner) {
+      payload.role = editRole;
+      payload.banned = editBanned;
+    }
+    editMutation.mutate(payload);
+  };
   const submitSearch = (event: FormEvent) => { event.preventDefault(); setOffset(0); setQuery(search); };
   const data = dashboard.data;
   const latest = data?.samples.at(-1);
@@ -97,7 +141,34 @@ function AdminContent({ owner }: { owner: string }) {
           {mutation.isError && <p role="alert" className="text-sm text-danger">{t('Could not update account access. Refresh and try again.')}</p>}
           <div className="flex flex-wrap gap-2"><Button type="submit" variant={pending.action === 'ban' ? 'danger' : 'primary'} loading={mutation.isPending} disabled={!confirmed || (pending.action === 'ban' && !reason.trim())}>{t('Confirm action')}</Button><Button disabled={mutation.isPending} onClick={() => setPending(null)}>{t('Cancel')}</Button></div>
         </form>}
-        <ul className="space-y-3">{users.data?.items.map((target) => <li key={target.id} className="rounded-xl border border-line bg-surface-1 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="break-words font-semibold">{target.display_name} <span className="text-xs text-ink-2">{t(target.role === 'admin' ? 'Administrator' : 'Listener')}</span></h3><p className="break-all text-sm text-ink-2">{target.email}</p><p className="mt-1 text-xs text-ink-2">{t('Active sessions')}: {target.sessions} · {t('Joined {time}', { time: formatDateTime(target.created_at) })}</p>{Boolean(target.banned) && <p className="mt-2 break-words text-sm text-danger">{t('Suspended')}: {target.reason}</p>}</div>{target.id !== owner && <div className="flex flex-wrap gap-2"><Button variant={target.banned ? 'secondary' : 'danger'} onClick={() => requestAction(target, target.banned ? 'unban' : 'ban')}>{t(target.banned ? 'Restore account' : 'Suspend account')}</Button><Button onClick={() => requestAction(target, 'revoke-sessions')}>{t('Revoke sessions')}</Button><Button disabled={Boolean(target.banned)} onClick={() => requestAction(target, target.role === 'admin' ? 'demote' : 'promote')}>{t(target.role === 'admin' ? 'Remove admin access' : 'Grant admin access')}</Button></div>}</div></li>)}</ul>
+        {editing && <form className="mb-4 space-y-3 rounded-xl border border-accent/50 bg-surface-2 p-4" onSubmit={submitEdit}>
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{t('Edit account')}</h3><span className="break-all text-xs text-ink-2">{editing.email}</span></div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t('Display name')} value={editName} onChange={(e) => setEditName(e.target.value)} required maxLength={48} />
+            <Field label={t('Email')} type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} required maxLength={254} />
+            <Field label={t('New password')} type="password" value={editPassword} onChange={(e) => setEditPassword(e.target.value)} placeholder={t('Leave blank to keep current')} minLength={8} maxLength={128} autoComplete="new-password" />
+            <label className="block space-y-1 text-sm">
+              <span className="font-medium text-ink-1">{t('Role')}</span>
+              <select className="h-11 w-full rounded-xl border border-line bg-surface-1 px-3 text-ink-0 disabled:opacity-60" value={editRole} disabled={editing.id === owner} onChange={(e) => setEditRole(e.target.value as 'admin' | 'user')}>
+                <option value="user">{t('Listener')}</option>
+                <option value="admin">{t('Administrator')}</option>
+              </select>
+            </label>
+          </div>
+          {editing.id !== owner && <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-sm">
+              <span className="font-medium text-ink-1">{t('Account status')}</span>
+              <select className="h-11 w-full rounded-xl border border-line bg-surface-1 px-3 text-ink-0" value={editBanned ? 'banned' : 'active'} onChange={(e) => setEditBanned(e.target.value === 'banned')}>
+                <option value="active">{t('Active')}</option>
+                <option value="banned">{t('Suspended')}</option>
+              </select>
+            </label>
+            <Field label={editBanned ? t('Suspension reason') : t('Note (optional)')} value={editReason} onChange={(e) => setEditReason(e.target.value)} maxLength={300} />
+          </div>}
+          {editMutation.isError && <p role="alert" className="text-sm text-danger">{editMutation.error instanceof ApiError ? editMutation.error.message : t('Could not update account. Refresh and try again.')}</p>}
+          <div className="flex flex-wrap gap-2"><Button type="submit" variant="primary" loading={editMutation.isPending}>{t('Save changes')}</Button><Button type="button" disabled={editMutation.isPending} onClick={() => setEditing(null)}>{t('Cancel')}</Button></div>
+        </form>}
+        <ul className="space-y-3">{users.data?.items.map((target) => <li key={target.id} className="rounded-xl border border-line bg-surface-1 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="break-words font-semibold">{target.display_name} <span className="text-xs text-ink-2">{t(target.role === 'admin' ? 'Administrator' : 'Listener')}</span></h3><p className="break-all text-sm text-ink-2">{target.email}</p><p className="mt-1 text-xs text-ink-2">{t('Active sessions')}: {target.sessions} · {t('Joined {time}', { time: formatDateTime(target.created_at) })}</p>{Boolean(target.banned) && <p className="mt-2 break-words text-sm text-danger">{t('Suspended')}: {target.reason}</p>}</div><div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => startEdit(target)}>{t('Edit account')}</Button>{target.id !== owner && <><Button variant={target.banned ? 'secondary' : 'danger'} onClick={() => requestAction(target, target.banned ? 'unban' : 'ban')}>{t(target.banned ? 'Restore account' : 'Suspend account')}</Button><Button onClick={() => requestAction(target, 'revoke-sessions')}>{t('Revoke sessions')}</Button><Button disabled={Boolean(target.banned)} onClick={() => requestAction(target, target.role === 'admin' ? 'demote' : 'promote')}>{t(target.role === 'admin' ? 'Remove admin access' : 'Grant admin access')}</Button></>}</div></div></li>)}</ul>
         {users.data?.total === 0 && <p className="py-4 text-sm text-ink-2">{t('No users found')}</p>}
         <div className="mt-3 flex justify-between gap-3"><Button disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 20))}>{t('Previous')}</Button><Button disabled={!users.data || offset + 20 >= users.data.total} onClick={() => setOffset(offset + 20)}>{t('Next')}</Button></div>
       </section>

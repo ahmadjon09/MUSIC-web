@@ -9,7 +9,44 @@ export function useTrackMetadata(track: Track | undefined): void {
     const script = existing ?? document.head.appendChild(document.createElement('script'));
     script.id = 'music-metadata'; script.type = 'application/ld+json';
     const apiBase = (__API_BASE__ || location.origin).replace(/\/$/, '');
-    script.textContent = JSON.stringify({ '@context': 'https://schema.org', '@type': 'MusicRecording', name: track.title, byArtist: { '@type': 'MusicGroup', name: track.artist.username }, duration: `PT${Math.round(track.duration_ms / 1000)}S`, url: `${location.origin}/track/${track.id}`, image: `${apiBase}/api/v1/og.png?kind=track&id=${track.id}` }).replace(/</g, '\\u003c');
+    const ogImage = `${apiBase}/api/v1/og.png?kind=track&id=${track.id}&v=2`;
+    const payload: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'MusicRecording',
+      name: track.title,
+      url: `${location.origin}/track/${track.id}`,
+      image: ogImage,
+      thumbnailUrl: ogImage,
+      byArtist: {
+        '@type': 'MusicGroup',
+        name: track.artist.username,
+        ...(track.artist.id ? { url: `${location.origin}/artist/${track.artist.id}` } : {}),
+      },
+      ...(track.duration_ms > 0 ? { duration: `PT${Math.round(track.duration_ms / 1000)}S` } : {}),
+      ...(track.genre ? { genre: track.genre } : {}),
+      ...(track.album ? { inAlbum: { '@type': 'MusicAlbum', name: track.album } } : {}),
+    };
+    script.textContent = JSON.stringify(payload).replace(/</g, '\\u003c');
     return () => script.remove();
   }, [track]);
+}
+
+export function useSiteMetadata(): void {
+  useEffect(() => {
+    if (document.head.querySelector('#site-metadata')) return;
+    const script = document.head.appendChild(document.createElement('script'));
+    script.id = 'site-metadata';
+    script.type = 'application/ld+json';
+    script.textContent = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'WebSite',
+      name: 'Auralis',
+      url: location.origin,
+      potentialAction: {
+        '@type': 'SearchAction',
+        target: `${location.origin}/search?q={search_term_string}`,
+        'query-input': 'required name=search_term_string',
+      },
+    }).replace(/</g, '\\u003c');
+  }, []);
 }

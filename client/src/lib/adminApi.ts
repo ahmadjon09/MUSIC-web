@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from './api';
+import { apiGet, apiPatch, apiPost } from './api';
 
 export interface AdminSample {
   at: number;
@@ -34,11 +34,20 @@ export interface AdminUser {
   last_login_at: number | null;
   sessions: number;
 }
-export type AdminAction = 'ban' | 'unban' | 'promote' | 'demote' | 'revoke-sessions';
+export type AdminAction = 'ban' | 'unban' | 'promote' | 'demote' | 'revoke-sessions' | 'edit';
+export interface AdminUserUpdate {
+  email?: string;
+  display_name?: string;
+  password?: string;
+  role?: 'admin' | 'user';
+  banned?: boolean;
+  reason?: string;
+}
 export interface AuditEntry { id: number; action: string; at: number; reason: string; actor_name: string | null; target_name: string | null; actor_id: string; target_id: string }
 export const adminApi = {
   dashboard: () => apiGet<AdminDashboard>('/api/v1/admin/dashboard'),
   users: (q: string, offset: number) => apiGet<{ items: AdminUser[]; total: number }>(`/api/v1/admin/users?q=${encodeURIComponent(q)}&offset=${offset}&limit=20`),
   audit: () => apiGet<{ items: AuditEntry[] }>('/api/v1/admin/audit'),
   action: (id: string, action: AdminAction, reason: string) => apiPost<{ ok: boolean }>(`/api/v1/admin/users/${encodeURIComponent(id)}/action`, { action, reason }),
+  updateUser: (id: string, data: AdminUserUpdate) => apiPatch<{ ok: boolean; user: AdminUser }>(`/api/v1/admin/users/${encodeURIComponent(id)}`, data),
 };

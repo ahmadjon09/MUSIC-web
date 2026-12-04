@@ -685,5 +685,14 @@
   "Enable admin access": "Enable admin access",
   "Admin access is ready.": "Admin access is ready.",
   "Remove the setup key from the API Space settings, then sign out and sign in again.": "Remove the setup key from the API Space settings, then sign out and sign in again.",
-  "The setup key is wrong or setup has already been closed.": "The setup key is wrong or setup has already been closed."
+  "The setup key is wrong or setup has already been closed.": "The setup key is wrong or setup has already been closed.",
+  "Edit account": "Edit account",
+  "New password": "New password",
+  "Leave blank to keep current": "Leave blank to keep current",
+  "Role": "Role",
+  "Account status": "Account status",
+  "Active": "Active",
+  "Account updated": "Account updated",
+  "Could not update account. Refresh and try again.": "Could not update account. Refresh and try again.",
+  "Note (optional)": "Note (optional)"
 }

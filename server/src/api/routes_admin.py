@@ -54,6 +54,16 @@ class AccountAction(BaseModel):
     reason: str = Field(default="", max_length=300)
 
 
+class AdminUserUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+    email: str | None = Field(default=None, max_length=254)
+    display_name: str | None = Field(default=None, max_length=48)
+    password: str | None = Field(default=None, max_length=128)
+    role: Literal["user", "admin"] | None = None
+    banned: bool | None = None
+    reason: str = Field(default="", max_length=300)
+
+
 @router.get("/admin/dashboard")
 async def get_dashboard(services: ServicesDep, admin: AdminDep, response: Response):
     response.headers["Cache-Control"] = "private, no-store"
@@ -65,6 +75,21 @@ async def list_users(services: ServicesDep, admin: AdminDep, response: Response,
                      q: str = Query(default="", max_length=100), offset: int = Query(default=0, ge=0), limit: int = Query(default=30, ge=1, le=100)):
     response.headers["Cache-Control"] = "private, no-store"
     return await service(services).users(q, offset, limit)
+
+
+@router.patch("/admin/users/{user_id}")
+async def update_user(services: ServicesDep, admin: AdminDep, response: Response, user_id: str, body: AdminUserUpdate):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await service(services).update_user(
+        admin.id,
+        user_id,
+        email=body.email,
+        display_name=body.display_name,
+        password=body.password,
+        role=body.role,
+        banned=body.banned,
+        reason=body.reason,
+    )
 
 
 @router.post("/admin/users/{user_id}/action")
