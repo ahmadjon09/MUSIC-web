@@ -1,5 +1,5 @@
 /** Public deployment defaults for static builds; no credentials belong here. */
-export const SITE_ORIGIN = 'https://auralis-client.pages.dev';
+export const SITE_ORIGIN = 'https://auralis.vebox.uz';
 export const SPACE_ORIGIN = 'https://ahmadjon09-fd33d.hf.space';
 
 function origin(value, name, production) {

@@ -118,7 +118,7 @@ class Settings:
     # Upstreams (addresses come from core/endpoints.py)
     discovery_api_base: str = ""
     upstream_timeout_seconds: float = 20.0
-    search_cache_ttl_seconds: int = 120
+    search_cache_ttl_seconds: int = 300
     track_cache_ttl_seconds: int = 1800
     related_cache_ttl_seconds: int = 600
     extractor_autoupdate_hours: int = 8
@@ -135,8 +135,8 @@ class Settings:
     primary_source_url: str = ""
     primary_proxies: tuple[str, ...] = ()
     primary_timeout_seconds: float = 12.0
-    primary_min_interval_ms: int = 120
-    primary_concurrency: int = 6
+    primary_min_interval_ms: int = 60
+    primary_concurrency: int = 12
     primary_cache_ttl_seconds: int = 600
     # Stale listings are served this long when a refresh fails (stale-if-error).
     primary_stale_seconds: int = 24 * 3600
@@ -147,8 +147,8 @@ class Settings:
     data_dir: str = ""
     db_path: str = ""
     database_url: str = ""
-    database_pool_min: int = 1
-    database_pool_max: int = 10
+    database_pool_min: int = 2
+    database_pool_max: int = 20
 
     # Image hosting (imgbb.com) for uploaded profile photos, playlist covers and DM images.
     imgbb_api_key: str = ""
@@ -158,6 +158,9 @@ class Settings:
     # One-time first-admin setup. Keep the token in the host's secret store and remove it after use.
     admin_bootstrap_email: str = ""
     admin_bootstrap_token: str = ""
+    admin_auto_create: bool = True
+    admin_auto_email: str = ""
+    admin_auto_password: str = ""
 
     # Accounts
     auth_token_ttl_days: int = 30
@@ -237,8 +240,8 @@ def get_settings() -> Settings:
         primary_source_url=endpoint("PRIMARY_SOURCE_URL"),
         primary_proxies=env_list("PRIMARY_SOURCE_PROXIES"),
         primary_timeout_seconds=env_float("PRIMARY_SOURCE_TIMEOUT_SECONDS", 12.0),
-        primary_min_interval_ms=env_int("PRIMARY_SOURCE_MIN_INTERVAL_MS", 120),
-        primary_concurrency=env_int("PRIMARY_SOURCE_CONCURRENCY", 6),
+        primary_min_interval_ms=env_int("PRIMARY_SOURCE_MIN_INTERVAL_MS", 60),
+        primary_concurrency=env_int("PRIMARY_SOURCE_CONCURRENCY", 12),
         primary_cache_ttl_seconds=env_int("PRIMARY_SOURCE_CACHE_TTL_SECONDS", 600),
         primary_stale_seconds=env_int("PRIMARY_SOURCE_STALE_SECONDS", 24 * 3600),
         max_concurrent_downloads=env_int("MAX_CONCURRENT_DOWNLOADS", 128),
@@ -250,20 +253,23 @@ def get_settings() -> Settings:
             or env_str("POSTGRES_URL", "")
             or env_str("NEON_DATABASE_URL", "")
         ),
-        database_pool_min=max(1, env_int("DATABASE_POOL_MIN", 1)),
-        database_pool_max=max(2, env_int("DATABASE_POOL_MAX", 10)),
+        database_pool_min=max(1, env_int("DATABASE_POOL_MIN", 2)),
+        database_pool_max=max(2, env_int("DATABASE_POOL_MAX", 20)),
         imgbb_api_key=env_str("IMGBB_API_KEY", "") or env_str("IMGBB_KEY", ""),
         imgbb_api_url=env_str("IMGBB_API_URL", "https://api.imgbb.com/1/upload"),
         imgbb_timeout_seconds=env_float("IMGBB_TIMEOUT_SECONDS", 15.0),
         admin_bootstrap_email=env_str("ADMIN_BOOTSTRAP_EMAIL", "").lower(),
         admin_bootstrap_token=env_str("ADMIN_BOOTSTRAP_TOKEN", ""),
+        admin_auto_create=env_bool("ADMIN_AUTO_CREATE", True),
+        admin_auto_email=env_str("ADMIN_AUTO_EMAIL", "").lower(),
+        admin_auto_password=env_str("ADMIN_AUTO_PASSWORD", ""),
         auth_token_ttl_days=env_int("AUTH_TOKEN_TTL_DAYS", 30),
         rate_auth=env_int("RATE_AUTH_PER_MIN", 12),
         status_enabled=env_bool("STATUS_ENABLED", True),
         status_probe_interval_seconds=env_int("STATUS_PROBE_INTERVAL_SECONDS", 60),
         status_retention_days=env_int("STATUS_RETENTION_DAYS", 90),
         audio_bitrate=env_str("AUDIO_BITRATE", "160k"),
-        max_concurrent_resolves=env_int("MAX_CONCURRENT_RESOLVES", 12),
+        max_concurrent_resolves=env_int("MAX_CONCURRENT_RESOLVES", 24),
         max_concurrent_transcodes=env_int("MAX_CONCURRENT_TRANSCODES", 6),
         stream_chunk_size=env_int("STREAM_CHUNK_SIZE", 256 * 1024),
         stream_wait_seconds=float(env_int("STREAM_WAIT_SECONDS", 8)),

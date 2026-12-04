@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -39,6 +40,7 @@ from ..core.endpoints import endpoint
 from ..core.netsafe import UnsafeUrl, assert_public_url
 from .catalog.directory import TrackDirectory
 from .catalog.fetcher import UA_PROFILES
+from .catalog.parser import split_label, strip_duration
 from .catalog.text import match_score, similarity
 from .discovery import artwork_variants
 
@@ -176,7 +178,7 @@ class ArtworkService:
         self._guard = guard
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
-        self._gate = asyncio.Semaphore(6)
+        self._gate = asyncio.Semaphore(20)
         self._inflight: dict[str, asyncio.Task[ArtResult]] = {}
         self._misses: dict[str, float] = {}
         self.fetched = 0
@@ -192,7 +194,7 @@ class ArtworkService:
                 timeout=httpx.Timeout(6.0, connect=4.0),
                 follow_redirects=True,
                 max_redirects=3,
-                limits=httpx.Limits(max_connections=12, max_keepalive_connections=6),
+                limits=httpx.Limits(max_connections=40, max_keepalive_connections=16),
                 headers={"User-Agent": UA_PROFILES[0].ua, "Accept": "image/avif,image/webp,image/*,*/*;q=0.8"},
                 transport=self._transport,
                 event_hooks=hooks,  # type: ignore[arg-type]
@@ -270,27 +272,36 @@ class ArtworkService:
     # ------------------------------------------------------------------ fetching
     async def _download(self, url: str) -> ArtResult | None:
         """One image from one address, or None. Never raises."""
-        try:
-            async with self._gate:
-                async with self._http().stream("GET", url) as response:
-                    if response.status_code != 200:
-                        return None
-                    chunks: list[bytes] = []
-                    size = 0
-                    async for chunk in response.aiter_bytes():
-                        size += len(chunk)
-                        if size > MAX_IMAGE_BYTES:
+        parts = urlsplit(url)
+        origin_ref = f"{parts.scheme}://{parts.netloc}/" if parts.scheme and parts.netloc else ""
+        header_attempts: tuple[dict[str, str] | None, ...] = (
+            (None, {"Referer": origin_ref}) if origin_ref else (None,)
+        )
+        for req_headers in header_attempts:
+            try:
+                async with self._gate:
+                    async with self._http().stream("GET", url, headers=req_headers) as response:
+                        if response.status_code in (401, 403, 406) and req_headers is None and origin_ref:
+                            continue
+                        if response.status_code != 200:
                             return None
-                        chunks.append(chunk)
-        except (httpx.HTTPError, UnsafeUrl, asyncio.TimeoutError, ValueError):
-            return None
-        body = b"".join(chunks)
-        kind = sniff_image(body)
-        if kind is None or len(body) < 200:
-            return None
-        self.fetched += 1
-        self.last_ok_at = time.time()
-        return ArtResult(body, kind, True)
+                        chunks: list[bytes] = []
+                        size = 0
+                        async for chunk in response.aiter_bytes():
+                            size += len(chunk)
+                            if size > MAX_IMAGE_BYTES:
+                                return None
+                            chunks.append(chunk)
+            except (httpx.HTTPError, UnsafeUrl, asyncio.TimeoutError, ValueError):
+                return None
+            body = b"".join(chunks)
+            kind = sniff_image(body)
+            if kind is None or len(body) < 200:
+                return None
+            self.fetched += 1
+            self.last_ok_at = time.time()
+            return ArtResult(body, kind, True)
+        return None
 
     async def _json(self, url: str, params: dict[str, Any]) -> Any:
         try:
@@ -312,9 +323,19 @@ class ArtworkService:
     async def _lookup_track_url(self, artist: str, title: str, size: str) -> str | None:
         """A cover address for ``artist - title`` from the two public art endpoints."""
         self.lookups += 1
-        query = f"{artist} {title}".strip()
+        clean_artist = "" if artist.strip().casefold() in {"", "unknown artist", "unknown"} else artist.strip()
+        clean_title, _ = strip_duration(title)
+        if not clean_artist and " - " in clean_title:
+            clean_artist, clean_title = split_label(clean_title)
+        query = f"{clean_artist} {clean_title}".strip()
         if not query:
             return None
+
+        def score_candidate(cand_artist: str, cand_title: str) -> float:
+            if clean_artist:
+                return match_score(clean_artist, clean_title, cand_artist, cand_title)
+            return similarity(clean_title, f"{cand_artist} {cand_title}".strip())
+
         data = await self._json(self.lookup_url, {"q": query, "limit": 6})
         best: tuple[float, str] | None = None
         for item in (data or {}).get("data", []) if isinstance(data, dict) else []:
@@ -322,7 +343,7 @@ class ArtworkService:
             cover = album.get(_COVER_KEYS[size]) or album.get("cover_big") or album.get("cover_medium")
             if not cover:
                 continue
-            score = match_score(artist, title, str((item.get("artist") or {}).get("name") or ""), str(item.get("title") or ""))
+            score = score_candidate(str((item.get("artist") or {}).get("name") or ""), str(item.get("title") or ""))
             if best is None or score > best[0]:
                 best = (score, cover)
         if best and best[0] >= 0.45:
@@ -332,7 +353,7 @@ class ArtworkService:
             cover = item.get("artworkUrl100")
             if not cover:
                 continue
-            score = match_score(artist, title, str(item.get("artistName") or ""), str(item.get("trackName") or ""))
+            score = score_candidate(str(item.get("artistName") or ""), str(item.get("trackName") or ""))
             if best is None or score > best[0]:
                 best = (score, cover.replace("100x100bb", f"{SIZES[size]}x{SIZES[size]}bb"))
         return best[1] if best and best[0] >= 0.45 else None
@@ -407,7 +428,7 @@ class ArtworkService:
                         with contextlib.suppress(Exception):
                             await self.directory.set_track_art(track_id, found)
                     return result
-            if entry.artist_id:
+            if entry.artist_id and entry.artist.strip().casefold() not in {"", "unknown artist", "unknown"}:
                 artist = await self._resolve_artist(entry.artist_id, size, allow_placeholder=False)
                 if artist is not None:
                     return artist
@@ -418,6 +439,11 @@ class ArtworkService:
     async def _resolve_artist(self, artist_id: str, size: str, *, allow_placeholder: bool = True) -> ArtResult | None:
         entry = await self.directory.artist(artist_id) if self.directory else None
         name = entry.name if entry else ""
+        if name.strip().casefold() in {"", "unknown artist", "unknown"}:
+            if not allow_placeholder:
+                return None
+            self.fallbacks += 1
+            return generated_cover()
         miss_key = f"a-{artist_id}"
         if entry and entry.art_url:
             result = await self._download(self._sized(entry.art_url, size))

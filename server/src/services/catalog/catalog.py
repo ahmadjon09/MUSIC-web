@@ -205,6 +205,7 @@ class Catalog:
         self._sign = sign or (lambda url: sign_remote(url, self.settings.session_secret))
         self._caches: dict[str, SwrCache] = {}
         self._bridge = SwrCache(1800, stale=1800, max_items=3000)
+        self._media_http: httpx.AsyncClient | None = None
         self.last_primary_status: str = "disabled" if (primary is None or not primary.enabled) else "idle"
         self.last_discovery_status: str = "idle"
         self._last_primary_warn: float = 0.0
@@ -240,11 +241,24 @@ class Catalog:
         primary_state = "disabled" if (self.primary is None or not self.primary.enabled) else self.last_primary_status
         return f"primary={primary_state};discovery={self.last_discovery_status}"
 
+    def _get_media_http(self) -> httpx.AsyncClient:
+        if self._media_http is None or self._media_http.is_closed:
+            self._media_http = httpx.AsyncClient(
+                timeout=httpx.Timeout(20.0, connect=8.0),
+                follow_redirects=True,
+                limits=httpx.Limits(max_connections=128, max_keepalive_connections=32),
+            )
+        return self._media_http
+
+    async def close(self) -> None:
+        if self._media_http is not None and not self._media_http.is_closed:
+            await self._media_http.aclose()
+
     # ------------------------------------------------------------------ caching
     def _cache(self, name: str, ttl: float, keep: float = 6 * 3600) -> SwrCache:
         cache = self._caches.get(name)
         if cache is None:
-            cache = self._caches[name] = SwrCache(ttl, stale=ttl, keep_on_error=keep, max_items=1500)
+            cache = self._caches[name] = SwrCache(ttl, stale=max(ttl, 300.0), keep_on_error=keep, max_items=2500)
         return cache
 
     async def cached(self, name: str, key: str, ttl: float, factory: Callable[[], Awaitable[Any]], keep: float = 6 * 3600) -> Any:
@@ -514,6 +528,18 @@ class Catalog:
             entry = await self.directory.track(track_id)
             if entry is None:
                 raise NotFound("Track not found.")
+            if (
+                (entry.artist.strip().casefold() in {"", "unknown artist", "unknown"} or entry.duration_ms == 0)
+                and entry.ref.get("page")
+                and self.primary is not None
+                and self.primary.enabled
+            ):
+                rows = await self._primary_page(entry.ref.get("page"), budget=2.5)
+                if rows:
+                    await self.publish_rows(rows)
+                    refreshed = await self.directory.track(track_id)
+                    if refreshed is not None:
+                        entry = refreshed
             return from_directory(entry, self.settings.max_track_duration_ms)
 
         async def run() -> dict[str, Any]:
@@ -1089,9 +1115,9 @@ class Catalog:
                 headers = {"User-Agent": "Mozilla/5.0", "Accept": "*/*"}
                 if start:
                     headers["Range"] = f"bytes={start}-"
-                async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0), follow_redirects=True) as client:
-                    async with client.stream("GET", url, headers=headers) as resp:
-                        yield resp
+                client = self._get_media_http()
+                async with client.stream("GET", url, headers=headers) as resp:
+                    yield resp
             return lambda start=0: _open(start)
 
         def opener(url: str) -> Callable[[int], Any]:

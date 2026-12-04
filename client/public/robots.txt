@@ -1,3 +1,8 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+Disallow: /admin
+Disallow: /profile
+Disallow: /library
+
+Sitemap: https://auralis.vebox.uz/sitemap.xml

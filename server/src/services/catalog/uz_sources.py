@@ -20,7 +20,7 @@ import httpx
 from ...core.cache import SwrCache
 from ...core.endpoints import endpoint, origin_of
 from ...core.netsafe import assert_public_url
-from .parser import Row, parse_music_pages
+from .parser import Row, _is_usable_image, parse_duration, parse_music_pages, split_filename, strip_duration
 from .text import clean
 
 log = logging.getLogger("auralis.uz")
@@ -51,14 +51,50 @@ def _dur_seconds(value: Any) -> int:
     return 0
 
 
-def _artist_title(artist: Any, title: Any, fallback: str = "") -> tuple[str, str]:
+def _artist_title(artist: Any, title: Any, fallback: str = "", mp3_url: str = "") -> tuple[str, str, int]:
     a = clean(str(artist or ""))
-    t = clean(str(title or fallback or ""))
+    t, dur = strip_duration(str(title or fallback or ""))
     if not a and " - " in t:
         left, right = t.split(" - ", 1)
         if left.strip() and right.strip():
             a, t = clean(left), clean(right)
-    return a or "Unknown artist", t or "Unknown track"
+    if not a and mp3_url:
+        f_a, f_t = split_filename(mp3_url)
+        if f_a:
+            a = f_a
+            if f_t and not t:
+                t = f_t
+    return a or "Unknown artist", t or "Unknown track", dur
+
+
+def _chunk_image(chunk: str, origin: str) -> str | None:
+    m = re.search(
+        r'<img[^>]+(?:data-src|data-lazy-src|data-original|src)=["\']([^"\']+)["\']',
+        chunk,
+        re.I,
+    )
+    if not m:
+        return None
+    raw = m.group(1).strip()
+    if not _is_usable_image(raw):
+        return None
+    if raw.startswith("//"):
+        return "https:" + raw
+    if raw.startswith("/"):
+        return origin.rstrip("/") + raw
+    if raw.startswith(("http://", "https://")):
+        return raw
+    return None
+
+
+def _chunk_duration(chunk: str) -> int:
+    dm = re.search(r'(?:data-duration|duration)["\']?\s*[:=]\s*["\']?(\d+)', chunk, re.I)
+    if dm:
+        return _dur_seconds(int(dm.group(1)))
+    tm = re.search(r'>\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s*<', chunk)
+    if tm:
+        return parse_duration(tm.group(1))
+    return 0
 
 
 class _Base:
@@ -142,8 +178,10 @@ class NavolarSource(_Base):
                 if not mp3.startswith("http") or mp3 in seen:
                     continue
                 seen.add(mp3)
-                start = max(0, m.start() - 700)
+                start = max(0, m.start() - 800)
+                end = min(len(html), m.end() + 400)
                 chunk = html[start:m.start()]
+                window = html[start:end]
                 title_m = re.search(r'(?:data-title|title|alt|aria-label)=["\']([^"\']{2,120})["\']', chunk, re.I)
                 artist_m = re.search(r'(?:data-artist|artist)=["\']([^"\']{2,120})["\']', chunk, re.I)
                 title = clean(title_m.group(1)) if title_m else ""
@@ -151,11 +189,13 @@ class NavolarSource(_Base):
                 if not title:
                     name = urlsplit(mp3).path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
                     title = clean(name.replace("-", " ").replace("_", " "))
-                artist, title = _artist_title(artist, title)
+                artist, title, title_dur = _artist_title(artist, title, mp3_url=mp3)
+                dur = _chunk_duration(window) or title_dur
+                img = _chunk_image(window, self.origin)
                 rows.append(Row(
                     key=_safe_key("nav", mp3, title),
                     title=title, artist=artist, mp3_url=mp3,
-                    duration_s=0, page_path=None, artist_path=None, image_url=None,
+                    duration_s=dur, page_path=None, artist_path=None, image_url=img,
                 ))
                 if len(rows) >= 30:
                     return rows
@@ -224,13 +264,15 @@ class FreeMuzSource(_Base):
                     mp3 = raw
             if not mp3:
                 continue
-            start = max(0, m.start() - 600)
+            start = max(0, m.start() - 700)
+            end = min(len(html), m.end() + 400)
             chunk = html[start:m.start()]
+            window = html[start:end]
             if not title:
                 tm = re.search(r'<a[^>]+class="[^"]*(?:track|title)[^"]*"[^>]*>([^<]+)</a>', chunk, re.I)
                 if tm:
                     title = clean(tm.group(1))
-            artist, title = _artist_title(artist, title, fallback=mp3.rsplit("/", 1)[-1])
+            artist, title, title_dur = _artist_title(artist, title, fallback=mp3.rsplit("/", 1)[-1], mp3_url=mp3)
             try:
                 # can't await here; basic check only
                 parts = urlsplit(mp3)
@@ -238,8 +280,10 @@ class FreeMuzSource(_Base):
                     continue
             except Exception:
                 continue
+            dur = _chunk_duration(window) or title_dur
+            img = _chunk_image(window, self.origin)
             rows.append(Row(key=_safe_key("frz", mp3, title), title=title, artist=artist, mp3_url=mp3,
-                            duration_s=0, page_path=None, artist_path=None, image_url=None))
+                            duration_s=dur, page_path=None, artist_path=None, image_url=img))
             if len(rows) >= 25:
                 break
         if rows:
@@ -247,8 +291,16 @@ class FreeMuzSource(_Base):
         # fallback: plain mp3 links
         for m in re.finditer(r'https?://[^"\'\s<>]+\.mp3[^"\'\s<>]*', html, re.I):
             mp3 = m.group(0)
-            rows.append(Row(key=_safe_key("frz", mp3), title=clean(mp3.rsplit("/",1)[-1].rsplit(".",1)[0].replace("-"," ")),
-                            artist="Unknown artist", mp3_url=mp3, duration_s=0))
+            start = max(0, m.start() - 700)
+            end = min(len(html), m.end() + 400)
+            window = html[start:end]
+            raw_name = mp3.rsplit("/", 1)[-1].rsplit(".", 1)[0].replace("_", " ")
+            artist, title, title_dur = _artist_title("", raw_name, mp3_url=mp3)
+            rows.append(Row(
+                key=_safe_key("frz", mp3), title=title, artist=artist, mp3_url=mp3,
+                duration_s=_chunk_duration(window) or title_dur,
+                image_url=_chunk_image(window, self.origin),
+            ))
             if len(rows) >= 20:
                 break
         return rows
@@ -289,13 +341,18 @@ class QuvonchSource(_Base):
         rows: list[Row] = []
         for m in re.finditer(r'https?://[^"\'\s<>]+/music/files/[^"\'\s<>]+\.mp3[^"\'\s<>]*', html, re.I):
             mp3 = m.group(0)
-            start = max(0, m.start() - 600)
+            start = max(0, m.start() - 700)
+            end = min(len(html), m.end() + 400)
             chunk = html[start:m.start()]
+            window = html[start:end]
             tm = re.search(r'title=["\']([^"\']+)["\']', chunk, re.I) or re.search(r'<a[^>]*>([^<]{4,120})</a>\s*$', chunk, re.I)
-            title = clean(tm.group(1)) if tm else clean(mp3.rsplit("/",1)[-1].rsplit(".",1)[0].replace("_"," ").replace("-"," "))
-            artist, title = _artist_title("", title)
-            rows.append(Row(key=_safe_key("qvn", mp3, title), title=title, artist=artist, mp3_url=mp3,
-                            duration_s=0, page_path=None, artist_path=None, image_url=None))
+            raw_title = clean(tm.group(1)) if tm else clean(mp3.rsplit("/", 1)[-1].rsplit(".", 1)[0].replace("_", " ").replace("-", " "))
+            artist, title, title_dur = _artist_title("", raw_title, mp3_url=mp3)
+            rows.append(Row(
+                key=_safe_key("qvn", mp3, title), title=title, artist=artist, mp3_url=mp3,
+                duration_s=_chunk_duration(window) or title_dur,
+                page_path=None, artist_path=None, image_url=_chunk_image(window, origin),
+            ))
             if len(rows) >= 20:
                 break
         return rows

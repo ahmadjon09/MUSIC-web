@@ -147,6 +147,23 @@ def test_new_default_cover_and_og_use_generated_assets(stack):
     with Image.open(io.BytesIO(response.content)) as image:
         assert image.size == (1200, 630)
 
+    from src.api.routes_seo import render_card
+    card = render_card(
+        'A very long track title that needs clean wrapping across multiple lines without ugly clipping',
+        'Gulsanam Mamazoitova',
+        art.body,
+        badge='TRACK · 03:54 · UZBEK POP',
+        subtitle='12.4K plays',
+    )
+    with Image.open(io.BytesIO(card)) as image:
+        assert image.size == (1200, 630)
+
+    sitemap_resp = stack.client.get('/api/v1/sitemap.xml')
+    assert sitemap_resp.status_code == 200
+    assert sitemap_resp.headers['content-type'].startswith('application/xml')
+    assert '<urlset' in sitemap_resp.text
+    assert 'https://auralis.vebox.uz/genre/uzbek' in sitemap_resp.text
+
 
 async def test_operator_command_promotes_only_an_existing_account(tmp_path, monkeypatch):
     from src import manage_admin
@@ -163,3 +180,105 @@ async def test_operator_command_promotes_only_an_existing_account(tmp_path, monk
     assert (await accounts.fresh(user.id)).role == 'admin'
     assert db.read_sync(lambda c: c.execute('SELECT COUNT(*) FROM admin_audit').fetchone()[0]) == 1
     db.close()
+
+
+async def test_auto_admin_creates_only_when_none_exists_and_allows_login(stack):
+    from src.services.admin import AdminService
+
+    admin_svc = AdminService(stack.services.db, stack.services.accounts)
+    created = await admin_svc.ensure_initial_admin()
+    assert created is not None
+    assert created['created'] is True
+    assert created['email'] == 'admin@auralis.vebox.uz'
+    assert created['password']
+
+    login = stack.client.post(
+        '/api/v1/auth/login',
+        headers=stack.headers,
+        json={'email': created['email'], 'password': created['password']},
+    )
+    assert login.status_code == 200
+    assert login.json()['user']['role'] == 'admin'
+
+    # Second run does nothing once an active admin exists
+    assert await admin_svc.ensure_initial_admin() is None
+
+
+def test_admin_can_full_edit_user_including_password_email_name_and_role(stack):
+    admin = operator(stack)
+    target = stack.register('member@example.com')
+    other = stack.register('taken@example.com')
+    headers = stack.auth(admin['token'])
+
+    # Non-admin forbidden
+    assert stack.client.patch(
+        f"/api/v1/admin/users/{target['user']['id']}",
+        headers=stack.auth(other['token']),
+        json={'display_name': 'Hacked'},
+    ).status_code == 403
+
+    # Duplicate email rejected
+    dup = stack.client.patch(
+        f"/api/v1/admin/users/{target['user']['id']}",
+        headers=headers,
+        json={'email': 'taken@example.com'},
+    )
+    assert dup.status_code == 409
+
+    # Full edit: email, display_name, password, role
+    updated = stack.client.patch(
+        f"/api/v1/admin/users/{target['user']['id']}",
+        headers=headers,
+        json={
+            'email': 'updated-member@example.com',
+            'display_name': 'Updated Member',
+            'password': 'brand-new-strong-password',
+            'role': 'admin',
+            'banned': False,
+            'reason': 'Verified operator edit',
+        },
+    )
+    assert updated.status_code == 200
+    body = updated.json()
+    assert body['ok'] is True
+    assert body['user']['email'] == 'updated-member@example.com'
+    assert body['user']['display_name'] == 'Updated Member'
+    assert body['user']['role'] == 'admin'
+
+    # Old token was revoked and old password no longer works
+    assert stack.client.get('/api/v1/me', headers=stack.auth(target['token'])).status_code == 401
+    assert stack.client.post(
+        '/api/v1/auth/login',
+        headers=stack.headers,
+        json={'email': 'updated-member@example.com', 'password': 'correct horse battery'},
+    ).status_code == 401
+    new_login = stack.client.post(
+        '/api/v1/auth/login',
+        headers=stack.headers,
+        json={'email': 'updated-member@example.com', 'password': 'brand-new-strong-password'},
+    )
+    assert new_login.status_code == 200
+    assert new_login.json()['user']['role'] == 'admin'
+
+    # Admin can update their own display_name/password, but cannot self-demote or self-ban
+    assert stack.client.patch(
+        f"/api/v1/admin/users/{admin['user']['id']}",
+        headers=headers,
+        json={'role': 'user'},
+    ).status_code == 400
+    assert stack.client.patch(
+        f"/api/v1/admin/users/{admin['user']['id']}",
+        headers=headers,
+        json={'banned': True, 'reason': 'self'},
+    ).status_code == 400
+    self_edit = stack.client.patch(
+        f"/api/v1/admin/users/{admin['user']['id']}",
+        headers=headers,
+        json={'display_name': 'Root Operator', 'password': 'new-operator-password-123'},
+    )
+    assert self_edit.status_code == 200
+    assert self_edit.json()['user']['display_name'] == 'Root Operator'
+
+    audit_items = stack.client.get('/api/v1/admin/audit', headers=headers).json()['items']
+    assert audit_items[0]['action'] == 'edit'
+

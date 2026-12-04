@@ -16,6 +16,10 @@ on:
     paths:
       - "client/**"
       - ".github/workflows/deploy-cloudflare.yml"
+  schedule:
+    # Daily rebuild pulls the newest /api/v1/sitemap.xml (tracks & artists from Neon DB)
+    # and refreshes https://auralis.vebox.uz/sitemap.xml for Google indexing.
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -85,3 +89,5 @@ jobs:
           check "/" 200
           check "/library" 200
           check "/playlist/anything-at-all" 200
+          check "/sitemap.xml" 200
+          check "/robots.txt" 200

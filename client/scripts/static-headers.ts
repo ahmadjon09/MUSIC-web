@@ -70,6 +70,10 @@ export function headersFile(csp: string): string {
   Cache-Control: public, max-age=604800
 /default-artwork.svg
   Cache-Control: public, max-age=604800
+/sitemap.xml
+  Cache-Control: public, max-age=1800
+/robots.txt
+  Cache-Control: public, max-age=3600
 `;
 }
 

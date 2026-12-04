@@ -107,7 +107,7 @@ async def suggest(
 # tracks
 # --------------------------------------------------------------------------- #
 @router.get("/tracks/{track_id}", response_model=TrackPage)
-async def track_detail(services: ServicesDep, client: ClientDep, catalog: CatalogDep, track_id: str) -> TrackPage:
+async def track_detail(services: ServicesDep, client: ClientDep, catalog: CatalogDep, response: Response, track_id: str) -> TrackPage:
     services.search_limiter.check(client.session.sid, cost=0.5)
     track_id = validate_track_id(track_id)
     # A rights-holder block must behave exactly like a missing track: no page,
@@ -117,6 +117,7 @@ async def track_detail(services: ServicesDep, client: ClientDep, catalog: Catalo
     payload = await catalog.get_track(track_id)
     if services.blocklist.blocks(track_id, (payload.get("artist") or {}).get("id")):
         raise NotFound("Track not found.")
+    response.headers["Cache-Control"] = "public, max-age=120, stale-while-revalidate=600"
     return TrackPage(track=Track(**payload))
 
 
@@ -218,11 +219,13 @@ async def charts(
     services.search_limiter.check(client.session.sid, cost=0.5)
     items, next_cursor = await catalog.chart(limit=limit, cursor=cursor)
     response.headers["X-Auralis-Source"] = catalog.source_header()
+    response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=300"
     return _track_list(items, next_cursor)
 
 
 @router.get("/genres", response_model=list)
-async def genre_list() -> list[dict[str, str]]:
+async def genre_list(response: Response) -> list[dict[str, str]]:
+    response.headers["Cache-Control"] = "public, max-age=3600"
     return [{"slug": g["slug"], "name": g["name"], "blurb": g["blurb"]} for g in GENRES]
 
 
@@ -235,6 +238,7 @@ async def genre_tracks(
     services.search_limiter.check(client.session.sid, cost=0.5)
     items, next_cursor = await catalog.genre(slug, limit=limit, cursor=cursor)
     response.headers["X-Auralis-Source"] = catalog.source_header()
+    response.headers["Cache-Control"] = "public, max-age=120, stale-while-revalidate=600"
     return _track_list(items, next_cursor)
 
 

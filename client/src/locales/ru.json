@@ -685,5 +685,14 @@
   "Enable admin access": "Назначить администратором",
   "Admin access is ready.": "Права администратора выданы.",
   "Remove the setup key from the API Space settings, then sign out and sign in again.": "Удалите ключ настройки из параметров API Space, затем выйдите из аккаунта и войдите снова.",
-  "The setup key is wrong or setup has already been closed.": "Ключ неверен или первоначальная настройка уже закрыта."
+  "The setup key is wrong or setup has already been closed.": "Ключ неверен или первоначальная настройка уже закрыта.",
+  "Edit account": "Редактировать аккаунт",
+  "New password": "Новый пароль",
+  "Leave blank to keep current": "Оставьте пустым, чтобы не менять",
+  "Role": "Роль",
+  "Account status": "Статус аккаунта",
+  "Active": "Активен",
+  "Account updated": "Аккаунт обновлён",
+  "Could not update account. Refresh and try again.": "Не удалось обновить аккаунт. Обновите страницу и повторите попытку.",
+  "Note (optional)": "Примечание (необязательно)"
 }

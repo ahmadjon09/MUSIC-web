@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { fallbackSitemapXml } from '../scripts/sitemap';
 import { contentSecurityPolicy, headersFile, preconnectTag } from '../scripts/static-headers';
 
 describe('generated headers', () => {
@@ -42,5 +43,15 @@ describe('the build commands', () => {
     expect(scripts.build).toBe('vite build');
     expect(scripts['build:cf']).toBe('npm run build');
     expect(scripts['check:cf']).toBeUndefined();
+  });
+
+  it('generates valid fallback sitemap XML and caches sitemap/robots', () => {
+    const xml = fallbackSitemapXml('https://auralis.vebox.uz');
+    expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+    expect(xml).toContain('<loc>https://auralis.vebox.uz/</loc>');
+    expect(xml).toContain('<loc>https://auralis.vebox.uz/genre/uzbek</loc>');
+    const file = headersFile(contentSecurityPolicy([], ''));
+    expect(file).toContain('/sitemap.xml');
+    expect(file).toContain('/robots.txt');
   });
 });
