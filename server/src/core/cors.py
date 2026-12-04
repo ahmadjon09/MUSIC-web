@@ -35,8 +35,14 @@ class CorsMiddleware:
     reject with 401 and break every non-simple request.
     """
 
-    PREFLIGHT_HEADERS = "authorization,content-type,x-session-token,x-turnstile-token,x-auth-token"
-    EXPOSE_HEADERS = "content-range,accept-ranges,content-length,retry-after,x-request-id,x-auralis-source"
+    PREFLIGHT_HEADERS = (
+        "authorization,content-type,x-session-token,x-turnstile-token,"
+        "x-auth-token,x-device-id,if-none-match"
+    )
+    EXPOSE_HEADERS = (
+        "content-range,accept-ranges,content-length,etag,retry-after,"
+        "x-request-id,x-auralis-source"
+    )
 
     def __init__(self, app: ASGIApp, *, settings: Settings) -> None:
         self.app = app
@@ -68,7 +74,7 @@ class CorsMiddleware:
                         "status": 204,
                         "headers": [
                             (b"access-control-allow-origin", str(origin).encode()),
-                            (b"access-control-allow-methods", b"GET,POST,PATCH,OPTIONS"),
+                            (b"access-control-allow-methods", b"GET,POST,PATCH,PUT,DELETE,OPTIONS"),
                             (b"access-control-allow-headers", self.PREFLIGHT_HEADERS.encode()),
                             (b"access-control-max-age", b"86400"),
                             (b"vary", b"Origin, Access-Control-Request-Headers"),

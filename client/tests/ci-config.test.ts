@@ -30,22 +30,20 @@ describe('the CI workflow', () => {
     expect(ci).toMatch(/python3 scripts\/check_anonymity\.py --dist client\/dist/);
   });
 
-  it('builds the client the way Cloudflare does, then dry-runs the Worker', () => {
-    // Each as a whole line, so `npm run build` is not satisfied by a longer command that starts with it.
-    const steps = ['npm ci', 'npm run typecheck', 'npm test', 'npm run build', 'npm run check:cf'];
-    for (const step of steps) expect(ci, step).toMatch(new RegExp(`^\\s*(?:- )?run: ${step.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm')); // `- run:` or a `run:` under a named step
-    // The dry-run comes straight after a plain `npm run build`: that is what proves one build command is enough.
-    expect(ci.indexOf('run: npm run build\n')).toBeLessThan(ci.indexOf('run: npm run check:cf'));
+  it('typechecks, lints i18n, tests and builds the static client bundle', () => {
+    const steps = ['npm ci', 'npm run typecheck', 'npm run i18n:check', 'npm test', 'npm run build'];
+    for (const step of steps) expect(ci, step).toMatch(new RegExp(`^\\s*(?:- )?run: ${step.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm'));
+    expect(ci).not.toContain('check:cf');
   });
 
-  it('takes its Node version from the one file Cloudflare reads, never from a literal', () => {
+  it('takes its Node version from the one file static hosts read, never from a literal', () => {
     const versions = [...ci.matchAll(/node-version(?:-file)?:\s*(\S+)/g)].map((m) => m[1]);
     expect(versions.length).toBeGreaterThan(0);
     expect(versions.every((v) => v === 'client/.nvmrc')).toBe(true);
   });
 });
 
-describe('the Cloudflare deploy workflow', () => {
+describe('the Cloudflare Pages deploy workflow', () => {
   const deploy = read('.github/workflows/deploy-cloudflare.yml');
 
   it('does nothing, and says so, until the credentials exist', () => {
@@ -53,15 +51,16 @@ describe('the Cloudflare deploy workflow', () => {
     expect(deploy).toMatch(/::notice/);
   });
 
-  it('runs the same checks as CI before it ships anything', () => {
+  it('runs the same checks as CI before deploying static assets', () => {
     const at = (step: string) => deploy.indexOf(step);
-    const steps = ['npm run typecheck', 'npm test', 'npm run build\n', 'npm run check:cf', 'wrangler deploy -c dist/server/wrangler.json'];
+    const steps = ['npm run typecheck', 'npm test', 'npm run build', 'pages deploy dist/client'];
     steps.forEach((step) => expect(at(step), step).toBeGreaterThan(-1));
-    expect(steps.map(at)).toEqual([...steps.map(at)].sort((a, b) => a - b)); // in this order
+    expect(steps.map(at)).toEqual([...steps.map(at)].sort((a, b) => a - b));
   });
 
-  it('checks the live site afterwards: the shell, a deep link, the service worker, the manifest', () => {
-    for (const path of ['check "/" 200', 'check "/library" 200', 'check "/sw.js" 200', 'check "/manifest.webmanifest" 200']) expect(deploy).toContain(path);
+  it('checks the live site afterwards without expecting a service worker', () => {
+    for (const path of ['check "/" 200', 'check "/library" 200']) expect(deploy).toContain(path);
+    expect(deploy).not.toContain('/sw.js');
   });
 
   it('never puts a credential in the file', () => {
@@ -73,19 +72,14 @@ describe('the Cloudflare deploy workflow', () => {
 describe('node versions', () => {
   it('asks for a Node that every dependency accepts', () => {
     const pkg = JSON.parse(read('client/package.json')) as { engines: { node: string } };
-    expect(pkg.engines.node).toBe('>=22.22.2'); // react-router and jsdom set this floor
+    expect(pkg.engines.node).toBe('>=22.22.2');
     expect(read('client/.nvmrc').trim()).toBe('24');
   });
 });
 
-/**
- * A doc that is deleted or renamed leaves its name behind in comments, example commands and
- * links. Found by hand once (a requirements header and three example commands pointing at
- * files that were gone); this finds it every time.
- */
 describe('documentation references', () => {
   const root = fileURLToPath(repo);
-  const SKIP = new Set(['node_modules', '.git', '.venv', 'venv', 'dist', 'dev-dist', '.wrangler', '__pycache__', '.pytest_cache', '.ruff_cache', '.mypy_cache', 'coverage', '.claude']); // .claude: a vendored skill with its own docs
+  const SKIP = new Set(['node_modules', '.git', '.venv', 'venv', 'dist', 'dev-dist', '.wrangler', '__pycache__', '.pytest_cache', '.ruff_cache', '.mypy_cache', 'coverage', '.claude']);
   const TEXT = /\.(md|py|ts|tsx|mjs|json|jsonc|ya?ml|txt|html|css|toml|sh)$|(^|\/)Dockerfile$/;
 
   function* walk(dir: string): Generator<string> {
@@ -106,7 +100,7 @@ describe('documentation references', () => {
         if (!existsSync(join(root, 'docs', match[1]!))) missing.push(`${relative(root, file)} mentions docs/${match[1]}`);
       }
     }
-    expect(scanned).toBeGreaterThan(150); // it really walked the repository
+    expect(scanned).toBeGreaterThan(150);
     expect(missing).toEqual([]);
   });
 });

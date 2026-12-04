@@ -29,7 +29,7 @@ jobs:
       - run: python -m pytest tests/ -q
 
   client:
-    name: Client (typecheck, unit tests, build, Worker dry-run, anonymity)
+    name: Client (typecheck, unit tests, build, anonymity)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -38,8 +38,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # client/.nvmrc is the same file Cloudflare's build reads, so CI and the
-          # deploy always run the same Node.
           node-version-file: client/.nvmrc
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -47,20 +45,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run i18n:check
       - run: npm test
-      # The whole Cloudflare build: the app (dist/client), the Worker and the config the
-      # dashboard's deploy command points at (dist/server). `build:cf` is an alias for it.
       - run: npm run build
-      - name: Validate the Worker bundle (wrangler dry-run)
-        run: npm run check:cf
-      # Source, docs, workflows and the bundle that ships to browsers: no service names.
       - name: No service names in the repository or the shipped bundle
         working-directory: .
         run: python3 scripts/check_anonymity.py --dist client/dist
 
-  # The real-browser suites (client/e2e): every modal's Back/close/focus/deep-link behaviour,
-  # every screen at six widths in both themes, accessibility, install and offline, the
-  # end-to-end flows, and what a session is shown. One job per suite, so they run side by
-  # side. They drive a populated copy of the real API (server/tests/demo_server.py).
   browser:
     name: Browser (${{ matrix.suite }})
     runs-on: ubuntu-latest
@@ -93,6 +82,5 @@ jobs:
         working-directory: client
       - run: npm ci
         working-directory: client/e2e
-      # Starts the demo API and the preview itself, runs the suite, and stops them again.
       - run: node e2e/run.mjs ${{ matrix.suite }}
         working-directory: client

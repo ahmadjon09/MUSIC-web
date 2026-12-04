@@ -28,7 +28,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import ORJSONResponse, PlainTextResponse
 
 from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_seo, routes_admin, routes_social, routes_dm
 from src.core.config import get_settings
@@ -70,30 +70,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     keeper = ExtractorKeeper(services.settings)
     application.state.keeper = keeper
     keeper.start()
-
-    # The durable copy first: a Space that was rebuilt starts with an empty disk, and the
-    # accounts, likes and status history behind the next request live in the edge
-    # database. Bounded, and a failure only means "this process starts with what it has".
-    if services.mirror is not None and services.mirror.enabled:
-        try:
-            counts = await asyncio.wait_for(
-                services.mirror.boot(),
-                timeout=max(5.0, float(services.settings.d1_restore_timeout_seconds)) + 10.0,
-            )
-            log.info("durable copy ready", extra={"extra_fields": {"restored": counts or "nothing"}})
-        except asyncio.TimeoutError:
-            log.warning("durable copy restore did not finish; starting with the local database")
-        except Exception as exc:  # noqa: BLE001 - never block a deploy on the mirror
-            log.warning("durable copy unavailable at boot", extra={"extra_fields": {"why": safe_reason(exc)}})
-        services.mirror.start()
-        if services.status is not None:
-            # The restore may have replaced an empty status record with the real one, so
-            # anything the process read before it finished is stale.
-            services.status.forget()
-            try:
-                await services.status.load()
-            except Exception:  # noqa: BLE001 - a status read must not stop a deploy
-                log.warning("could not reopen the restored status record")
 
     if services.status is not None:
         await services.status.bootstrap()
@@ -175,12 +151,19 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         extra={"extra_fields": {
             "version": services.settings.version,
             "env": services.settings.environment,
+            "db_backend": services.db.backend if services.db else "none",
+            "imgbb": bool(services.imgbb and services.imgbb.enabled),
             "session_required": services.settings.require_session,
             "turnstile": bool(services.settings.turnstile_secret),
             "origin_enforced": policy.active,
             "allowed_origins": list(policy.entries)[:8],
         }},
     )
+    if services.imgbb is None or not services.imgbb.enabled:
+        log.warning(
+            "IMGBB_API_KEY is empty — profile photo, playlist cover and DM image uploads "
+            "will be rejected in production. Set IMGBB_API_KEY in the Space secrets."
+        )
     if policy.active and all(_is_loopback_pattern(entry) for entry in policy.entries):
         log.warning(
             "origin allow-list contains only localhost — a deployed browser client "
@@ -203,8 +186,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await asyncio.gather(feed_task, return_exceptions=True)
         if services.feeds is not None:
             await services.feeds.stop()
-        if services.mirror is not None:
-            await services.mirror.stop()
+        if services.imgbb is not None:
+            await services.imgbb.close()
         application.state.housekeeping_task.cancel()
         if services.probes is not None:
             await services.probes.stop()
@@ -231,7 +214,7 @@ def create_app() -> FastAPI:
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        default_response_class=JSONResponse,
+        default_response_class=ORJSONResponse,
         lifespan=lifespan,
     )
 
@@ -333,11 +316,21 @@ if __name__ == "__main__":
     from src.core.zero_gpu import report_zero_gpu_startup
 
     report_zero_gpu_startup()
-    uvicorn.run(
-        "app:app",
-        host="0.0.0.0",
-        port=port,
-        log_level="info",
-        proxy_headers=True,
-        forwarded_allow_ips="*",
-    )
+    uvicorn_kwargs: dict[str, Any] = {
+        "host": "0.0.0.0",
+        "port": port,
+        "log_level": "info",
+        "proxy_headers": True,
+        "forwarded_allow_ips": "*",
+    }
+    try:
+        import uvloop  # noqa: F401
+        uvicorn_kwargs["loop"] = "uvloop"
+    except ImportError:
+        pass
+    try:
+        import httptools  # noqa: F401
+        uvicorn_kwargs["http"] = "httptools"
+    except ImportError:
+        pass
+    uvicorn.run("app:app", **uvicorn_kwargs)

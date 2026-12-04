@@ -11,6 +11,7 @@ from typing import Any
 
 from ..core.config import Settings, get_settings
 from ..core.db import Database
+from .imgbb import is_imgbb_url
 
 log = logging.getLogger("auralis.social")
 
@@ -33,7 +34,6 @@ class SocialService:
     def __init__(self, db: Database, settings: Settings | None = None) -> None:
         self.db = db
         self.settings = settings or get_settings()
-        self.mirror: Any = None
 
     # ------------------------------------------------------------------ follows
     async def follow(self, follower_id: str, target_type: str, target_id: str) -> dict[str, Any]:
@@ -107,7 +107,7 @@ class SocialService:
         rows = await self.db.read(
             lambda conn: conn.execute(
                 """
-                SELECT u.id, u.display_name, u.avatar_seed, p.digest AS photo_digest, f.created_at
+                SELECT u.id, u.display_name, u.avatar_seed, p.digest AS photo_digest, p.imgbb_url AS photo_imgbb_url, f.created_at
                 FROM user_follow f
                 JOIN users u ON u.id = f.follower_id
                 LEFT JOIN profile_photo p ON p.user_id = u.id
@@ -124,7 +124,7 @@ class SocialService:
             lambda conn: conn.execute(
                 """
                 SELECT f.target_type, f.target_id, f.created_at,
-                       u.display_name, u.avatar_seed, p.digest AS photo_digest
+                       u.display_name, u.avatar_seed, p.digest AS photo_digest, p.imgbb_url AS photo_imgbb_url
                 FROM user_follow f
                 LEFT JOIN users u ON f.target_type='user' AND u.id = f.target_id
                 LEFT JOIN profile_photo p ON f.target_type='user' AND p.user_id = u.id
@@ -137,12 +137,14 @@ class SocialService:
         out: list[dict[str, Any]] = []
         for r in rows:
             if r["target_type"] == "user":
+                imgbb = r["photo_imgbb_url"] if is_imgbb_url(r["photo_imgbb_url"]) else None
+                avatar = imgbb or (f"/api/v1/avatar/{r['avatar_seed']}.svg" if r["avatar_seed"] else None)
                 out.append({
                     "type": "user",
                     "id": r["target_id"],
                     "display_name": r["display_name"],
-                    "avatar_url": f"/api/v1/avatar/{r['avatar_seed']}.svg" if r["avatar_seed"] else None,
-                    "has_photo": bool(r["photo_digest"]),
+                    "avatar_url": avatar,
+                    "has_photo": bool(r["photo_digest"] or imgbb),
                     "created_at": int(r["created_at"]),
                 })
             else:
@@ -161,7 +163,7 @@ class SocialService:
         rows = await self.db.read(
             lambda conn: conn.execute(
                 """
-                SELECT u.id, u.display_name, u.avatar_seed, p.digest AS photo_digest,
+                SELECT u.id, u.display_name, u.avatar_seed, p.digest AS photo_digest, p.imgbb_url AS photo_imgbb_url,
                        EXISTS(SELECT 1 FROM user_follow f WHERE f.follower_id=? AND f.target_type='user' AND f.target_id=u.id) AS is_following
                 FROM users u
                 LEFT JOIN profile_photo p ON p.user_id = u.id
@@ -171,20 +173,25 @@ class SocialService:
                 (viewer_id or "", like, like, max(1, min(limit, 50))),
             ).fetchall()
         )
-        return [{
-            "id": r["id"],
-            "display_name": r["display_name"],
-            "avatar_url": f"/api/v1/avatar/{r['avatar_seed']}.svg",
-            "has_photo": bool(r["photo_digest"]),
-            "is_following": bool(r["is_following"]),
-        } for r in rows]
+        out = []
+        for r in rows:
+            imgbb = r["photo_imgbb_url"] if is_imgbb_url(r["photo_imgbb_url"]) else None
+            out.append({
+                "id": r["id"],
+                "display_name": r["display_name"],
+                "avatar_url": imgbb or f"/api/v1/avatar/{r['avatar_seed']}.svg",
+                "has_photo": bool(r["photo_digest"] or imgbb),
+                "is_following": bool(r["is_following"]),
+            })
+        return out
 
     @staticmethod
     def _user_row(r) -> dict[str, Any]:
+        imgbb = r["photo_imgbb_url"] if is_imgbb_url(r["photo_imgbb_url"]) else None
         return {
             "id": r["id"],
             "display_name": r["display_name"],
-            "avatar_url": f"/api/v1/avatar/{r['avatar_seed']}.svg",
-            "has_photo": bool(r["photo_digest"]),
+            "avatar_url": imgbb or f"/api/v1/avatar/{r['avatar_seed']}.svg",
+            "has_photo": bool(r["photo_digest"] or imgbb),
             "created_at": int(r["created_at"]),
         }

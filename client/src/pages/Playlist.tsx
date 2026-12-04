@@ -6,9 +6,11 @@ import { framedSquare } from '../features/crop';
 import { startCrop } from '../features/cropSession';
 import { ACCEPTED_PHOTO_TYPES, fileName, photoProblem } from '../features/photoPicker';
 import { usePlaylist, usePlaylistRelated, useSeededPicks } from '../data/queries';
+import { api } from '../lib/api';
 import { formatLongDuration } from '../lib/format';
 import { isLocalPlaylist, playlistPath } from '../lib/nav';
 import { useModals } from '../modals/useModals';
+import { useAccount } from '../stores/account';
 import { playlistTracks, useLibrary } from '../stores/library';
 import { toast } from '../stores/toast';
 import { Artwork } from '../ui/Artwork';
@@ -54,8 +56,20 @@ function LocalPlaylist({ id }: { id: string }) {
       file: picked,
       playlistId,
       commit: async (crop) => {
-        const framed = await framedSquare(picked, crop);
-        useLibrary.getState().setPlaylistCover(playlistId, framed);
+        const framed = await framedSquare(picked, crop, useAccount.getState().user ? 512 : 256);
+        let cover = framed;
+        if (useAccount.getState().user) {
+          try {
+            const blob = await (await fetch(framed)).blob();
+            const uploaded = await api.uploadMediaImage(blob);
+            if (!uploaded.url) throw new Error('upload_failed');
+            cover = uploaded.url;
+          } catch {
+            toast.error(t("Couldn't upload cover. Try again in a moment."));
+            return;
+          }
+        }
+        useLibrary.getState().setPlaylistCover(playlistId, cover);
         toast.success(t("Cover updated"));
         close();
       },
@@ -95,7 +109,7 @@ function LocalPlaylist({ id }: { id: string }) {
             </>
           }
         />
-        <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:text-left md:px-6">
+        <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:items-end sm:text-left md:gap-6 md:px-6">
           <PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="size-44 shrink-0 shadow-3" />
           <div className="min-w-0">
             <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{t("Playlist")}</p>
@@ -117,8 +131,10 @@ function LocalPlaylist({ id }: { id: string }) {
         aria-hidden
         onChange={(event) => pickCover(event.target.files?.[0])}
       />
-      {playlist.cover && (
-        <div className="px-4 pb-1 md:px-6">
+
+      <div className="flex flex-wrap items-center gap-3 px-4 pb-2 pt-1 md:px-6">
+        <PlayControls tracks={tracks} label={label} href={playlistPath(playlist.id)} />
+        {playlist.cover && (
           <button
             type="button"
             onClick={() => {
@@ -129,11 +145,7 @@ function LocalPlaylist({ id }: { id: string }) {
           >
             <X size={14} aria-hidden />
             {t("Remove cover")}</button>
-        </div>
-      )}
-
-      <div className="px-4 pb-2 pt-1 md:px-6">
-        <PlayControls tracks={tracks} label={label} href={playlistPath(playlist.id)} />
+        )}
       </div>
 
       {tracks.length === 0 ? (
@@ -208,8 +220,8 @@ function CataloguePlaylist({ id }: { id: string }) {
     return (
       <div aria-busy>
         <DetailBar title="" fallback="/search" />
-        <div className="flex flex-col items-center gap-4 px-4 pt-2">
-          <Skeleton className="size-44" />
+        <div className="flex flex-col items-center gap-4 px-4 pt-2 sm:flex-row sm:items-end md:gap-6 md:px-6">
+          <Skeleton className="size-44 shrink-0" />
           <Skeleton className="h-8 w-48 rounded" />
         </div>
       </div>
@@ -229,7 +241,7 @@ function CataloguePlaylist({ id }: { id: string }) {
             </IconButton>
           }
         />
-        <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:text-left md:px-6">
+        <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:items-end sm:text-left md:gap-6 md:px-6">
           <Artwork art={{ small: playlist.artwork, medium: playlist.artwork, large: playlist.artwork }} seed={`playlist-${playlist.id}`} priority alt="" sizes="176px" className="size-44 shrink-0 shadow-3" />
           <div className="min-w-0">
             <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{playlist.is_album ? t("Album") : t("Playlist")}</p>

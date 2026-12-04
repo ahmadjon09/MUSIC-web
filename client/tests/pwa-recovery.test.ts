@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { recoverFromStaleChunks } from '../src/pwa';
+import { recoverFromStaleChunks } from '../src/lib/staleChunks';
 
 /**
  * Cloudflare answers a request for a file that no longer exists with the app shell (that is

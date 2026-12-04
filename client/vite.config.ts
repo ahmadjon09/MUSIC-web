@@ -2,17 +2,15 @@ import { readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { VitePWA } from 'vite-plugin-pwa';
 import { deployment } from './scripts/deployment.mjs';
 import { staticHeaders } from './scripts/static-headers.ts';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
-const testing = Boolean(process.env.VITEST);
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env } as Record<string, string | undefined>;
-  // Which origin the BROWSER calls. Empty means "my own origin": /api/* is served by
-  // the Worker in production and proxied by this dev server locally.
+  // Local dev and E2E preview proxy /api to internalApi when PUBLIC_API_BASE is unset.
+  // Production static builds pass PUBLIC_API_BASE (e.g., SPACE_ORIGIN) so browsers talk directly to the API.
   const { publicApi, internalApi } = deployment(env, false);
 
   const apiProxy = publicApi
@@ -20,7 +18,6 @@ export default defineConfig(({ mode }) => {
     : { '/api': { target: internalApi, changeOrigin: true, secure: true } };
 
   return {
-    // `PUBLIC_*` keeps the variable names the deployment docs already use.
     envPrefix: ['VITE_', 'PUBLIC_'],
     define: {
       __API_BASE__: JSON.stringify(publicApi),
@@ -29,61 +26,12 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: {
         '@': new URL('./src', import.meta.url).pathname,
-        // The PWA plugin is off while testing, so the module it generates has to come from somewhere.
-        ...(testing ? { 'virtual:pwa-register': new URL('./tests/stubs/pwa-register.ts', import.meta.url).pathname } : {}),
       },
     },
     plugins: [
       react(),
       tailwindcss(),
       staticHeaders({ apiOrigin: publicApi, turnstile: Boolean(env.PUBLIC_TURNSTILE_SITE_KEY?.trim()) }),
-      ...(testing
-        ? []
-        : [
-            VitePWA({
-              // The player must never be reloaded under a listener: a new version
-              // waits until they accept it (see src/pwa.ts).
-              registerType: 'prompt',
-              injectRegister: false,
-              manifest: false,
-              // The big install icons are fetched by the OS when installing, not needed offline.
-              includeAssets: ['favicon.svg', 'default-artwork.svg', 'icons/icon-192.png', 'icons/maskable-192.png', 'apple-touch-icon.png'],
-              workbox: {
-                globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
-                navigateFallback: '/index.html',
-                // The API, the service worker itself and anything with a file extension are not pages.
-                navigateFallbackDenylist: [/^\/api\//, /^\/sw\.js$/, /\/[^/?]+\.[^/]+$/],
-                cleanupOutdatedCaches: true,
-                runtimeCaching: [
-                  {
-                    // Covers never change under the same address and cost the API a wake-up.
-                    urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/art/'),
-                    handler: 'StaleWhileRevalidate',
-                    options: {
-                      cacheName: 'auralis-art-v1',
-                      expiration: { maxEntries: 500, maxAgeSeconds: 30 * 24 * 3600 },
-                      cacheableResponse: { statuses: [200] },
-                    },
-                  },
-                  {
-                    // Public catalogue reads: show the last answer at once, refresh behind it.
-                    // Never account data, tickets or streams, and never a request that
-                    // carries the account token: those answers belong to one person.
-                    urlPattern: ({ url, request }) =>
-                      request.method === 'GET' &&
-                      !request.headers.has('x-auth-token') &&
-                      /^\/api\/v1\/(charts|genres|search|tracks|artists|playlists|uptime)(\/|$)/.test(url.pathname),
-                    handler: 'StaleWhileRevalidate',
-                    options: {
-                      cacheName: 'auralis-catalogue-v1',
-                      expiration: { maxEntries: 250, maxAgeSeconds: 24 * 3600 },
-                      cacheableResponse: { statuses: [200] },
-                    },
-                  },
-                ],
-              },
-            }),
-          ]),
     ],
     build: {
       outDir: 'dist/client',

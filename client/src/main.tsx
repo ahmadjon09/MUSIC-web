@@ -7,8 +7,8 @@ import { restoreQueries, persistQueries } from './data/persist';
 import { captureInstallPrompt } from './lib/install';
 import { migrateLegacyStorage } from './lib/migrate';
 import { queryClient } from './lib/query';
+import { recoverFromStaleChunks } from './lib/staleChunks';
 import { structureModalHistory } from './modals/history';
-import { recoverFromStaleChunks, registerServiceWorker } from './pwa';
 import { useAccount } from './stores/account';
 import { useLibrary } from './stores/library';
 import { initTheme } from './theme';
@@ -35,5 +35,3 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </ErrorBoundary>,
 );
-
-void registerServiceWorker();

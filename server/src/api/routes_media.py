@@ -149,31 +149,43 @@ async def stream(
             headers["Cache-Control"] = "private, max-age=300"
             body = services.audio.stream_range(track_id, start, end if end < total - 1 else None)
         else:
-            # Still transcoding. Never advertise bytes that do not exist yet —
-            # a short Content-Length would truncate the response, a long one
-            # would break HTTP framing. Serve exactly what is on disk.
+            # Still downloading / transcoding. When total_bytes is known (direct download),
+            # stream_range waits for the frontier up to total_bytes. When unknown (HLS remux),
+            # ranged requests serve available bytes and un-ranged requests stream chunked.
+            known_total = entry.total_bytes if entry.total_bytes > 0 else 0
             if range_header:
-                parsed = parse_range(range_header, None)
+                parsed = parse_range(range_header, known_total or None)
                 if parsed is None:
-                    return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
+                    err_headers = {"Accept-Ranges": "bytes"}
+                    if known_total:
+                        err_headers["Content-Range"] = f"bytes */{known_total}"
+                    return Response(status_code=416, headers=err_headers)
                 start, requested_end = parsed
                 deadline = asyncio.get_running_loop().time() + services.settings.stream_wait_seconds
-                while entry.current_size() <= start and entry.state == "transcoding":
+                while entry.current_size() <= start and entry.state in ("queued", "transcoding"):
                     if asyncio.get_running_loop().time() > deadline:
                         return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
                     await asyncio.sleep(0.02)
                 available = entry.current_size()
                 if available <= start:
                     return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
-                end = available - 1 if requested_end is None else min(requested_end, available - 1)
+                if known_total:
+                    end = known_total - 1 if requested_end is None else min(requested_end, known_total - 1)
+                    headers["Content-Range"] = f"bytes {start}-{end}/{known_total}"
+                    headers["Content-Length"] = str(end - start + 1)
+                else:
+                    end = available - 1 if requested_end is None else min(requested_end, available - 1)
+                    headers["Content-Range"] = f"bytes {start}-{end}/{max(total, end + 1)}"
+                    headers["Content-Length"] = str(end - start + 1)
                 status = 206
-                headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+                headers["Cache-Control"] = "no-store"
+                body = services.audio.stream_range(track_id, start, end)
             else:
-                start, end = 0, available - 1
                 status = 200
-            headers["Content-Length"] = str(end - start + 1)
-            headers["Cache-Control"] = "no-store"
-            body = services.audio.stream_range(track_id, start, end)
+                if known_total:
+                    headers["Content-Length"] = str(known_total)
+                headers["Cache-Control"] = "no-store"
+                body = services.audio.stream_range(track_id, 0, None)
         handed_off = True
 
         async def _wrapped() -> Any:

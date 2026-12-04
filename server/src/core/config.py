@@ -141,25 +141,17 @@ class Settings:
     primary_max_html_bytes: int = 1_500_000
     max_concurrent_downloads: int = 128
 
-    # Storage. ``db_path`` empty means ``<data_dir>/auralis.db``.
+    # Storage. ``database_url`` uses Neon/PostgreSQL (required in production; no local SQLite).
     data_dir: str = ""
     db_path: str = ""
+    database_url: str = ""
+    database_pool_min: int = 1
+    database_pool_max: int = 10
 
-    # Durable copy of accounts, their library and the status record in an edge database.
-    # Empty values mean the copy is off and the local database is the only one (which is
-    # what a plain local run wants).
-    d1_account_id: str = ""
-    d1_database_id: str = ""
-    d1_api_token: str = ""
-    d1_api_url: str = ""
-    #: Seconds between background drains of the outbox, and the number of accounts per drain.
-    d1_sync_interval_seconds: int = 12
-    d1_sync_batch: int = 25
-    #: The local database is authoritative when it holds data newer than the durable copy:
-    #: a Space restarts with a fresh disk, so on boot this pulls everything back down.
-    d1_restore_on_boot: bool = True
-    #: How long a boot restore may take before the app starts serving anyway.
-    d1_restore_timeout_seconds: float = 45.0
+    # Image hosting (imgbb.com) for uploaded profile photos, playlist covers and DM images.
+    imgbb_api_key: str = ""
+    imgbb_api_url: str = "https://api.imgbb.com/1/upload"
+    imgbb_timeout_seconds: float = 15.0
 
     # One-time first-admin setup. Keep the token in the host's secret store and remove it after use.
     admin_bootstrap_email: str = ""
@@ -250,14 +242,17 @@ def get_settings() -> Settings:
         max_concurrent_downloads=env_int("MAX_CONCURRENT_DOWNLOADS", 128),
         data_dir=resolve_data_dir(),
         db_path=env_str("DATABASE_PATH", ""),
-        d1_account_id=env_str("D1_ACCOUNT_ID", ""),
-        d1_database_id=env_str("D1_DATABASE_ID", ""),
-        d1_api_token=env_str("D1_API_TOKEN", ""),
-        d1_api_url=env_str("D1_API_URL", ""),
-        d1_sync_interval_seconds=env_int("D1_SYNC_INTERVAL_SECONDS", 12),
-        d1_sync_batch=env_int("D1_SYNC_BATCH", 25),
-        d1_restore_on_boot=env_bool("D1_RESTORE_ON_BOOT", True),
-        d1_restore_timeout_seconds=env_float("D1_RESTORE_TIMEOUT_SECONDS", 45.0),
+        database_url=(
+            env_str("DB_URL", "")
+            or env_str("DATABASE_URL", "")
+            or env_str("POSTGRES_URL", "")
+            or env_str("NEON_DATABASE_URL", "")
+        ),
+        database_pool_min=max(1, env_int("DATABASE_POOL_MIN", 1)),
+        database_pool_max=max(2, env_int("DATABASE_POOL_MAX", 10)),
+        imgbb_api_key=env_str("IMGBB_API_KEY", "") or env_str("IMGBB_KEY", ""),
+        imgbb_api_url=env_str("IMGBB_API_URL", "https://api.imgbb.com/1/upload"),
+        imgbb_timeout_seconds=env_float("IMGBB_TIMEOUT_SECONDS", 15.0),
         admin_bootstrap_email=env_str("ADMIN_BOOTSTRAP_EMAIL", "").lower(),
         admin_bootstrap_token=env_str("ADMIN_BOOTSTRAP_TOKEN", ""),
         auth_token_ttl_days=env_int("AUTH_TOKEN_TTL_DAYS", 30),

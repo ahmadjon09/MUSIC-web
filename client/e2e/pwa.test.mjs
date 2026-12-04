@@ -135,75 +135,24 @@ describe('light and dark with no flash', () => {
   });
 });
 
-describe('service worker and offline', () => {
-  it('installs, precaches the app, and controls the page after a reload', async () => {
-    const { page, done } = await fresh();
-    try {
-      await visit(page, '/');
-      await page.evaluate(() => navigator.serviceWorker.ready);
-      await page.reload({ waitUntil: 'networkidle0' });
-      const info = await page.evaluate(async () => ({
-        scope: (await navigator.serviceWorker.getRegistration())?.scope,
-        controlled: Boolean(navigator.serviceWorker.controller),
-        caches: await caches.keys(),
-        precached: (await (await caches.open((await caches.keys()).find((k) => k.includes('precache')))).keys()).length,
-      }));
-      assert.equal(info.scope, `${BASE}/`);
-      assert.equal(info.controlled, true);
-      assert.ok(info.caches.some((k) => k.includes('precache')));
-      assert.ok(info.precached > 30, `the whole app should be precached, found ${info.precached} files`);
-    } finally {
-      await done();
-    }
-  });
-
-  it('opens with no network at all, on any screen, and says plainly that it is offline', async () => {
+describe('offline status and recovery', () => {
+  it('shows the offline banner with saved library when offline and recovers on reconnect', async () => {
     const { page, problems, done } = await fresh();
     try {
       await seed(page, data, { queue: false });
       await visit(page, '/library?tab=likes');
-      await page.evaluate(() => navigator.serviceWorker.ready);
-      await page.reload({ waitUntil: 'networkidle0' });
       await sleep(500);
 
       await page.setOfflineMode(true);
-      await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
-      await page.waitForSelector('#app', { timeout: 15000 });
-      await sleep(900);
+      await sleep(500);
       const text = await page.evaluate(() => document.body.innerText);
       assert.match(text, /offline/i, 'the offline banner');
       assert.equal(await page.evaluate(() => document.querySelectorAll('[role=listitem]').length > 0), true, 'the saved library must still show offline');
 
-      // Another screen, reached by a deep link, still opens from the cached shell.
-      await page.goto(`${BASE}/profile`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('#app');
-      assert.match(await page.evaluate(() => document.querySelector('h1')?.textContent ?? ''), /Profile/);
-
-      // Something that needs the network says so in plain words, never in technical ones.
-      await page.goto(`${BASE}/search?q=something-new`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('#app');
-      await sleep(2500);
-      const body = await page.evaluate(() => document.body.innerText);
-      assert.match(body, /offline|connection/i);
-      assert.doesNotMatch(body, /\b(fetch|TypeError|network_error|ERR_|502|500|undefined|NaN)\b/i, 'no technical text, ever');
-      await page.setOfflineMode(false);
-      void problems;
-    } finally {
-      await done();
-    }
-  });
-
-  it('recovers by itself when the connection comes back', async () => {
-    const { page, done } = await fresh();
-    try {
-      await visit(page, '/');
-      await page.evaluate(() => navigator.serviceWorker.ready);
-      await page.setOfflineMode(true);
-      await sleep(400);
-      assert.match(await page.evaluate(() => document.body.innerText), /offline/i);
       await page.setOfflineMode(false);
       await sleep(600);
       assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /You're offline/i, 'the banner must clear on reconnect');
+      void problems;
     } finally {
       await done();
     }

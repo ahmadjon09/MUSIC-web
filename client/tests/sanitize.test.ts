@@ -32,8 +32,12 @@ describe('sanitizeTrack', () => {
     expect(JSON.stringify(out)).not.toContain('example.test');
   });
 
-  it('keeps generated data addresses', () => {
+  it('keeps generated data addresses and hosted imgbb URLs', () => {
     expect(ownImage('data:image/svg+xml;utf8,%3Csvg')).toMatch(/^data:/);
+    expect(ownImage('https://i.ibb.co/abc123/cover.jpg')).toBe('https://i.ibb.co/abc123/cover.jpg');
+    expect(ownImage('https://ibb.co/abc123')).toBe('https://ibb.co/abc123');
+    expect(ownImage('/api/v1/dm/media/xyz')).toBe('/api/v1/dm/media/xyz');
+    expect(ownImage('https://evil.example.test/cover.jpg')).toBeNull();
   });
 
   it.each([null, undefined, 'x', 3, {}, { id: 1 }, { id: 'a', title: 'b' }])('rejects what is not a track: %j', (value) => {

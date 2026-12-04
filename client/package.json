@@ -3,20 +3,18 @@
   "private": true,
   "version": "2.0.0",
   "type": "module",
-  "description": "Auralis web app: a single-page, installable music player served from Cloudflare.",
+  "description": "Auralis web app: a single-page music player.",
   "engines": {
     "node": ">=22.22.2"
   },
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build && node scripts/build-worker.mjs",
+    "build": "vite build",
     "build:cf": "npm run build",
     "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check:cf": "wrangler deploy -c dist/server/wrangler.json --dry-run --outdir /tmp/cf-dryrun",
-    "deploy:cf": "npm run build:cf && wrangler deploy -c dist/server/wrangler.json",
     "i18n:check": "node scripts/check-i18n.mjs"
   },
   "dependencies": {
@@ -42,9 +40,6 @@
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "8.3.6",
-    "vite-plugin-pwa": "2.0.0",
-    "vitest": "5.1.0",
-    "workbox-window": "7.4.1",
-    "wrangler": "^4.158.0"
+    "vitest": "5.1.0"
   }
 }
