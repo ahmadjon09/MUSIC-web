@@ -7,6 +7,7 @@ import secrets
 import shutil
 import time
 from pathlib import Path
+from typing import Any
 
 from ..core.db import INTEGRITY_ERRORS
 from ..core.errors import EmailTaken, InvalidRequest, NotFound
@@ -18,6 +19,30 @@ from .accounts import (
     normalise_display_name,
     normalise_email,
 )
+from .imgbb import is_imgbb_url
+from .profile_photo import photo_url
+
+
+def _admin_avatar(row: Any) -> tuple[str, bool]:
+    imgbb = row["photo_imgbb_url"] if "photo_imgbb_url" in row.keys() else None
+    digest = row["photo_digest"] if "photo_digest" in row.keys() else None
+    if imgbb and is_imgbb_url(imgbb):
+        return imgbb, True
+    local = photo_url(row["id"], digest, "sm")
+    if local:
+        return local, True
+    return f"/api/v1/avatar/{row['avatar_seed']}.svg", False
+
+
+def _admin_user_dict(row: Any) -> dict[str, Any]:
+    data = dict(row)
+    avatar_url, has_photo = _admin_avatar(row)
+    data.pop("avatar_seed", None)
+    data.pop("photo_digest", None)
+    data.pop("photo_imgbb_url", None)
+    data["avatar_url"] = avatar_url
+    data["has_photo"] = has_photo
+    return data
 
 
 class AdminService:
@@ -32,13 +57,14 @@ class AdminService:
             where = "WHERE u.email LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\'"
             count = c.execute(f"SELECT COUNT(*) FROM users u {where}", (term, term)).fetchone()[0]
             rows = c.execute(
-                "SELECT u.id,u.email,u.display_name,u.created_at,u.last_login_at,COALESCE(a.role,'user') role,"
-                "COALESCE(a.banned,0) banned,COALESCE(a.reason,'') reason,"
+                "SELECT u.id,u.email,u.display_name,u.avatar_seed,u.created_at,u.last_login_at,"
+                "p.digest AS photo_digest,p.imgbb_url AS photo_imgbb_url,"
+                "COALESCE(a.role,'user') role,COALESCE(a.banned,0) banned,COALESCE(a.reason,'') reason,"
                 "(SELECT COUNT(*) FROM auth_tokens t WHERE t.user_id=u.id AND t.expires_at>?) sessions "
-                f"FROM users u LEFT JOIN account_access a ON a.user_id=u.id {where} ORDER BY u.created_at DESC,u.id LIMIT ? OFFSET ?",
+                f"FROM users u LEFT JOIN profile_photo p ON p.user_id=u.id LEFT JOIN account_access a ON a.user_id=u.id {where} ORDER BY u.created_at DESC,u.id LIMIT ? OFFSET ?",
                 (int(time.time()), term, term, limit, offset),
             ).fetchall()
-            return {"items": [dict(row) for row in rows], "total": count}
+            return {"items": [_admin_user_dict(row) for row in rows], "total": count}
         return await self.db.read(read)
 
     async def change(self, actor_id, target_id, action, reason=""):
@@ -282,13 +308,14 @@ class AdminService:
             )
 
             updated = c.execute(
-                "SELECT u.id,u.email,u.display_name,u.created_at,u.last_login_at,COALESCE(a.role,'user') role,"
-                "COALESCE(a.banned,0) banned,COALESCE(a.reason,'') reason,"
+                "SELECT u.id,u.email,u.display_name,u.avatar_seed,u.created_at,u.last_login_at,"
+                "p.digest AS photo_digest,p.imgbb_url AS photo_imgbb_url,"
+                "COALESCE(a.role,'user') role,COALESCE(a.banned,0) banned,COALESCE(a.reason,'') reason,"
                 "(SELECT COUNT(*) FROM auth_tokens t WHERE t.user_id=u.id AND t.expires_at>?) sessions "
-                "FROM users u LEFT JOIN account_access a ON a.user_id=u.id WHERE u.id=?",
+                "FROM users u LEFT JOIN profile_photo p ON p.user_id=u.id LEFT JOIN account_access a ON a.user_id=u.id WHERE u.id=?",
                 (now, target_id),
             ).fetchone()
-            return dict(updated)
+            return _admin_user_dict(updated)
 
         updated_user = await self.db.write(tx)
         if self.accounts:

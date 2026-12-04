@@ -9,6 +9,7 @@ import { PlayerBar } from '../player/PlayerBar';
 import { ModalHost } from '../modals/ModalHost';
 import { useModals } from '../modals/useModals';
 import { usePlayer } from '../stores/player';
+import { usePrefs } from '../stores/prefs';
 import { ScrollerContext } from '../ui/scroller';
 import { Skeleton } from '../ui/Spinner';
 import { ToastHost } from '../ui/ToastHost';
@@ -79,6 +80,8 @@ function ShellContent() {
   const modals = useModals();
   const modalOpen = modals.stack.length > 0;
   const user = useAccount((s) => s.user);
+  const sidebarPref = usePrefs((s) => s.sidebarOpen);
+  const sidebarState = sidebarPref === null ? 'auto' : sidebarPref ? 'open' : 'closed';
   useEffect(() => {
     document.documentElement.lang = useLocale.getState().language;
     let accepted = guestAccepted();
@@ -88,7 +91,7 @@ function ShellContent() {
 
   return (
     <ScrollerContext.Provider value={scroller}>
-      <div id="app" inert={modalOpen || undefined} className="app bg-bg text-ink-0" data-player={playerOn ? 'on' : 'off'} data-keyboard={keyboard ? 'open' : 'closed'}>
+      <div id="app" inert={modalOpen || undefined} className="app bg-bg text-ink-0" data-player={playerOn ? 'on' : 'off'} data-keyboard={keyboard ? 'open' : 'closed'} data-sidebar={sidebarState}>
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[110] focus:rounded-lg focus:bg-accent focus:px-4 focus:py-3 focus:font-semibold focus:text-accent-ink">
           {t("Skip to content")}</a>
         <SideNav />

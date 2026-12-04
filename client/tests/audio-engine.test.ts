@@ -503,4 +503,35 @@ describe('the lock screen', () => {
     expect((session.metadata as { init: { artwork: { src: string }[] } }).init.artwork[0]!.src).toMatch(/\/api\/v1\/art\/111\?s=lg$/);
     delete (navigator as unknown as { mediaSession?: unknown }).mediaSession;
   });
+
+  it('pre-resolves the next track ticket so transitions happen without waiting on resolve', async () => {
+    vi.resetModules();
+    const fresh = new FakeAudio();
+    (window as unknown as { __auralis_audio__: unknown }).__auralis_audio__ = fresh;
+    delete (window as unknown as { __auralis_engine__?: unknown }).__auralis_engine__;
+    delete (window as unknown as { __auralis_player_store__?: unknown }).__auralis_player_store__;
+    let resolveSecondCalls = 0;
+    fakeNetwork({
+      'GET /api/v1/resolve/111': resolveRoute(),
+      'GET /api/v1/resolve/222': () => {
+        resolveSecondCalls += 1;
+        return json({
+          track_id: '222',
+          stream_url: '/api/v1/stream/222?s=sid&exp=9999999999&sig=b',
+          expires_at: Math.floor(Date.now() / 1000) + 600,
+          duration_ms: 180_000,
+          prefetch_url: '/api/v1/prefetch/222',
+        });
+      },
+    });
+    const { engine } = await import('../src/audio/engine');
+    const { usePlayer } = await import('../src/stores/player');
+    engine.mount();
+    usePlayer.getState().playQueue([makeTrack('111'), makeTrack('222')], 0);
+    await vi.waitFor(() => expect(fresh.currentSrc).toContain('/stream/111'));
+    await vi.waitFor(() => expect(resolveSecondCalls).toBe(1));
+    fresh.emit('ended');
+    await vi.waitFor(() => expect(fresh.currentSrc).toContain('/stream/222'));
+    expect(resolveSecondCalls).toBe(1);
+  });
 });

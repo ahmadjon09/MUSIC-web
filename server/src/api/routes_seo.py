@@ -172,14 +172,39 @@ def render_card(
     badge: str = "",
     subtitle: str = "",
 ) -> bytes:
-    from PIL import Image, ImageDraw, ImageFont, ImageOps
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
-    try:
-        with Image.open(Path(__file__).resolve().parents[2] / "assets" / "og-background.jpg") as background:
-            image = ImageOps.fit(background.convert("RGB"), (1200, 630))
-    except OSError:
-        image = Image.new("RGB", (1200, 630), "#101317")
-    draw = ImageDraw.Draw(image)
+    cover_img: Image.Image | None = None
+    if cover:
+        try:
+            with Image.open(io.BytesIO(cover)) as opened:
+                if opened.width * opened.height <= 20_000_000:
+                    cover_img = opened.convert("RGB")
+        except Exception:
+            cover_img = None
+
+    if cover_img is not None:
+        # Ambient cover-tinted backdrop with rich dark glass overlay for readability.
+        backdrop = ImageOps.fit(cover_img, (1200, 630)).filter(ImageFilter.GaussianBlur(radius=42))
+        backdrop = ImageEnhance.Brightness(backdrop).enhance(0.28)
+        backdrop = ImageEnhance.Color(backdrop).enhance(1.25)
+        overlay = Image.new("RGBA", (1200, 630), (14, 13, 11, 165))
+        image = Image.alpha_composite(backdrop.convert("RGBA"), overlay).convert("RGB")
+    else:
+        try:
+            with Image.open(Path(__file__).resolve().parents[2] / "assets" / "og-background.jpg") as background:
+                image = ImageOps.fit(background.convert("RGB"), (1200, 630))
+        except OSError:
+            image = Image.new("RGB", (1200, 630), "#12110f")
+
+    # Subtle saffron radial glow behind cover & header
+    glow = Image.new("RGBA", (1200, 630), (0, 0, 0, 0))
+    glow_draw = ImageDraw.Draw(glow)
+    glow_draw.ellipse((20, 40, 520, 540), fill=(232, 163, 61, 34))
+    glow_draw.ellipse((780, -80, 1320, 460), fill=(232, 163, 61, 22))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=55))
+    image = Image.alpha_composite(image.convert("RGBA"), glow).convert("RGB")
+    draw = ImageDraw.Draw(image, "RGBA")
 
     def font(size: int, *, bold: bool = False):
         candidates = (
@@ -194,30 +219,57 @@ def render_card(
                 continue
         return ImageFont.load_default(size=size)
 
-    cover_box = (55, 75)
-    cover_size = 410
-    if cover:
-        try:
-            with Image.open(io.BytesIO(cover)) as opened:
-                if opened.width * opened.height <= 20_000_000:
-                    fitted = ImageOps.fit(opened.convert("RGBA"), (cover_size, cover_size))
-                    mask = Image.new("L", (cover_size, cover_size), 0)
-                    ImageDraw.Draw(mask).rounded_rectangle((0, 0, cover_size - 1, cover_size - 1), radius=24, fill=255)
-                    image.paste(fitted.convert("RGB"), cover_box, mask)
-        except Exception:
-            pass
+    cover_box = (60, 72)
+    cover_size = 408
+    # Soft drop shadow behind the cover art
+    shadow = Image.new("RGBA", (1200, 630), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        (cover_box[0] + 6, cover_box[1] + 14, cover_box[0] + cover_size + 6, cover_box[1] + cover_size + 14),
+        radius=28,
+        fill=(0, 0, 0, 165),
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=18))
+    image = Image.alpha_composite(image.convert("RGBA"), shadow).convert("RGB")
+    draw = ImageDraw.Draw(image, "RGBA")
+
+    if cover_img is not None:
+        fitted = ImageOps.fit(cover_img, (cover_size, cover_size))
+        mask = Image.new("L", (cover_size, cover_size), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, cover_size - 1, cover_size - 1), radius=26, fill=255)
+        image.paste(fitted, cover_box, mask)
+    else:
+        draw.rounded_rectangle(
+            (cover_box[0], cover_box[1], cover_box[0] + cover_size, cover_box[1] + cover_size),
+            radius=26,
+            fill=(30, 28, 24, 240),
+        )
+        # Waveform emblem on placeholder cover
+        bars = [(0, 44), (30, 88), (60, 128), (90, 84), (120, 44)]
+        cx = cover_box[0] + cover_size // 2 - 60
+        cy = cover_box[1] + cover_size // 2
+        for bx, bh in bars:
+            draw.rounded_rectangle(
+                (cx + bx - 6, cy - bh // 2, cx + bx + 6, cy + bh // 2),
+                radius=6,
+                fill=(232, 163, 61, 220),
+            )
+
     draw.rounded_rectangle(
         (cover_box[0], cover_box[1], cover_box[0] + cover_size, cover_box[1] + cover_size),
-        radius=24,
-        outline="#3d3a33",
+        radius=26,
+        outline=(255, 244, 224, 52),
         width=2,
     )
 
-    text_x = 510
-    max_w = 635
+    text_x = 516
+    max_w = 624
 
     if badge:
-        draw.text((text_x, 86), badge[:64].upper(), font=font(20, bold=True), fill="#e9ba70")
+        badge_font = font(18, bold=True)
+        badge_text = badge[:60].upper()
+        bw = min(max_w, int(draw.textlength(badge_text, font=badge_font)) + 28)
+        draw.rounded_rectangle((text_x, 76, text_x + bw, 114), radius=19, fill=(232, 163, 61, 42), outline=(232, 163, 61, 140), width=1)
+        draw.text((text_x + 14, 84), badge_text, font=badge_font, fill="#f2ba63")
 
     def draw_wrapped(text: str, start_y: int, size: int, max_lines: int, color: str, *, bold: bool = False) -> int:
         f = font(size, bold=bold)
@@ -252,16 +304,24 @@ def render_card(
             y += size + 14
         return y
 
-    title_y = 132 if badge else 115
-    after_title_y = draw_wrapped(title[:180], title_y, 46, 3, "#f5f0e8", bold=True)
-    artist_y = max(after_title_y + 12, 345)
-    draw_wrapped(artist[:120], artist_y, 30, 1, "#e8e0d4")
+    title_y = 138 if badge else 110
+    after_title_y = draw_wrapped(title[:180], title_y, 46, 3, "#faf5ec", bold=True)
+    artist_y = max(after_title_y + 14, 342)
+    draw_wrapped(artist[:120], artist_y, 30, 1, "#ded7c9")
     if subtitle:
-        draw_wrapped(subtitle[:120], artist_y + 46, 22, 1, "#a6a298")
+        draw_wrapped(subtitle[:120], artist_y + 48, 21, 1, "#afa89a")
 
-    draw.line((55, 525, 1145, 525), fill="#34332e", width=1)
-    draw.text((55, 552), "AURALIS", font=font(28, bold=True), fill="#e9ba70")
-    draw.text((775, 556), "AURALIS.VEBOX.UZ  ·  MUSIC", font=font(20), fill="#b2b2aa")
+    draw.line((60, 524, 1140, 524), fill=(255, 244, 224, 32), width=1)
+
+    # Brand waveform badge at bottom-left
+    draw.rounded_rectangle((60, 546, 102, 588), radius=10, fill="#e8a33d")
+    for idx_b, bh in enumerate((12, 20, 26, 18, 12)):
+        bx = 69 + idx_b * 6
+        by = 567 - bh // 2
+        draw.rounded_rectangle((bx, by, bx + 3, by + bh), radius=1, fill="#1a1408")
+
+    draw.text((116, 551), "AURALIS", font=font(28, bold=True), fill="#f5f0e6")
+    draw.text((760, 557), "AURALIS.VEBOX.UZ  ·  LISTEN NOW", font=font(18, bold=True), fill="#b9b2a4")
     output = io.BytesIO()
     image.save(output, "PNG", optimize=True)
     return output.getvalue()

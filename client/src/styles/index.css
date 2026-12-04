@@ -61,6 +61,7 @@
     background: var(--c-bg);
     /* dvh, not vh: the mobile address bar must never push the player off screen. */
     height: 100%;
+    touch-action: pan-x pan-y;
   }
 
   body {
@@ -78,7 +79,20 @@
        pull-to-refresh and rubber-banding cannot fight the player or the sheets. */
     overflow: hidden;
     overscroll-behavior: none;
+    touch-action: pan-x pan-y;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  input,
+  textarea,
+  select,
+  [contenteditable] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
   }
 
   #root {
@@ -527,12 +541,21 @@ html.scroll-locked #main {
     grid-template-areas:
       'nav main'
       'player player';
+    transition: grid-template-columns 0.18s var(--ease-out);
+  }
+  .app[data-sidebar='open'],
+  .app[data-player='on'][data-sidebar='open'] {
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   }
 }
 @media (min-width: 1280px) {
-  .app,
-  .app[data-player='on'] {
+  .app[data-sidebar='auto'],
+  .app[data-player='on'][data-sidebar='auto'] {
     grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  }
+  .app[data-sidebar='closed'],
+  .app[data-player='on'][data-sidebar='closed'] {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
   }
 }
 

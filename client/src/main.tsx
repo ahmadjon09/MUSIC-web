@@ -30,6 +30,25 @@ persistQueries(queryClient);
 captureInstallPrompt();
 structureModalHistory(window.history, window.location);
 
+// Native app-like mobile behavior: block pinch-zoom gestures and lock portrait on mobile where supported.
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const preventZoom = (event: Event) => event.preventDefault();
+  document.addEventListener('gesturestart', preventZoom, { passive: false });
+  document.addEventListener('gesturechange', preventZoom, { passive: false });
+  document.addEventListener('gestureend', preventZoom, { passive: false });
+  document.addEventListener(
+    'touchmove',
+    (event) => {
+      if (event.touches.length > 1) event.preventDefault();
+    },
+    { passive: false },
+  );
+  if (window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches) {
+    const orientation = screen.orientation as { lock?: (mode: string) => Promise<void> } | undefined;
+    void orientation?.lock?.('portrait-primary')?.catch(() => undefined);
+  }
+}
+
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary resetKey="root">
     <App />

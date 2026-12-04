@@ -54,8 +54,10 @@ export class AudioEngine {
   private listeners = new Set<Listener>();
   private activeTrackId: string | null = null;
   private ticket: StreamTicket | null = null;
+  private nextTicket: StreamTicket | null = null;
   private resolvingFor: string | null = null;
   private preloadedTrackId: string | null = null;
+  private preloadingTicketFor: string | null = null;
   private unsubscribe: (() => void) | null = null;
   private refreshing = false;
   private isMounted = false;
@@ -158,6 +160,9 @@ export class AudioEngine {
         this.writeTime(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : 0);
         this.meter.tick(audio.currentTime);
         this.pushPosition(audio);
+        if (Number.isFinite(audio.duration) && audio.duration > 0 && audio.duration - audio.currentTime <= 35) {
+          this.preloadNext();
+        }
       });
       audio.addEventListener('seeked', () => {
         if (!this.switching && !this.awaitingFresh) this.meter.seeked(audio.currentTime);
@@ -350,7 +355,14 @@ export class AudioEngine {
     this.state._setError(null);
 
     try {
-      const ticket = await api.resolve(trackId);
+      const preResolved =
+        this.nextTicket &&
+        this.nextTicket.track_id === trackId &&
+        this.nextTicket.expires_at * 1000 > Date.now() + 15_000
+          ? this.nextTicket
+          : null;
+      if (preResolved) this.nextTicket = null;
+      const ticket = preResolved ?? (await api.resolve(trackId));
       // A newer load started while this one was in flight: drop it silently.
       if (token !== this.loadToken) return;
       if (currentTrack(this.state)?.id !== trackId) return; // the listener moved on
@@ -456,7 +468,11 @@ export class AudioEngine {
     }
 
     // Out of tracks with autoplay on: find more before deciding the music is over.
-    if (nextIndex(state, true) === -1 && state.autoplay && state.repeat === 'off') await this.ensureUpcoming(true);
+    if (nextIndex(state, true) === -1 && state.autoplay && state.repeat === 'off') {
+      await this.ensureUpcoming(true);
+    } else {
+      void this.ensureUpcoming();
+    }
     this.state.next({ auto: true });
   }
 
@@ -608,16 +624,33 @@ export class AudioEngine {
     }, delay);
   }
 
-  /** Warm the next track in the server audio cache without opening competing <audio> elements. */
+  /** Warm the next track in the server audio cache and pre-resolve its stream ticket. */
   private preloadNext(): void {
     const state = this.state;
     const { queue, index } = state;
     if (queue.length === 0) return;
     const upcoming = queue[index + 1] ?? (state.repeat === 'all' ? queue[0] : null);
     if (!upcoming || upcoming.id === this.activeTrackId) return;
-    if (this.preloadedTrackId === upcoming.id) return;
-    this.preloadedTrackId = upcoming.id;
-    void api.prefetch(upcoming.id);
+    if (this.preloadedTrackId !== upcoming.id) {
+      this.preloadedTrackId = upcoming.id;
+      void api.prefetch(upcoming.id);
+    }
+    const ticketFresh =
+      this.nextTicket &&
+      this.nextTicket.track_id === upcoming.id &&
+      this.nextTicket.expires_at * 1000 > Date.now() + 30_000;
+    if (!ticketFresh && this.preloadingTicketFor !== upcoming.id) {
+      this.preloadingTicketFor = upcoming.id;
+      void api
+        .resolve(upcoming.id)
+        .then((ticket) => {
+          this.nextTicket = ticket;
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (this.preloadingTicketFor === upcoming.id) this.preloadingTicketFor = null;
+        });
+    }
   }
 
   /* ---------------------------------------------------------------- operating system */

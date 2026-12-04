@@ -17,6 +17,7 @@ within an hour is not rewritten, so a cached search page costs no disk writes.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -62,6 +63,7 @@ class TrackDirectory:
         self.max_items = max_items
         self._tracks: OrderedDict[str, DirTrack] = OrderedDict()
         self._artists: OrderedDict[str, DirArtist] = OrderedDict()
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     # ------------------------------------------------------------------ memory
     def _touch(self, store: OrderedDict, key: str, value: Any) -> None:
@@ -122,10 +124,25 @@ class TrackDirectory:
                 dirty_artists.append(artist)
         if self.db is None or not (dirty_tracks or dirty_artists):
             return
+        if getattr(self.db, "_is_pg", False):
+            async def _bg_persist() -> None:
+                try:
+                    await self.db.write(lambda conn: self._persist(conn, dirty_tracks, dirty_artists, now))
+                except Exception:  # noqa: BLE001 - the directory is a cache: never fail a request over it
+                    log.exception("directory background write failed")
+
+            task = asyncio.create_task(_bg_persist())
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
+            return
         try:
             await self.db.write(lambda conn: self._persist(conn, dirty_tracks, dirty_artists, now))
         except Exception:  # noqa: BLE001 - the directory is a cache: never fail a request over it
             log.exception("directory write failed")
+
+    async def flush(self) -> None:
+        if self._bg_tasks:
+            await asyncio.gather(*list(self._bg_tasks), return_exceptions=True)
 
     @staticmethod
     def _persist(conn: Any, tracks: list[DirTrack], artists: list[DirArtist], now: float) -> None:
