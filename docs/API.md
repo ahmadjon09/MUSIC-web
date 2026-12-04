@@ -38,7 +38,8 @@ treat it as an expired session.
 | `GET /uptime` | public, cacheable 30 s: the 90-day status snapshot (below) |
 | `GET /status` | operator view |
 | `GET /diagnostics/catalog` | "why am I seeing no tracks?": counts and short codes only |
-| `GET /internal/durable` | `Authorization: Bearer $INTERNAL_METRICS_TOKEN`: is the D1 copy keeping up? `{enabled, pending, restored_at, restored, last_drain_age_s, last_error, drained, failed, schema_version}`. No listener data. `401` without the token; `{enabled: false}` when D1 is not configured |
+| `GET /internal/metrics` | `Authorization: Bearer $INTERNAL_METRICS_TOKEN`: how the server is doing. Counts and short codes only, no listener data. `401` without the token |
+| `GET /internal/storage` | `Authorization: Bearer $INTERNAL_METRICS_TOKEN`: the database and the migrations that were applied, and the image host's statistics. No listener data. `401` without the token |
 
 ## Catalogue
 
@@ -100,9 +101,35 @@ display name is the part of the email before `@` (and before any `+tag`).
 `/avatar/<seed>.svg`. The `v=` digest changes with the picture, so the URL of a new
 upload is new and the old one can stay in the edge cache for a year.
 
-Accounts, libraries, photos and the uptime record are also copied into Cloudflare D1
-(`services/mirror.py`) and restored on start-up, so a Space whose volume was wiped
-comes back with its data instead of an empty database.
+## Pictures
+
+Every cover and profile photo is uploaded to imgbb.com and served from that host's CDN,
+so the browser loads pictures from there and the API is not woken for one.
+
+| Route | |
+| --- | --- |
+| `GET /art/{track_id}?s=sm\|md\|lg` | the cover, redirected to the hosted address (302) |
+| `GET /art/artist/{artist_id}?s=…` | the same, for an artist |
+| `GET /profile/photo/{user_id}/{size}.jpg?v=…` | the stored square, redirected to the hosted address |
+
+A picture that has been uploaded is answered with a redirect to
+`https://i.ibb.co/…`. A picture that could not be uploaded — no API key, the host
+unreachable, the upload refused — stays on the API, and the answer is the image
+itself. Either way the client renders a picture; the client-side allowlist
+(`client/src/lib/image-host.ts`) and the Content-Security-Policy name the same host,
+so what the policy allows is exactly what the app shows.
+
+Identical pictures are uploaded once: the SHA-256 of the bytes is recorded, and a
+picture already hosted is reused rather than uploaded again.
+
+The API key is a server-side secret (`IMGBB_API_KEY`). It goes in the multipart body of
+the upload, never in the request address, and never in the operator's diagnostics.
+
+Accounts, libraries, photos and the uptime record live in PostgreSQL (`DATABASE_URL`).
+The schema is numbered SQL files in `server/migrations/`, applied in order and recorded
+in `schema_migrations`, so the database can be rebuilt from nothing and inspected with
+ordinary SQL. A Space whose volume was wiped comes back with its data, because the data
+was never on the volume.
 
 ## Uptime snapshot
 

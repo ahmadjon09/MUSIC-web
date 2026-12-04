@@ -8,22 +8,27 @@
  │ React single-page app (one audio element)     │
  │  router · modals as history · stores · cache  │
  └───────────────┬──────────────────────────────┘
-                 │ same-origin /api/*
+                 │ the API's own origin, called directly
  ┌───────────────▼──────────────────────────────┐        static assets are served by
- │ Cloudflare Worker (client/worker)             │        Cloudflare's asset layer and
- │  allowlisted headers · Range passthrough ·    │        never run the Worker
- │  edge cache (custom domains)                  │
- └───────────────┬──────────────────────────────┘
-                 │
- ┌───────────────▼──────────────────────────────┐
- │ FastAPI on a Hugging Face Space (server/)     │
- │  sessions · accounts · catalogue · art ·      │
+ │ FastAPI on a Hugging Face Space (server/)     │        Cloudflare's asset layer and
+ │  sessions · accounts · catalogue · art ·      │        never run any code
  │  playback · lyrics · recognition · status     │
  └──┬───────────┬───────────┬──────────┬────────┘
     │           │           │          │
- primary     discovery    SQLite    audio cache
- source      catalogue   (DATA_DIR)  (disk, TTL + usage)
+ primary     discovery   PostgreSQL   audio cache
+ source      catalogue   (DATABASE_URL) (disk, TTL + usage)
 ```
+
+There is no Worker and no proxy between the app and the API. The browser calls the
+API where it lives; the address is baked into the JavaScript at build time
+(`PUBLIC_API_BASE`) and allowed by the Content-Security-Policy. The local dev server
+is the one exception: it forwards `/api` to the API so the browser can talk to one
+origin while you work.
+
+The API itself is written in Rust (`server-rs/`). It has no dependencies: the JSON,
+the HTTP, the PostgreSQL wire protocol, SHA-256 and scrypt are written out, because
+the crate registry is not reachable from every build host. The contracts it answers
+are the ones in [API.md](API.md), and they do not change when the language does.
 
 ## The browser
 
@@ -35,24 +40,28 @@ Every overlay is a **history entry**. Opening one pushes `?modal=…` onto the a
 closing walks history back. That one rule is what makes Back, swipe-back, refresh and
 shared links behave. Details in [CLIENT.md](CLIENT.md#modals-are-history).
 
-## The Worker
+## The static half
 
-Cloudflare serves static assets itself. Public page metadata, robots and the dynamic
-sitemap also use the Worker (see `run_worker_first` in `client/wrangler.jsonc`). For `/api/*` it forwards
-the call to the API origin (a runtime variable, `API_ORIGIN`), passes Range requests and
-streamed bodies through, and decides what the browser may learn about the infrastructure:
-only an allowlist of response headers is forwarded, so internal host names, replica ids
-and canonical links never reach a page. It also keeps the answers that are identical for
-everyone in the edge cache when the site is on a custom domain (the Cache API stores
-nothing on `*.workers.dev`).
+Cloudflare serves the app itself from its asset layer; no code runs for a page. The
+crawler files (`robots.txt`, `sitemap.xml`) are written into the build, so a crawler
+gets them without anything running either. A deep link or a refresh is served the app
+shell by `assets.not_found_handling` in `client/wrangler.jsonc`; a `_redirects` rule for
+it would be reported by Cloudflare as an infinite loop and ignored.
+
+The build also writes `dist/client/_headers`: the Content-Security-Policy (with the
+hash of the one inline script, computed from the HTML that is actually emitted), the
+security headers, `no-cache` for the shell, the service worker and the manifest, and
+`immutable` for fingerprinted files.
 
 ## The API
 
 * **Sessions.** Every browser first gets a short-lived anonymous session (optionally
   gated by a Turnstile challenge). It carries no personal data and exists to rate-limit.
-* **Accounts.** Email and password only. Passwords are hashed with scrypt, sign-in
-  tokens are random 256-bit values of which only a SHA-256 is stored, and repeated
-  failures lock the address. Display name and avatar are derived, never asked for.
+* **Accounts.** Email and password only. Passwords are hashed with scrypt (RFC 7914,
+  the same parameters and the same stored form on both servers, so an account made on
+  one signs in on the other), sign-in tokens are random 256-bit values of which only a
+  SHA-256 is stored, and repeated failures lock the address. Display name and avatar
+  are derived, never asked for.
 * **Catalogue.** Two sources are merged: a *primary* one that yields direct audio files,
   and a *discovery* catalogue for charts, related music and metadata. Results are
   de-duplicated, ranked, cached stale-while-revalidate, and served with opaque ids.
@@ -73,15 +82,29 @@ nothing on `*.workers.dev`).
 * **Recommendations.** Affinity is built from plays (weighted by how much was heard, with
   a 14-day half-life), likes and searches. A share of every list is kept for the primary
   source so it stays visible. A listener with no history gets the chart, never nothing.
+* **Pictures.** Every cover and profile photo is uploaded to imgbb.com and served from
+  that host's CDN, so the API is not woken for one. A picture that cannot be uploaded
+  stays on the API and the app falls back to the generated one. The key never reaches
+  the browser, and never appears in a request address or in an operator's log.
 * **Status.** Probes of six components are recorded. Raw samples are kept 48 hours and
   daily rollups 90 days, from which the public `/uptime` snapshot is built.
 
+## Caching
+
+The API states, in one place, how long each answer may be kept, and writes it into
+`Cache-Control`. An answer that is the same for everybody (the charts, the genres, a
+track, the uptime snapshot) says how long; an answer that belongs to one person (the
+session, the sign-in, the account and its library) says `private, no-store`, and so does
+any answer to a request that carried an account token. The browser and the service
+worker read the lifetime out of that header rather than guessing it.
+
 ## Persistence
 
-SQLite in `DATA_DIR` (WAL mode, versioned migrations): users, sign-in tokens, tracks and
-artists seen, plays, likes, search terms, status samples, rollups and incidents.
-On a Hugging Face Space the folder is `/data` and only survives restarts with
-persistent storage attached; without it the data resets on restart.
+PostgreSQL, named by `DATABASE_URL`: users, sign-in tokens, tracks and artists seen,
+plays, likes, search terms, status samples, rollups, incidents, and the hosted images.
+The schema is numbered SQL files in `server/migrations/`, applied in order and recorded
+in `schema_migrations`. Both servers use the same schema, so the Python one and the
+Rust one read the same tables.
 
 ## What stays out of the product
 

@@ -58,11 +58,15 @@ rebuild it. A single page keeps one `<audio>` element alive by construction. The
 no server-rendered HTML for crawlers; a music app behind search and sessions gives that up
 cheaply, and link previews can be added later at the Worker without touching the app.
 
-**Cloudflare serves assets; the Worker proxies APIs and renders public metadata.**
-Scripts, icons and other static assets bypass the Worker. API calls and the public SEO
-routes listed in `run_worker_first` reach it. The API origin is a runtime variable
-(`API_ORIGIN`), so it can change without a rebuild. Public share pages receive metadata,
-not a second rendering of the application.
+**Cloudflare serves the assets; the browser calls the API itself.** There is no Worker and
+no proxy. The API origin is compiled into the JavaScript at build time (`PUBLIC_API_BASE`),
+so it is stated once and cannot drift from the Content-Security-Policy that allows it. The
+cost is that changing the API address means a rebuild; the gain is that no request is
+billed as an invocation, there is no proxy to configure, and no header allowlist to get
+wrong. A build that names no address is refused at the deploy gate, so a broken one is
+never published. Considered and rejected: keeping the Worker as a proxy (an extra hop and
+a moving part for no gain) and making the address a runtime variable (a runtime variable
+cannot rewrite the JavaScript the browser already has).
 
 **Deep links and refresh use `not_found_handling: "single-page-application"`, not
 `_redirects`.** Tried and measured: Cloudflare's asset layer reports
@@ -70,16 +74,14 @@ not a second rendering of the application.
 warning on every deploy. The platform setting is the supported mechanism, and
 `tests/deploy-config.test.ts` pins it. Cloudflare Pages does the same by default.
 
-**The edge cache only works on a custom domain.** The Cache API stores nothing on
-`*.workers.dev` (documented platform behaviour; the earlier server-rendered client's edge
-cache was therefore a silent no-op in production). The Worker keeps the cache layer, which
-turns on with a custom domain and changes nothing otherwise; browsers (`Cache-Control`),
-the service worker and the API's own caches apply either way.
-
-**The Worker forwards an allowlist of response headers.** A denylist leaks whatever the
-hosting layer adds next. The allowlist guarantees no internal host name, replica id,
-canonical link or cookie ever reaches a page. Compressed bodies lose their encoding and
-length headers because the runtime has already decoded them.
+**The API states how long each answer may be kept.** There is no edge cache in front of
+the API any more, so the only caches in the path are the browser's own and the service
+worker's. A cache can only reuse an answer if the answer says how long it may be kept,
+so the lifetime is decided in one place and written into `Cache-Control`: a public read
+says how long, an answer that belongs to one person says `private, no-store`, and so does
+any answer to a request that carried an account token. The service worker reads the number
+out of the header rather than guessing it. The old allowlist of forwarded headers is gone
+with the proxy: there is nothing between the API and the browser to strip anything.
 
 **Modals are history entries, and their state is the address.** `?player=open&modal=queue`. The player is independent; standard dialogs replace one another.
 Back closes the topmost, refresh restores, links share, and an invalid value falls back to
@@ -112,7 +114,7 @@ the home screen paints at once and works offline; they refresh behind it.
 
 **PWA updates wait for consent.** A new service worker never replaces the running one on
 its own: a reload under a playing song is worse than an old version for a few minutes.
-Account data, tickets and streams are never cached by the worker.
+Account data, tickets and streams are never cached, by the service worker or by the API.
 
 **Design tokens, with contrast enforced by test.** Two warm palettes share one saffron
 accent; light uses a deeper fill so an icon-only play button keeps 3:1 against the page.
@@ -211,24 +213,37 @@ A gap of two to ten minutes between samples (a restart) counts as downtime. An i
 opens after about three minutes of bad checks and closes after two good ones. A day is
 red from 5% down, amber for any outage or 1% degraded, otherwise green.
 
-**The Space's disk is a working copy; Cloudflare D1 is the durable one.** A free Space
-loses its volume on a rebuild, and the volume is where every account, like, play, search,
-photo and uptime sample lived. Rather than make the API depend on a remote database (a
-round trip on every request, and an outage that takes the app with it), the local SQLite
-database stays exactly what it was, and a small queue in the same transaction records
-*what changed* — `(kind, key)`, never a payload. A background drain re-reads the current
-state of each dirty key and sends it to D1 as one atomic batch. So a burst of twenty likes
-is one upload, a job that arrives twice is harmless, D1 being down costs a retry loop and
-nothing else, and no request path waits on the network. At start-up the queue is emptied
-and the copy is pulled back into the (empty or older) local database before the app says
-it is ready, bounded by `D1_RESTORE_TIMEOUT_SECONDS` so a slow database cannot hold a
-deploy; "insert what is missing, never overwrite a newer local row" is the whole of the
-merge rule. A deleted account travels as a tombstone, and a removed like as an update with
-`deleted = 1`, because "the row is absent" is not something the copy can tell apart from
-"the row was never there". Profile photos travel as the 512px square (base64, ~60 kB) so
-the picture itself comes back and the smaller sizes are cut from it again. The whole thing
-is one switch: three settings empty and the mirror is disabled, and the app behaves
-exactly as it did before.
+**The data lives in PostgreSQL, not on the Space's disk.** A free Space loses its volume
+on a rebuild, and the volume was where every account, like, play, search, photo and uptime
+sample lived. The earlier answer was a local SQLite database with a queue that mirrored
+the dirty rows into Cloudflare D1 and pulled them back at start-up. That was a lot of
+machinery to keep a copy of a database in two places, and the copy was the thing that
+broke: two rows of truth, a merge rule, and a tombstone for every deletion. One
+PostgreSQL database, named by `DATABASE_URL`, is simpler and there is only one copy to be
+wrong. The round trip is the same one the disk was going to cost, and an outage of the
+database is visible instead of silent. The schema is numbered SQL files applied in order
+and recorded in `schema_migrations`, so the database can be rebuilt from nothing and
+inspected with ordinary SQL.
+
+**The API is written in Rust, and the crate registry is not reachable.** The registry
+(`index.crates.io`) is unreachable from the build host, and every route to a toolchain
+(`static.rust-lang.org`, `sh.rustup.rs`, the Debian mirrors, the container registries) was
+closed too. The one that worked was PyPI, which ships the compiler itself. So the service
+has no dependencies: the JSON, the HTTP, the PostgreSQL wire protocol, SHA-256, HMAC,
+PBKDF2 and scrypt are all written out. That is more code than a dependency list, and it
+is the price of a build that works here. It has one advantage that is not about the
+registry: the API's contract needs exact control over how an answer is written — the order
+of the keys, how a number is written, what happens to a `null` — and hand-written JSON
+gives that.
+
+**scrypt has to match the other server byte for byte.** An account made on the Python
+server has to sign in on the Rust one, so the parameters (`N=16384`, `r=8`, `p=1`,
+`dklen=32`) and the stored form (`scrypt$n$r$p$salt$hash`, standard base64) are the same
+on both. The first Rust implementation had the right shape and the wrong answer: it
+mixed only the first lane into the final key, which is invisible at `p=1` and wrong at
+every other value. The vectors in `server-rs/src/scrypt_tests.rs` are RFC 7914's own, so
+a mistake like that fails a test rather than a login. A stored hash from the Python
+server is in the tests too, for the same reason.
 
 **A 404 from a search is not a broken source.** The primary source answers an empty 404
 when a query has nothing, and the fetcher counted that as a refusal: it raised, opened the
@@ -243,13 +258,26 @@ failure and is allowed to open the breaker. The probe says `no_rows`, not `down`
 **A profile photo is a stored picture, not an avatar URL.** The generated avatar is a
 vector derived from the account, so it can never be a photograph. Uploads are decoded,
 EXIF-rotated, cropped to the square the browser framed, and re-encoded at 64, 160 and
-512 px on the Space (Pillow in a worker thread), behind the app's own route — the browser
-never learns where a photo came from and the edge caches bytes, not a redirect. The URL
-carries a digest of the *pixels*, so a re-upload is a new address (safe to cache for a
-year) and the same photo is the same address. The crop the browser sends is two fractions
-and a side length, clamped server-side, so a malformed request cannot ask for a negative
-box; the framing itself is the client's `PhotoCropper`, which is also what makes the
-playlist cover square.
+512 px (Pillow in a worker thread), behind the app's own route — the browser never learns
+where a photo came from. The URL carries a digest of the *pixels*, so a re-upload is a
+new address (safe to cache for a year) and the same photo is the same address. The crop
+the browser sends is two fractions and a side length, clamped server-side, so a malformed
+request cannot ask for a negative box; the framing itself is the client's `PhotoCropper`,
+which is also what makes the playlist cover square.
+
+**Pictures are hosted on imgbb.com, with the API as the fallback.** A cover was a job for
+the API: it fetched the picture, resized it and served the bytes, so the Space was woken
+for every picture on every page. imgbb.com stores the picture and serves it from its own
+CDN, so the browser loads pictures from there and the API is not woken for one. The
+upload is a multipart request whose body carries the key and the picture as base64; the
+key is never in the request address, where a proxy or a log would keep it. Identical
+pictures are uploaded once — the SHA-256 of the bytes is recorded, and a picture already
+hosted is reused — because the catalogue repeats the same cover on many tracks. When the
+upload cannot happen (no key, the host unreachable, the upload refused) the picture stays
+on the API and the answer is the image itself, so the app still shows a cover. The client
+knows one host, `https://i.ibb.co`, and the same list is in the Content-Security-Policy
+and in the check that decides whether an address may be rendered: what the policy allows
+is exactly what the app shows.
 
 **Turnstile is optional by configuration.** With no secret the server issues sessions with
 the stricter rate-limit bucket; with one, a session needs a verified challenge. When a site

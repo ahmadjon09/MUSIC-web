@@ -8,8 +8,9 @@ cd client
 npm ci
 npm run dev          # http://localhost:5173, /api forwarded to API_BASE_INTERNAL (default :7861)
 npm run typecheck && npm test
-npm run build        # dist/client (the app) and dist/server (the Worker and its Cloudflare config)
+npm run build        # dist/client (the app) and dist/server (the deploy record)
 npm run build:cf     # the same command, under the name the Cloudflare notes use
+npm run check:cf     # check the build, and dry-run the deploy
 ```
 
 ## Structure
@@ -23,10 +24,10 @@ npm run build:cf     # the same command, under the name the Cloudflare notes use
 | `src/audio/` | `engine.ts` (the one `<audio>`), `meter.ts` (real listening time), `mediaSession.ts` (lock screen) |
 | `src/stores/` | `player`, `library`, `account`, `toast`, `prefs` |
 | `src/data/` | `queries.ts` (every read as a hook), `persist.ts` (what is kept for the next launch) |
-| `src/lib/` | the API client, events outbox, sanitising, formatting, install prompt, storage migration |
+| `src/lib/` | the API client, events outbox, sanitising, formatting, install prompt, storage migration, the cache policy, the image-host allowlist |
 | `src/ui/` | design-system components |
-| `worker/` | the `/api` proxy and its cache policy |
-| `scripts/` | build helpers (`build-worker.mjs`, `static-headers.ts`, `make-icons.mjs`) |
+| `src/sw.ts` | the service worker: what is precached, what is kept, and for how long |
+| `scripts/` | build helpers (`build-static.mjs`, `deployment.mjs`, `static-headers.ts`, `make-icons.mjs`) |
 
 ## Modals are history
 
@@ -99,18 +100,20 @@ are dropped (`src/lib/sanitize.ts`), so no third-party host is ever contacted.
 
 ## PWA
 
-`vite-plugin-pwa` generates the service worker: the whole app is precached (so it opens
-with no network), covers are cache-first, public catalogue reads are
-stale-while-revalidate, and account data, tickets and streams are never cached. A new
-version waits until the listener accepts "Update": reloading under a playing song is
-worse than an old version for a few minutes. Deep links and refreshes on any route are
-served by Cloudflare's `not_found_handling = "single-page-application"`.
+The service worker is written by hand (`src/sw.ts`) and built with `injectManifest`, so
+the cache rules live in one place with the rest of the app's code: the whole app is
+precached (so it opens with no network), covers are cache-first, public catalogue reads
+keep the lifetime the API states in its `Cache-Control`, and account data, tickets and
+streams are never cached. A new version waits until the listener accepts "Update":
+reloading under a playing song is worse than an old version for a few minutes. Deep
+links and refreshes on any route are served by Cloudflare's
+`not_found_handling = "single-page-application"`.
 
 ## Testing
 
 * **Unit and component** (`npm test`, Vitest + jsdom): codec and history, the modal
-  hook against a real router, stores, engine, outbox, API client, Worker, cache policy,
-  design tokens (WCAG AA contrast is computed from `tokens.css`), theme.
+  hook against a real router, stores, engine, outbox, API client, service worker, cache
+  policy, design tokens (WCAG AA contrast is computed from `tokens.css`), theme.
 * **Real browser** (`client/e2e`, Node's built-in runner + `puppeteer-core`). Kept in its
   own package so building and deploying never downloads a browser.
 

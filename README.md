@@ -11,16 +11,18 @@ the Back button, lock-screen controls, light and dark themes, and an offline she
 
 | Folder | What it is | Runs on |
 | --- | --- | --- |
-| `client/` | Vite + React single-page app, plus a small Worker that proxies `/api` | one Cloudflare Worker (static assets + Worker) |
-| `server/` | FastAPI: catalogue, playback, accounts, artwork, status | one Hugging Face Space |
+| `client/` | Vite + React single-page app | static files on Cloudflare; no Worker, no proxy |
+| `server/` | the API: catalogue, playback, accounts, artwork, status | one Hugging Face Space |
+| `server-rs/` | the same API in Rust, with no dependencies | the same Space |
 
 ```
 browser ──► Cloudflare ──► static app (HTML, JS, icons, service worker): no code runs
               │
-              └─ /api/* ──► Worker ──► FastAPI (Space)
+              └─ /api/* ──► FastAPI (Space) or the Rust service
                                         ├── primary source ─┐
                                         ├── discovery        ├─► merged, ranked, cached
-                                        ├── SQLite: accounts, history, status
+                                        ├── PostgreSQL: accounts, history, status
+                                        ├── imgbb.com: covers and profile photos
                                         └── audio cache (direct files, bridged streams)
 ```
 
@@ -51,13 +53,15 @@ the real thing instead, `pip install -r requirements.txt` and `python app.py` (i
 `ffmpeg` on the path for streams that are not plain files).
 
 `client/.env.example` lists every variable the app reads. Leave `PUBLIC_API_BASE` empty:
-the browser then calls its own origin and the Worker (or the dev server) forwards `/api`.
+the browser then calls its own origin and the dev server forwards `/api`. A build that is
+going to be published needs the address, and the deploy check refuses one without it.
 
 ## Checks before you push
 
 ```bash
 cd client && npm run typecheck && npm test && npm run build && npm run check:cf
 cd server && python -m pytest tests -q
+cd server-rs && cargo test --offline && python3 scripts/parity.py
 python3 scripts/check_anonymity.py --dist client/dist
 ```
 
@@ -77,7 +81,7 @@ CI runs all of the above on every pull request, one job per browser suite
 
 ## Deploy
 
-* The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). One Worker.
+* The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). Static files; no Worker.
 * The API, on Hugging Face: [docs/DEPLOY-HF.md](docs/DEPLOY-HF.md). One Space.
 
 `.github/workflows/deploy-huggingface.yml` syncs `server/` to the Space on every push
@@ -99,10 +103,11 @@ client/src/audio        the one audio engine, listening meter, lock-screen bridg
 client/src/stores       player, library, account, toasts, preferences (zustand)
 client/src/data         cached reads, paging, what is kept for the next launch
 client/src/ui           buttons, cards, lists, fields, toasts, pull to refresh
-client/worker           the /api proxy and its cache policy
+client/src/sw.ts        the service worker: what is precached, what is kept, and for how long
 client/e2e              real-browser tests
 server/src/api          FastAPI routers
 server/src/services     catalogue merge, recommendations, accounts, artwork, audio, status, lyrics, recognition
+server-rs/src           the same API in Rust: JSON, HTTP, PostgreSQL, SHA-256, scrypt
 docs/                   architecture, API, decisions, design, deploy guides
 scripts/                anonymity check and its shared word list, Cloudflare clean-up
 ```

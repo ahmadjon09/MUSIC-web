@@ -8,13 +8,14 @@ This document describes what users can do in Auralis, what data is stored, and h
 - **Profile**: users can set display name and avatar/profile photo.
 - **Library control**: users can like tracks, keep history, sync local library to their account, and delete their account.
 - **Account deletion**: deleting an account removes account-owned data from the active system (tokens/sessions/profile/library records) subject to normal backup/retention behavior.
-- **Data portability/export intent**: account/library data is designed to be mirrored to durable storage (D1) when configured; operators should provide export on request in managed deployments.
+- **Data portability/export intent**: account and library data live in PostgreSQL, so it can be exported on request in managed deployments.
 
-## Durable sync (D1)
+## Storage (PostgreSQL)
 
-- When D1 is configured (`D1_ACCOUNT_ID`, `D1_DATABASE_ID`, `D1_API_TOKEN`), account/library data is queued and mirrored to D1.
-- On boot, the service attempts to restore from D1 before serving, so rebuilt instances recover account data.
-- Status/uptime probe history is intentionally local and is not mirrored to D1; it is reseeded as a realistic 89-day placeholder on boot and replaced by real probe samples.
+- All account, library, social and uptime data lives in one PostgreSQL database, named by `DATABASE_URL`.
+- The schema is numbered SQL files in `server/migrations/`, applied in order and recorded in `schema_migrations`, so the database can be rebuilt from nothing and inspected with ordinary SQL.
+- Status and uptime probe history is kept alongside the rest: raw samples for 48 hours and daily rollups for 90 days.
+- Because the data is in a database rather than on the Space's disk, a rebuilt or restarted instance does not lose it.
 
 ## Social/follow
 
@@ -32,18 +33,19 @@ This document describes what users can do in Auralis, what data is stored, and h
 
 ## Privacy and safety
 
-- Passwords are hashed (scrypt) with per-user salt; auth tokens are stored as hashes.
+- Passwords are hashed with scrypt (RFC 7914) and a per-user salt; auth tokens are stored as hashes.
+- Every cover and profile photo is uploaded to imgbb.com and served from that host's CDN; the API key stays on the server and never reaches the browser.
 - Media files are served only to conversation participants through authenticated API routes.
 - Rate limiting and origin checks apply to API routes.
 - Operators should configure HTTPS, secure secrets, backups, and monitoring before production use.
 
 ## Recommended operator checks
 
-- Verify D1 env vars are set in deployment.
-- Check `/api/v1/healthz` and admin/diagnostics for mirror status.
-- Ensure persistent `DATA_DIR` is mounted.
-- Run periodic DB backups and verify restore procedures.
-- Review logs for mirror flush/restore errors.
+- Verify `DATABASE_URL` is set in deployment and that the database accepts connections.
+- Check `/api/v1/healthz` and `/api/v1/internal/storage` for the applied migrations.
+- Ensure a persistent `DATA_DIR` is mounted for the audio cache.
+- Run periodic database backups and verify the restore procedure.
+- Review the logs for database and image-host errors.
 
 ## API endpoints (current foundation)
 

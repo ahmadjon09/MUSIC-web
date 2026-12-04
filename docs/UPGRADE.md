@@ -10,7 +10,7 @@ Each document has an optimistic revision. Conflicts retain the local pending wri
 
 The existing event API still records listening statistics. Its reconciliation filters document tombstones so old event-library records cannot revive removed likes or history entries. In-flight account reads are ignored after an account switch.
 
-The edge mirror now includes documents, consent, recommendation snapshots and measured server starts. As before, durability across a wiped server volume requires the configured edge database; otherwise records survive only as long as the local database does.
+Account documents, consent, recommendation snapshots and measured server starts are all stored in PostgreSQL now. Durability across a wiped server volume no longer needs a separate edge database: the data was never on the volume.
 
 ## Registration and consent
 
@@ -36,7 +36,7 @@ Only an operator should configure these endpoints. Public-address checks, extrac
 
 ## Status history
 
-Only actual measurements are shown. Migration 5 and startup remove the retired generated baseline. Days without probes stay empty; the browser also refuses to restore old status snapshots that contain synthetic days. Actual probes, daily rollups, incidents and restart times are persisted and included in the configured durable mirror.
+Only actual measurements are shown. Migration 5 and startup remove the retired generated baseline. Days without probes stay empty; the browser also refuses to restore old status snapshots that contain synthetic days. Actual probes, daily rollups, incidents and restart times are persisted in PostgreSQL.
 
 ## Administrator access
 
@@ -53,7 +53,7 @@ Without console access, use the one-time bootstrap instead. In Hugging Face Spac
 
 Administrators can search and page through users, suspend/restore accounts, promote/demote other operators, and revoke sessions. Mutations require confirmation in the UI and are recorded in an audit trail. An administrator cannot change their own access through this interface. Banning revokes active account tokens and prevents new account logins. It is an account suspension, not an IP ban on the public guest catalogue.
 
-Access records, audit records and token revocations are included in the edge mirror. Operator data is never edge-cached or persisted in the browser's public query cache. The dashboard shows process CPU (100% is one core), resident memory, filesystem usage, request/error rates, measured HTTP latency, service health and starts. Samples are collected every five seconds, retained for 24 hours, and the most recent 720 samples are charted. Rates are unknown until two measurements exist. Missing data is not interpolated. These are measurements of this API process and filesystem, not the hosting provider's entire infrastructure.
+Access records, audit records and token revocations are stored in PostgreSQL. Operator data is never cached and never persisted in the browser's public query cache. The dashboard shows process CPU (100% is one core), resident memory, filesystem usage, request/error rates, measured HTTP latency, service health and starts. Samples are collected every five seconds, retained for 24 hours, and the most recent 720 samples are charted. Rates are unknown until two measurements exist. Missing data is not interpolated. These are measurements of this API process and filesystem, not the hosting provider's entire infrastructure.
 
 ## Custom domain
 

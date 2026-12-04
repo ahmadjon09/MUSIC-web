@@ -1,9 +1,9 @@
 # DEPLOY — Hugging Face Space (faqat server)
 
-Faqat `server/` deploy qilinadi. Ilova (`client/`) alohida, Cloudflare'da turadi va API'ga
-ikki yo'lning biri bilan ulanadi: Worker'ning `/api` proksisi (standart) yoki
-`PUBLIC_API_BASE=https://<space-host>` (brauzer to'g'ridan-to'g'ri Space'ga boradi).
-Ikkalasi ham [DEPLOY-CF.md](DEPLOY-CF.md) da yozilgan.
+Faqat `server/` deploy qilinadi. Ilova (`client/`) alohida, Cloudflare'da statik
+fayllar sifatida turadi va brauzer API'ga **to'g'ridan-to'g'ri** Space'ga boradi:
+Worker'ning `/api` proksisi yo'q. Manzil build vaqtida `PUBLIC_API_BASE` orqali
+JavaScript'ga yoziladi. Batafsil [DEPLOY-CF.md](DEPLOY-CF.md) da.
 
 ## 1. Space yaratish (bir marta)
 
@@ -14,12 +14,13 @@ Ikkalasi ham [DEPLOY-CF.md](DEPLOY-CF.md) da yozilgan.
 3. `server/README.md` dagi frontmatter (`sdk: gradio`, `sdk_version`,
    `app_file: app.py`) aynan shu Space uchun yozilgan — o'zgartirmang.
 4. Space build bo'lgach: **Space → Settings → Hardware → ZeroGPU** ni tanlang.
-5. **Doimiy xotira (tavsiya etiladi).** Hisoblar, tinglash tarixi, yoqtirishlar,
-   qidiruvlar va 90 kunlik holat yozuvlari bitta SQLite faylida saqlanadi.
-   **Space → Settings → Persistent storage** ni yoqing: u `/data` ga ulanadi va server
-   uni o'zi topadi (`DATA_DIR` berilmagan bo'lsa, `/data` yozish mumkin bo'lganda shu
-   papka olinadi). Yoqmasangiz ham hammasi ishlaydi, lekin Space qayta ishga
-   tushganda hisoblar, tarix va holat yozuvlari **o'chib ketadi**.
+5. **Ma'lumot bazasi.** Hisoblar, tinglash tarixi, yoqtirishlar, qidiruvlar va 90
+   kunlik holat yozuvlari **PostgreSQL**'da saqlanadi. `DATABASE_URL` Space'ga
+   **Secret** sifatida beriladi (masalan `postgresql://user:pass@host:5432/auralis`).
+   Bazaning o'zini siz yaratasiz (Neon, Supabase, Railway — tashqi PostgreSQL kerak);
+   server jadvallarni o'zi yaratadi (`server/migrations/`).
+   **Space → Settings → Persistent storage** faqat audio keshi va boshqa fayllar
+   uchun kerak; hisoblar u yerda emas.
 
 ## 2. GitHub sozlamalari (bir marta)
 
@@ -37,67 +38,35 @@ sozlamalarini kiriting:
 | Nom | Kerakmi | Ma'nosi |
 | --- | --- | --- |
 | `SESSION_SECRET` | **ha** | sessiya tokenlari va oqim havolalarini imzolash kaliti |
-| `ALLOWED_ORIGINS` | kerak bo'lsa | ilova domeni (vergul bilan, `https://*.workers.dev` kabi yulduzcha mumkin) |
+| `DATABASE_URL` | **ha** | PostgreSQL manzili (masalan `postgresql://user:pass@host:5432/auralis`) |
+| `ALLOWED_ORIGINS` | kerak bo'lsa | ilova domeni (vergul bilan, `https://auralis.vebox.uz` kabi) |
 | `TURNSTILE_SECRET` | ixtiyoriy | sessiya berishda Cloudflare Turnstile tekshiruvi |
-| `DATA_DIR` | ixtiyoriy | ma'lumotlar papkasi (standart: `/data`, bo'lmasa foydalanuvchi papkasi) |
-| `DATABASE_PATH` | ixtiyoriy | bazaning to'liq yo'li; berilsa `DATA_DIR` e'tiborsiz qoladi |
+| `IMGBB_API_KEY` | ixtiyoriy | rasmlarni imgbb.com'ga yuklash uchun kalit; bo'lmasa rasmlar API'da qoladi |
+| `DATA_DIR` | ixtiyoriy | fayl papkasi (standart: `/data`, bo'lmasa foydalanuvchi papkasi) |
 | `ADMIN_BOOTSTRAP_EMAIL` | ixtiyoriy | dastlabki admin akkauntining email manzili |
 | `ADMIN_BOOTSTRAP_TOKEN` | ixtiyoriy | 32–256 belgili bir martalik kalit; **Secret** sifatida saqlang |
 | `EXTRACTOR_AUTOUPDATE_HOURS` | ixtiyoriy | oqim ekstraktorini fonda yangilash oralig'i (standart: 8) |
 
-### 2.1 Cloudflare D1 — hisoblar va holat sahifasining zaxira nusxasi (tavsiya etiladi)
+### 2.1 PostgreSQL'ni tayyorlash (bir marta)
 
-Space'ning diski har doim ham saqlanib qolmaydi: rebuild, uyqudan uyg'onish yoki
-bepul reja cheklovi tufayli `/data` bo'sh boshlanishi mumkin. Shu holatda hisoblar,
-yoqtirishlar, tarix va 90 kunlik uptime yozuvi yo'qolmasligi uchun server ularning
-**doimiy nusxasini** Cloudflare D1'ga yozadi va ishga tushganda o'zi qaytarib oladi.
-Nusxa bo'lmasa ham hammasi ishlaydi (xususiyat shunchaki o'chiq qoladi).
-
-1. **Baza yaratish.** Cloudflare dashboard → **Storage & Databases → D1** →
-   *Create database*, nomi masalan `auralis`. `database_id` ni yozib oling.
-2. **`account_id`.** *Workers & Pages* sahifasining o'ng tomonida (yoki URL'da
-   `dash.cloudflare.com/<account_id>/…`) turadi.
-3. **Token.** *My Profile → API Tokens → Create Token → Custom token*:
-   - Permissions: **Account → D1 → Edit** (o'qish va yozish uchun bittasi yetadi);
-   - Account resources: o'sha account.
-   Bu token faqat D1'ga tegadi — Worker yoki DNS'ga emas.
-4. Space'da (**Settings → Variables and secrets**) quyidagilarni kiriting:
-
-   | Nom | Kerakmi | Ma'nosi |
-   | --- | --- | --- |
-   | `D1_ACCOUNT_ID` | ha (yoqish uchun) | Cloudflare account id |
-   | `D1_DATABASE_ID` | ha (yoqish uchun) | D1 bazaning id'si |
-   | `D1_API_TOKEN` | ha (yoqish uchun) | `D1 Edit` ruxsatli token |
-   | `D1_SYNC_INTERVAL_SECONDS` | ixtiyoriy | navbatni bo'shatish oralig'i (standart: 12) |
-   | `D1_RESTORE_ON_BOOT` | ixtiyoriy | ishga tushganda nusxadan qaytarish (standart: `true`) |
-   | `D1_RESTORE_TIMEOUT_SECONDS` | ixtiyoriy | qaytarishga sarflanadigan eng ko'p vaqt (standart: 45) |
-
-   Uchtasi ham bo'sh bo'lsa, nusxa o'chiq: server faqat lokal SQLite bilan ishlaydi
-   (avvalgidek) va `/api/v1/internal/durable` `{"enabled": false}` qaytaradi.
-5. **Jadvallar o'zi yaratiladi.** Birinchi yozishda server
-   `acct_*`, `status_*`, `mirror_state`, `mirror_outbox` jadvallarini yaratadi
-   (`server/src/services/mirror_schema.py`). Qo'lda SQL ishlatish shart emas.
-
-**Nima ko'chadi:** hisob (email, parol xeshi, avatar urug'i), kirish tokenlarining
-xeshlari, yoqtirishlar, tinglash tarixi, qidiruvlar, profil rasmi (512px kvadrat
-base64 holda) va 90 kunlik holat yozuvi (xom namunalar 48 soat, kunlik jamlanma,
-insidentlar). **Nima ko'chmaydi:** audio kesh, muqovalar, sessiya kaliti.
+1. **Baza yaratish.** Tashqi PostgreSQL xizmati (Neon, Supabase, Railway, o'zingizning
+   serveri) — bitta baza, masalan `auralis`. Jadvallarni qo'lda yaratish shart emas:
+   server `server/migrations/` dagi fayllarni nom tartibida qo'llaydi va
+   `schema_migrations` jadvaliga yozib qo'yadi.
+2. **Manzil.** `postgresql://<user>:<password>@<host>:5432/<database>`.
+   Space'da bu **`DATABASE_URL`** nomi bilan **Secret** sifatida beriladi.
+3. **Xavfsizlik.** Parol Space'ga hech qachon kod orqali emas, faqat Secret sifatida
+   kiritiladi. Uni loglarda hech qayerda ko'rsatmaydi.
 
 **Tekshirish:**
 
 ```bash
-curl -H "Authorization: Bearer $INTERNAL_METRICS_TOKEN" \
-  https://<space>/api/v1/internal/durable
-# {"enabled":true,"pending":0,"restored":{"users":12,"likes":340},"last_error":null,…}
+curl https://<username>-auralis-api.hf.space/api/v1/internal/storage
+# {"ok": true, "applied_migrations": ["0001_accounts.sql", …], …}
 ```
 
-`pending` doim o'sib borsa: token noto'g'ri (`last_error: d1_denied`), baza id'si
-xato (`d1_not_found`) yoki tarmoq yopiq (`d1_unreachable`). Navbat yo'qolmaydi —
-aloqa tiklanganda o'zi bo'shaydi.
-
-**Qo'lda qaytarishni sinash:** D1'dagi `acct_user` jadvalini bo'shatib (yoki yangi
-bo'sh bazaga uchta o'zgaruvchini ko'rsatib) Space'ni restart qiling; logda
-`durable copy ready` va `/api/v1/internal/durable` da `restored` ko'rinadi.
+**Qo'lda qaytarishni sinash:** bo'sh bazaga yo'naltirib Space'ni restart qiling; logda
+migratsiyalar qo'llangani ko'rinadi va `/api/v1/internal/storage` ularni ro'yxatlaydi.
 
 ## 3. Deploy
 
@@ -139,9 +108,9 @@ trek yo'q"), shuning uchun birinchi qadam — qaysi biri ekanini aniqlash.
 Server ishlayapti, lekin so'rov yuborgan sayt `ALLOWED_ORIGINS` ro'yxatida yo'q.
 Kodda quyidagilar bor:
 
-- `ALLOWED_ORIGINS` bo'sh qolsa ham sukut qiymati repo'dagi ikki domenni
-  (`auralis-client.maxmudov8883.workers.dev` va `ahmadjon09-fd33d.hf.space`)
-  qamrab oladi (`src/core/config.py`: `DEFAULT_ALLOWED_ORIGINS`).
+- `ALLOWED_ORIGINS` bo'sh qolsa ham sukut qiymati repo'dagi domenni
+  (`https://auralis.vebox.uz`) qamrab oladi (`src/core/config.py`:
+  `DEFAULT_ALLOWED_ORIGINS`).
 - CORS va origin tekshiruvi **bitta** `OriginPolicy` dan o'qiydi, shuning uchun
   ikkalasi hech qachon bir-biriga zid chiqmaydi.
 - Har bir rad javobi `error.origin` va `error.hint` maydonlarini qaytaradi, logda
@@ -149,11 +118,10 @@ Kodda quyidagilar bor:
 - Startup logida `allowed_origins` ro'yxati ko'rinadi; faqat localhost bo'lsa
   alohida WARNING chiqadi.
 
-Domenni o'zgartirsangiz (yoki `*.workers.dev` preview'lar uchun) yulduzcha
-ishlatish mumkin:
+Domenni o'zgartirsangiz yulduzcha ishlatish mumkin:
 
 ```text
-ALLOWED_ORIGINS=https://*.workers.dev,https://ahmadjon09-fd33d.hf.space
+ALLOWED_ORIGINS=https://auralis.vebox.uz,https://ahmadjon09-fd33d.hf.space
 ```
 
 `*` faqat subdomen uchun; `https://evil-workers.dev` kabi o'xshash domenlar
