@@ -694,5 +694,7 @@
   "Active": "Active",
   "Account updated": "Account updated",
   "Could not update account. Refresh and try again.": "Could not update account. Refresh and try again.",
-  "Note (optional)": "Note (optional)"
+  "Note (optional)": "Note (optional)",
+  "Open sidebar": "Open sidebar",
+  "Close sidebar": "Close sidebar"
 }

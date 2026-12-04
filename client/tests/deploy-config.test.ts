@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { handleSeoPage } from '../functions/_seo';
 import { fallbackSitemapXml } from '../scripts/sitemap';
 import { contentSecurityPolicy, headersFile, preconnectTag } from '../scripts/static-headers';
 
@@ -53,5 +54,54 @@ describe('the build commands', () => {
     const file = headersFile(contentSecurityPolicy([], ''));
     expect(file).toContain('/sitemap.xml');
     expect(file).toContain('/robots.txt');
+  });
+
+  it('injects dynamic track OG and JSON-LD metadata for crawler previews and skips normal browsers', async () => {
+    const baseHtml =
+      '<!doctype html><html><head><title>Auralis</title><meta name="description" content="desc" /><meta property="og:title" content="Auralis" /><meta property="og:description" content="desc" /><meta property="og:type" content="website" /><meta property="og:image" content="https://auralis.vebox.uz/og-default.jpg" /><meta name="twitter:image" content="https://auralis.vebox.uz/og-default.jpg" /></head><body></body></html>';
+    const nextSpy = vi.fn(async () => new Response('spa', { status: 200 }));
+    const assetsFetch = vi.fn(async () => new Response(baseHtml, { status: 200, headers: { 'Content-Type': 'text/html' } }));
+
+    // Normal browser passes through without invoking metadata fetch
+    const humanRes = await handleSeoPage(
+      {
+        request: new Request('https://auralis.vebox.uz/track/p1234', { headers: { 'user-agent': 'Mozilla/5.0' } }),
+        env: { ASSETS: { fetch: assetsFetch } },
+        params: { id: 'p1234' },
+        next: nextSpy,
+      },
+      'track',
+    );
+    expect(await humanRes.text()).toBe('spa');
+    expect(nextSpy).toHaveBeenCalledOnce();
+
+    // TelegramBot receives full track OG image, title and MusicRecording schema
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({ title: 'Lavanda', artist: 'Gulsanam Mamazoitova', duration_ms: 234000, genre: 'Uzbek Pop' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+    try {
+      const botRes = await handleSeoPage(
+        {
+          request: new Request('https://auralis.vebox.uz/track/p1234', { headers: { 'user-agent': 'TelegramBot (like TwitterBot)' } }),
+          env: { ASSETS: { fetch: assetsFetch } },
+          params: { id: 'p1234' },
+          next: nextSpy,
+        },
+        'track',
+      );
+      const html = await botRes.text();
+      expect(html).toContain('<title>Lavanda — Gulsanam Mamazoitova · Auralis</title>');
+      expect(html).toContain('/api/v1/og.png?kind=track&amp;id=p1234&amp;v=3');
+      expect(html).toContain('"@type":"MusicRecording"');
+    } finally {
+      vi.stubGlobal('fetch', origFetch);
+    }
   });
 });

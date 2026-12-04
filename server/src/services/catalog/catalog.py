@@ -61,7 +61,7 @@ from .text import fold, match_score, norm_key, slugify
 log = logging.getLogger("auralis.catalog")
 
 #: How long search waits for the primary source before answering from discovery alone.
-PRIMARY_BUDGET = 7.0
+PRIMARY_BUDGET = 3.5
 POOL_MAX = 240
 #: A related list shorter than this is topped up (see ``Catalog._top_up``): "more like this"
 #: must feel endless, and a track whose artist has six songs and no twin in the discovery
@@ -251,6 +251,7 @@ class Catalog:
         return self._media_http
 
     async def close(self) -> None:
+        await self.directory.flush()
         if self._media_http is not None and not self._media_http.is_closed:
             await self._media_http.aclose()
 
@@ -408,7 +409,7 @@ class Catalog:
             d_items, d_next, d_total = await discovery_task
 
             # Consult slower fallback lists only if the two fast paths cannot fill a page.
-            for task, timeout_s in ((uz_task, 8.0), (extra_task, 3.0)):
+            for task, timeout_s in ((uz_task, 3.5), (extra_task, 1.5)):
                 if task is None:
                     continue
                 if len(rows) + len(d_items) >= limit:
@@ -534,7 +535,7 @@ class Catalog:
                 and self.primary is not None
                 and self.primary.enabled
             ):
-                rows = await self._primary_page(entry.ref.get("page"), budget=2.5)
+                rows = await self._primary_page(entry.ref.get("page"), budget=1.5)
                 if rows:
                     await self.publish_rows(rows)
                     refreshed = await self.directory.track(track_id)

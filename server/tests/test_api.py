@@ -427,6 +427,29 @@ class TestStreaming:
         assert response.headers["content-range"] == "bytes 0-1023/102400"
         assert len(response.content) == 1024
 
+    def test_open_ended_range_caps_at_30_second_block_for_large_tracks(self, client: TestClient, auth: dict[str, str]) -> None:
+        audio = client.app.state.services.audio
+        orig_payload = audio.payload
+        orig_total = audio.entry.total_bytes
+        orig_dur = getattr(audio.entry, "duration_ms", 0)
+        try:
+            audio.payload = b"m" * (2 * 1024 * 1024)
+            audio.entry.total_bytes = len(audio.payload)
+            audio.entry.duration_ms = 100_000  # 100s track -> ~629 KB per 30s block
+            url = self._signed(client, auth)
+            first = client.get(url, headers={"Range": "bytes=0-"})
+            assert first.status_code == 206
+            assert first.headers["x-auralis-chunk-seconds"] == "30"
+            assert 384 * 1024 <= len(first.content) <= 1024 * 1024
+            assert len(first.content) < len(audio.payload)
+            second = client.get(url, headers={"Range": f"bytes={len(first.content)}-"})
+            assert second.status_code == 206
+            assert second.headers["content-range"].startswith(f"bytes {len(first.content)}-")
+        finally:
+            audio.payload = orig_payload
+            audio.entry.total_bytes = orig_total
+            audio.entry.duration_ms = orig_dur
+
     def test_unsatisfiable_range_returns_416(self, client: TestClient, auth: dict[str, str]) -> None:
         url = self._signed(client, auth)
         response = client.get(url, headers={"Range": "bytes=999999-"})

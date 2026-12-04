@@ -694,5 +694,7 @@
   "Active": "Faol",
   "Account updated": "Akkaunt yangilandi",
   "Could not update account. Refresh and try again.": "Akkauntni yangilab bo‘lmadi. Sahifani yangilab qayta urinib ko‘ring.",
-  "Note (optional)": "Izoh (ixtiyoriy)"
+  "Note (optional)": "Izoh (ixtiyoriy)",
+  "Open sidebar": "Yon panelni ochish",
+  "Close sidebar": "Yon panelni yopish"
 }

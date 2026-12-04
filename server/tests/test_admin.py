@@ -117,6 +117,8 @@ def test_users_search_pagination_and_limits(stack):
     response = stack.client.get('/api/v1/admin/users?q=reader&limit=1', headers=headers)
     assert response.json()['total'] == 1
     assert response.json()['items'][0]['email'] == 'reader@example.com'
+    assert response.json()['items'][0]['avatar_url'].startswith('/api/v1/avatar/')
+    assert response.json()['items'][0]['has_photo'] is False
     assert stack.client.get('/api/v1/admin/users?limit=1000', headers=headers).status_code == 400
     assert stack.client.get('/api/v1/admin/users?q=%25', headers=headers).json()['total'] == 0
 

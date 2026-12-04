@@ -694,5 +694,7 @@
   "Active": "Активен",
   "Account updated": "Аккаунт обновлён",
   "Could not update account. Refresh and try again.": "Не удалось обновить аккаунт. Обновите страницу и повторите попытку.",
-  "Note (optional)": "Примечание (необязательно)"
+  "Note (optional)": "Примечание (необязательно)",
+  "Open sidebar": "Открыть боковую панель",
+  "Close sidebar": "Скрыть боковую панель"
 }

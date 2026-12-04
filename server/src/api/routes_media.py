@@ -22,6 +22,19 @@ log = logging.getLogger("auralis.stream")
 router = APIRouter()
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+_MIN_BLOCK_BYTES = 384 * 1024
+_DEFAULT_BLOCK_BYTES = 600 * 1024  # ~30 s at 160 kbps MP3
+_MAX_BLOCK_BYTES = 1024 * 1024
+_CHUNK_SECONDS = 30
+
+
+def _stream_block_bytes(entry: Any, total: int) -> int:
+    """Target byte window for ~30 seconds of audio so playback starts fast and seeks smoothly."""
+    duration_ms = int(getattr(entry, "duration_ms", 0) or 0)
+    if duration_ms >= 5_000 and total > 0:
+        bytes_per_sec = total / (duration_ms / 1000.0)
+        return max(_MIN_BLOCK_BYTES, min(_MAX_BLOCK_BYTES, int(bytes_per_sec * _CHUNK_SECONDS)))
+    return _DEFAULT_BLOCK_BYTES
 
 
 def parse_range(header: str | None, size: int | None) -> tuple[int, int | None] | None:
@@ -106,10 +119,10 @@ async def stream(
         # transcode semaphore fails fast with 503 + Retry-After rather than
         # holding the connection open and pretending to stream.
         guard = asyncio.get_running_loop().time() + services.settings.stream_wait_seconds
-        while entry.current_size() < 16_384 and entry.state in ("queued", "transcoding"):
+        while entry.current_size() < 8_192 and entry.state in ("queued", "transcoding"):
             if asyncio.get_running_loop().time() > guard:
                 break
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0.015)
 
         if entry.state == "error":
             raise UpstreamError("Audio preparation failed for this track.")
@@ -118,6 +131,7 @@ async def stream(
 
         is_ready = entry.ready
         total = entry.total_bytes if is_ready else services.audio._estimated_total(entry)  # noqa: SLF001
+        block_bytes = _stream_block_bytes(entry, total)
         range_header = request.headers.get("range")
         available = entry.current_size()
 
@@ -129,7 +143,7 @@ async def stream(
         }
 
         if is_ready:
-            # Complete file: exact lengths, exact ranges, immutable-ish caching.
+            # Complete file: serve ~30s chunks on open-ended Range requests for fast start.
             if range_header:
                 parsed = parse_range(range_header, total)
                 if parsed is None:
@@ -137,11 +151,14 @@ async def stream(
                         status_code=416,
                         headers={"Content-Range": f"bytes */{total}", "Accept-Ranges": "bytes"},
                     )
-                start, end = parsed
-                if end is None or end >= total:
-                    end = total - 1
+                start, requested_end = parsed
+                if requested_end is None:
+                    end = min(total - 1, start + block_bytes - 1)
+                else:
+                    end = min(total - 1, requested_end, start + _MAX_BLOCK_BYTES - 1)
                 status = 206
                 headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+                headers["X-Auralis-Chunk-Seconds"] = str(_CHUNK_SECONDS)
             else:
                 start, end = 0, total - 1
                 status = 200
@@ -149,9 +166,7 @@ async def stream(
             headers["Cache-Control"] = "private, max-age=300"
             body = services.audio.stream_range(track_id, start, end if end < total - 1 else None)
         else:
-            # Still downloading / transcoding. When total_bytes is known (direct download),
-            # stream_range waits for the frontier up to total_bytes. When unknown (HLS remux),
-            # ranged requests serve available bytes and un-ranged requests stream chunked.
+            # Still downloading / transcoding. Stream 30-second blocks so playback starts at once.
             known_total = entry.total_bytes if entry.total_bytes > 0 else 0
             if range_header:
                 parsed = parse_range(range_header, known_total or None)
@@ -165,18 +180,21 @@ async def stream(
                 while entry.current_size() <= start and entry.state in ("queued", "transcoding"):
                     if asyncio.get_running_loop().time() > deadline:
                         return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
-                    await asyncio.sleep(0.02)
+                    await asyncio.sleep(0.015)
                 available = entry.current_size()
                 if available <= start:
                     return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
                 if known_total:
-                    end = known_total - 1 if requested_end is None else min(requested_end, known_total - 1)
+                    cap_end = min(known_total - 1, start + block_bytes - 1)
+                    end = cap_end if requested_end is None else min(requested_end, cap_end)
                     headers["Content-Range"] = f"bytes {start}-{end}/{known_total}"
                     headers["Content-Length"] = str(end - start + 1)
                 else:
-                    end = available - 1 if requested_end is None else min(requested_end, available - 1)
+                    cap_end = min(available - 1, start + block_bytes - 1)
+                    end = cap_end if requested_end is None else min(requested_end, cap_end)
                     headers["Content-Range"] = f"bytes {start}-{end}/{max(total, end + 1)}"
                     headers["Content-Length"] = str(end - start + 1)
+                headers["X-Auralis-Chunk-Seconds"] = str(_CHUNK_SECONDS)
                 status = 206
                 headers["Cache-Control"] = "no-store"
                 body = services.audio.stream_range(track_id, start, end)

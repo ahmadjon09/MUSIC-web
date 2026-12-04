@@ -49,7 +49,7 @@ from .cache_policy import Eviction, Usage, plan_eviction
 log = logging.getLogger("auralis.audio")
 
 CHUNK = 128 * 1024
-FRONTIER_POLL = 0.03
+FRONTIER_POLL = 0.015
 #: Empty reads tolerated at an offset inside the file before a stream gives up (see ``stream_range``).
 MAX_EMPTY_READS = 60
 #: A direct download is refused above this size (an hour-long mix, or not audio at all).

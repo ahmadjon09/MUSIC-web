@@ -9,7 +9,7 @@ export function useTrackMetadata(track: Track | undefined): void {
     const script = existing ?? document.head.appendChild(document.createElement('script'));
     script.id = 'music-metadata'; script.type = 'application/ld+json';
     const apiBase = (__API_BASE__ || location.origin).replace(/\/$/, '');
-    const ogImage = `${apiBase}/api/v1/og.png?kind=track&id=${track.id}&v=2`;
+    const ogImage = `${apiBase}/api/v1/og.png?kind=track&id=${track.id}&v=3`;
     const payload: Record<string, unknown> = {
       '@context': 'https://schema.org',
       '@type': 'MusicRecording',

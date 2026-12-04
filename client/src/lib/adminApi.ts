@@ -27,6 +27,8 @@ export interface AdminUser {
   id: string;
   email: string;
   display_name: string;
+  avatar_url?: string;
+  has_photo?: boolean;
   role: 'admin' | 'user';
   banned: number;
   reason: string;
