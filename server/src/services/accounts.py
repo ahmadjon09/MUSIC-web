@@ -729,7 +729,7 @@ class AccountService:
                 seen.append(("search_seen", (user_id, normal, int(now))))
         if seen:
             await self.db.write(lambda c: self._apply(c, seen))
-            return await self.library(user_id)
+        return await self.library(user_id)
 
     async def library(self, user_id: str, history_limit: int = 200) -> dict[str, Any]:
         def read(conn: Cursor) -> dict[str, Any]:

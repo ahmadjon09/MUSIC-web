@@ -314,6 +314,15 @@ class TestHistory:
         again = await accounts.sync(user.id, snapshot)
         assert {(s["q"], s["count"]) for s in again["searches"]} == {("rayhon", 2), ("ummon", 1)}
 
+    async def test_sync_without_searches_still_answers_with_the_library(self, db) -> None:
+        # A browser that has never searched has no search terms to send: the answer
+        # must still be the library, not nothing at all.
+        accounts, _clock = service(db)
+        user, *_ = await accounts.register("ada@example.com", PASSWORD)
+        answer = await accounts.sync(user.id, {"likes": [{"id": pid(1), "at": T0 - 100}], "history": [], "searches": []})
+        assert answer is not None
+        assert len(answer["likes"]) == 1 and answer["searches"] == []
+
     async def test_event_times_cannot_come_from_the_far_future(self, db) -> None:
         accounts, _clock = service(db)
         user, *_ = await accounts.register("ada@example.com", PASSWORD)
