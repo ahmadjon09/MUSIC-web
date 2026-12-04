@@ -39,28 +39,55 @@ class SwrCache:
         self._clock = clock
         self._data: OrderedDict[str, tuple[float, Any]] = OrderedDict()
         self._fills: dict[str, asyncio.Task[Any]] = {}
+        self.hits: int = 0
+        self.misses: int = 0
+        self.stale_hits: int = 0
 
     # ------------------------------------------------------------------ plain access
     def get(self, key: str) -> tuple[bool, Any, bool]:
         """``(hit, value, is_stale)``; an entry past the stale window is a miss."""
         item = self._data.get(key)
         if item is None:
+            self.misses += 1
             return False, None, False
         stamped, value = item
         age = self._clock() - stamped
         if age <= self.ttl:
+            self._data.move_to_end(key)
+            self.hits += 1
             return True, value, False
         if age <= self.ttl + self.stale:
+            self._data.move_to_end(key)
+            self.stale_hits += 1
             return True, value, True
+        self.misses += 1
         return False, None, False
 
     def set(self, key: str, value: Any) -> None:
         if key in self._data:
             self._data.move_to_end(key)
         elif len(self._data) >= self.max_items:
-            for _ in range(max(1, self.max_items // 4)):
-                self._data.popitem(last=False)
+            self._prune_expired()
+            if len(self._data) >= self.max_items:
+                for _ in range(max(1, self.max_items // 4)):
+                    self._data.popitem(last=False)
         self._data[key] = (self._clock(), value)
+
+    def _prune_expired(self) -> int:
+        cutoff = self.ttl + max(self.stale, self.keep_on_error)
+        now = self._clock()
+        expired = [k for k, (stamped, _) in self._data.items() if now - stamped > cutoff]
+        for k in expired:
+            self._data.pop(k, None)
+        return len(expired)
+
+    def stats(self) -> dict[str, int]:
+        return {
+            "size": len(self._data),
+            "hits": self.hits,
+            "stale_hits": self.stale_hits,
+            "misses": self.misses,
+        }
 
     def _salvage(self, key: str) -> tuple[bool, Any]:
         item = self._data.get(key)

@@ -114,9 +114,7 @@ def merge_source_page(
     primary_keys = (primary_keys or set()) | {_track_key(track) for track in primary}
     p_used = d_used = 0
     while len(out) < limit and (p_used < len(primary) or d_used < len(discovery)):
-        take_primary = p_used < len(primary) and (
-            d_used >= len(discovery) or len(out) % 3 == 2
-        )
+        take_primary = p_used < len(primary)
         if take_primary:
             track = primary[p_used]
             p_used += 1
@@ -1130,6 +1128,23 @@ class Catalog:
                         "refreshed primary audio download failed",
                         extra={"extra_fields": {"track": track_id, "reason": getattr(exc, "code", type(exc).__name__)}},
                     )
+
+        if self.uz is not None and entry.artist and entry.title:
+            try:
+                uz_rows = await self.uz.search(f"{entry.artist} {entry.title}")
+                target_key = norm_key(entry.artist, entry.title)
+                for row in uz_rows:
+                    if not row.mp3_url or row.mp3_url == url:
+                        continue
+                    if norm_key(row.artist, row.title) == target_key or match_score(entry.artist, entry.title, row.artist, row.title) >= 0.7:
+                        try:
+                            res = await audio.ensure_direct(track_id, opener(row.mp3_url), entry.duration_ms)
+                            await self.directory.put([dataclasses.replace(entry, ref={**entry.ref, "mp3": row.mp3_url})])
+                            return res
+                        except UpstreamError:
+                            continue
+            except _SOFT_ERRORS:
+                pass
 
         alternate = await self.bridge(entry)
         if alternate is not None:

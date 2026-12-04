@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('which calls carry the account token', () => {
   it('sends it only where the answer can be personal, so the shared cache keeps working for catalogue calls', async () => {
     const { carriesAccountToken } = await fresh();
-    for (const path of ['/api/v1/auth/login', '/api/v1/me', '/api/v1/admin/dashboard', '/api/v1/admin/users', '/api/v1/me/events', '/api/v1/recommendations?seeds=a']) {
+    for (const path of ['/api/v1/auth/login', '/api/v1/me', '/api/v1/admin/dashboard', '/api/v1/admin/users', '/api/v1/me/events', '/api/v1/recommendations?seeds=a', '/api/v1/media/image', '/api/v1/dm/threads']) {
       expect(carriesAccountToken(path), path).toBe(true);
     }
     for (const path of ['/api/v1/charts', '/api/v1/search?q=a', '/api/v1/tracks/p1', '/api/v1/resolve/p1', '/api/v1/uptime', '/api/v1/art/p1']) {

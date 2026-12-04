@@ -55,7 +55,7 @@ export class AudioEngine {
   private activeTrackId: string | null = null;
   private ticket: StreamTicket | null = null;
   private resolvingFor: string | null = null;
-  private preloaded: { id: string; el: HTMLAudioElement } | null = null;
+  private preloadedTrackId: string | null = null;
   private unsubscribe: (() => void) | null = null;
   private refreshing = false;
   private isMounted = false;
@@ -564,9 +564,12 @@ export class AudioEngine {
   private handleMediaError(): void {
     const audio = this.el;
     if (!audio || !audio.error) return;
-    // A dead signed URL looks like NETWORK/ABORTED; refresh once, keep position.
-    if (this.ticket && this.ticket.expires_at * 1000 < Date.now() + 1000 && !this.refreshing) {
+    // A dead or invalid signed URL (e.g., server restart / expired ticket) looks like
+    // NETWORK or SRC_NOT_SUPPORTED; clear the cached ticket so retry resolves a fresh one.
+    const expired = Boolean(this.ticket && this.ticket.expires_at * 1000 < Date.now() + 1000);
+    if (expired && !this.refreshing) {
       this.refreshing = true;
+      this.ticket = null;
       const resumeAt = audio.currentTime;
       const wasPlaying = this.state.isPlaying;
       void this.load(this.activeTrackId ?? '', { autoplay: wasPlaying, startAt: resumeAt }).finally(() => {
@@ -580,6 +583,7 @@ export class AudioEngine {
     const retries = (this.loadRetries.get(failedId) ?? 0) + 1;
     this.loadRetries.set(failedId, retries);
     if (failedId && retries <= 1) {
+      this.ticket = null;
       this.state._setError(t("Playback failed. Retrying…"));
       window.setTimeout(() => void this.load(failedId, { autoplay: true, startAt: audio.currentTime || 0 }), 1200);
       return;
@@ -604,32 +608,16 @@ export class AudioEngine {
     }, delay);
   }
 
-  /** Warm the next track on both sides: server transcode + browser buffer. */
+  /** Warm the next track in the server audio cache without opening competing <audio> elements. */
   private preloadNext(): void {
     const state = this.state;
     const { queue, index } = state;
     if (queue.length === 0) return;
     const upcoming = queue[index + 1] ?? (state.repeat === 'all' ? queue[0] : null);
     if (!upcoming || upcoming.id === this.activeTrackId) return;
-    if (this.preloaded?.id === upcoming.id) return;
-
-    if (this.preloaded) {
-      // Detach the ghost element so the buffer it holds is released.
-      this.preloaded.el.pause();
-      this.preloaded.el.src = '';
-      this.preloaded = null;
-    }
-
+    if (this.preloadedTrackId === upcoming.id) return;
+    this.preloadedTrackId = upcoming.id;
     void api.prefetch(upcoming.id);
-    void api
-      .resolve(upcoming.id)
-      .then((ticket) => {
-        const ghost = new Audio();
-        ghost.preload = 'auto';
-        ghost.src = absoluteStreamUrl(ticket.stream_url);
-        this.preloaded = { id: upcoming.id, el: ghost };
-      })
-      .catch(() => undefined);
   }
 
   /* ---------------------------------------------------------------- operating system */

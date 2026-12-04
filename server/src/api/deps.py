@@ -25,15 +25,14 @@ from ..services.catalog.primary import PrimarySource
 from ..services.catalog.extended import ExtendedSource
 from ..services.catalog.uz_sources import UzSourceAggregator
 from ..services.catalog.recommend import Recommender
-from ..services.discovery import DiscoveryClient
+from ..services.discovery import DiscoveryClient, set_discovery_affinity
 from ..services.dm import DMService
 from ..services.feeds import FeedWorker
-from ..services.mirror import Mirror
+from ..services.imgbb import ImgBBService
 from ..services.lyrics import LyricsService
 from ..services.recognize import Recognizer
 from ..services.social import SocialService
 from ..services.status_store import ProbeRunner, StatusStore
-from ..services.discovery import set_discovery_affinity
 
 log = logging.getLogger("auralis.origin")
 
@@ -72,31 +71,25 @@ class Services:
     auth_limiter: TokenBucketLimiter | None = None
     status: StatusStore | None = None
     probes: ProbeRunner | None = None
-    #: The durable copy in the edge database. Present but disabled when unconfigured.
-    mirror: Mirror | None = None
+    imgbb: ImgBBService | None = None
     # Fire-and-forget tasks (prefetch warm-ups), held so they are not collected mid-flight.
     background: set = field(default_factory=set)
 
     @classmethod
     def create(cls, settings: Settings) -> "Services":
-        db = Database(settings.database_path)
+        db = Database.from_settings(settings)
         directory = TrackDirectory(db)
         discovery = DiscoveryClient(settings)
         primary = PrimarySource(settings)
         catalog = Catalog(settings, discovery=discovery, primary=primary, directory=directory)
         catalog.extended = ExtendedSource()
         catalog.uz = UzSourceAggregator()
-        accounts = AccountService(db, settings)
+        imgbb = ImgBBService(settings)
+        accounts = AccountService(db, settings, imgbb=imgbb)
         status = StatusStore(db, settings)
-        mirror = Mirror(db, settings=settings, photos=accounts.photos)
-        # One place decides that a write to an account or a probe is also a job for the
-        # durable copy; the services themselves only say what changed.
-        accounts.mirror = mirror
-        status.mirror = mirror
         recommender = Recommender(catalog, accounts)
         social = SocialService(db, settings)
-        social.mirror = mirror
-        dm = DMService(db, settings)
+        dm = DMService(db, settings, imgbb=imgbb)
         return cls(
             settings=settings,
             discovery=discovery,
@@ -119,14 +112,14 @@ class Services:
             primary=primary,
             catalog=catalog,
             recommender=recommender,
-            feeds=FeedWorker(db, recommender, mirror),
+            feeds=FeedWorker(db, recommender),
             social=social,
             dm=dm,
             artwork=ArtworkService(settings, directory),
             accounts=accounts,
             auth_limiter=TokenBucketLimiter(settings.rate_auth),
             status=status,
-            mirror=mirror,
+            imgbb=imgbb,
         )
 
 

@@ -293,7 +293,62 @@ async def account_state(services: ServicesDep, user: UserDep, response: Response
 async def patch_account_state(services: ServicesDep, user: UserDep, body: DocumentPatch, response: Response) -> dict:
     from ..services.account_documents import AccountDocuments
     response.headers["Cache-Control"] = "private, no-store"
-    return await AccountDocuments(_need(services.db, "database"), services.mirror).patch(user.id, body.changes)
+    return await AccountDocuments(_need(services.db, "database")).patch(user.id, body.changes)
+
+
+@router.post("/media/image")
+async def upload_media_image(
+    services: ServicesDep,
+    client: ClientDep,
+    user: UserDep,
+    request: Request,
+    response: Response,
+    file: Annotated[UploadFile | None, File()] = None,
+) -> dict[str, str]:
+    """Upload a playlist cover or user image, returning a hosted ImgBB URL (or JPEG data URL fallback)."""
+    import base64
+    from ..services.profile_photo import PhotoRejected, parse_crop, render
+
+    _throttle(services, client)
+    if file is None:
+        form = await request.form()
+        uploaded = form.get("file")
+        if isinstance(uploaded, UploadFile):
+            file = uploaded
+    if file is None:
+        raise InvalidRequest("Choose an image to upload.", detail={"field": "file"})
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    await file.close()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise InvalidRequest(
+            f"That image is too large. Choose one under {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+            detail={"field": "file"},
+        )
+    try:
+        rendered, digest = await asyncio.to_thread(render, data, parse_crop(None, None, None))
+    except PhotoRejected as exc:
+        raise InvalidRequest(exc.message, detail={"field": "file"}) from exc
+
+    response.headers["Cache-Control"] = "private, no-store"
+    if services.imgbb is not None and services.imgbb.enabled:
+        uploaded = await services.imgbb.upload(rendered["lg"], name=f"cover-{user.id}-{digest[:12]}")
+        if uploaded is None:
+            raise InvalidRequest(
+                "Could not upload image right now. Try again in a moment.",
+                detail={"field": "file"},
+            )
+        return {
+            "url": uploaded.url,
+            "thumb_url": uploaded.thumb_url,
+            "medium_url": uploaded.medium_url,
+        }
+    if services.settings.environment != "test":
+        raise InvalidRequest(
+            "Image hosting is not configured on the server (IMGBB_API_KEY missing).",
+            detail={"field": "file"},
+        )
+    encoded = base64.b64encode(rendered["md"]).decode("ascii")
+    return {"url": f"data:image/jpeg;base64,{encoded}"}
 
 
 @router.get("/me/feed")

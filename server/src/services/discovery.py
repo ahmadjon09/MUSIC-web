@@ -150,8 +150,9 @@ class DiscoveryClient:
         # Each slot is {"id": str|None, "ok_at": float|None, "failed_at": float|None, "lock": asyncio.Lock()}
         self._client_id_pool: list[dict[str, Any]] = []
         self._client_id_pool_size = 3
-        self._client_id_rr = 0
         self._client_id_pool_lock = asyncio.Lock()
+        self._bootstrap_lock = asyncio.Lock()
+        self._bootstrap_failed_at: float | None = None
         self._request_timeout = self.settings.upstream_timeout_seconds
         # Last observed upstream outcome. Surfaced on /healthz so "the empty
         # lists are the upstream's fault, not ours" needs one curl instead of a
@@ -196,9 +197,7 @@ class DiscoveryClient:
 
     def _slot_for_key(self, key: str | None) -> int:
         if not key or not self._client_id_pool:
-            slot = self._client_id_rr % max(1, len(self._client_id_pool))
-            self._client_id_rr += 1
-            return slot
+            return 0
         # Stable affinity: same account/session tends to hit the same client_id slot.
         return sum(ord(ch) for ch in str(key)) % len(self._client_id_pool)
 
@@ -239,27 +238,39 @@ class DiscoveryClient:
         entry = self._client_id_pool[slot]
         if entry["id"] and not force:
             return str(entry["id"])
-        async with entry["lock"]:
+        now = time.monotonic()
+        if self._bootstrap_failed_at is not None and now - self._bootstrap_failed_at < BOOTSTRAP_COOLDOWN:
+            if not force:
+                for other in self._client_id_pool:
+                    if other is not entry and other["id"]:
+                        return str(other["id"])
+            raise UpstreamError("The catalogue is temporarily unavailable.")
+        async with self._bootstrap_lock:
             if entry["id"] and not force:
                 return str(entry["id"])
             now = time.monotonic()
             if force and entry["id"] and entry["ok_at"] and now - entry["ok_at"] < REFRESH_MIN_GAP:
                 return str(entry["id"])
-            if entry["failed_at"] is not None and now - entry["failed_at"] < BOOTSTRAP_COOLDOWN:
-                # Fall back to any other healthy slot before giving up.
-                for other in self._client_id_pool:
-                    if other is not entry and other["id"]:
-                        return str(other["id"])
+            if self._bootstrap_failed_at is not None and now - self._bootstrap_failed_at < BOOTSTRAP_COOLDOWN:
+                if not force:
+                    for other in self._client_id_pool:
+                        if other is not entry and other["id"]:
+                            return str(other["id"])
                 raise UpstreamError("The catalogue is temporarily unavailable.")
             try:
-                entry["id"] = await self._bootstrap_client_id()
+                new_id = await self._bootstrap_client_id()
             except UpstreamError:
-                entry["failed_at"] = time.monotonic()
-                for other in self._client_id_pool:
-                    if other is not entry and other["id"]:
-                        return str(other["id"])
+                failed_at = time.monotonic()
+                entry["failed_at"] = failed_at
+                self._bootstrap_failed_at = failed_at
+                if not force:
+                    for other in self._client_id_pool:
+                        if other is not entry and other["id"]:
+                            return str(other["id"])
                 raise
+            entry["id"] = new_id
             entry["failed_at"] = None
+            self._bootstrap_failed_at = None
             entry["ok_at"] = time.monotonic()
             log.info("discovery client_id acquired", extra={"extra_fields": {"slot": slot}})
             return str(entry["id"])
@@ -665,9 +676,10 @@ class DiscoveryClient:
         if not isinstance(resolved, dict) or not resolved.get("url"):
             return None
         duration_ms = _int(raw.get("full_duration") or raw.get("duration"))
+        ua = (await self._http()).headers.get("User-Agent", "Mozilla/5.0")
         return {
             "hls_url": resolved["url"],
-            "http_headers": dict((await self._http()).headers),
+            "http_headers": {"User-Agent": str(ua)},
             "ext": "m4a",
             "abr": 160 if best.get("preset") == "aac_160k" else 96,
             "protocol": "hls",

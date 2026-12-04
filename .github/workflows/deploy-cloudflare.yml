@@ -1,21 +1,14 @@
-name: Deploy app to Cloudflare
+name: Deploy static client to Cloudflare Pages
 
-# Builds client/ and deploys it as one Worker with static assets (the app is served by
-# Cloudflare's asset layer; the Worker only proxies /api).
+# Builds client/ as static SPA assets (no Cloudflare Worker or proxy).
+# Browsers talk directly to the backend Space origin set in PUBLIC_API_BASE.
 #
-# Cloudflare's own "Workers Builds" integration can do the same from the dashboard. Use one
-# of the two, not both. This workflow exists because the build log of the dashboard
-# integration lives behind the Cloudflare login, where nobody reading a pull request can
-# see it; here every step, and a check that a deep link really opens, is in the Actions log.
-#
-# Required (Settings → Secrets and variables → Actions). Without them the workflow does
-# nothing, and says so, instead of failing:
-#   Secret   CLOUDFLARE_API_TOKEN    token with the "Edit Cloudflare Workers" permission
-#   Secret   CLOUDFLARE_ACCOUNT_ID   dashboard → Workers & Pages → Account ID
-# Optional variables (defaults are in client/scripts/deployment.mjs):
-#   PUBLIC_SITE_URL      the public origin of the app, e.g. https://music.example.com
-#   API_BASE_INTERNAL    the API's origin for the Worker's /api proxy (a Space URL)
-#   PUBLIC_API_BASE      set it only if browsers should call the API directly, not via /api
+# Required (Settings -> Secrets and variables -> Actions):
+#   Secret   CLOUDFLARE_API_TOKEN    token with Cloudflare Pages edit permission
+#   Secret   CLOUDFLARE_ACCOUNT_ID   dashboard -> Account ID
+# Optional variables:
+#   PUBLIC_SITE_URL   the public origin of the static site (defaults to auralis-client.pages.dev)
+#   PUBLIC_API_BASE   the backend API origin (defaults to https://ahmadjon09-fd33d.hf.space)
 
 on:
   push:
@@ -52,7 +45,7 @@ jobs:
           fi
 
   deploy:
-    name: Build and deploy the Worker
+    name: Build and deploy static assets
     needs: credentials
     if: needs.credentials.outputs.present == 'true'
     runs-on: ubuntu-latest
@@ -64,8 +57,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
-      API_BASE_INTERNAL: ${{ vars.API_BASE_INTERNAL }}
-      PUBLIC_API_BASE: ${{ vars.PUBLIC_API_BASE }}
+      PUBLIC_API_BASE: ${{ vars.PUBLIC_API_BASE || 'https://ahmadjon09-fd33d.hf.space' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -74,20 +66,15 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
       - run: npm ci
-      # Never ship what the checks would reject.
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: Validate the Worker bundle (wrangler dry-run)
-        run: npm run check:cf
-      - name: Deploy
-        run: npx wrangler deploy -c dist/server/wrangler.json
-      # A deep link must open the app (the single-page fallback) and /api must answer from the
-      # Worker. Retried briefly: a new deployment can take a few seconds to be served everywhere.
+      - name: Deploy static assets
+        run: npx wrangler@4 pages deploy dist/client --project-name=auralis-client
       - name: Check the live site
         run: |
-          site="${PUBLIC_SITE_URL:-https://auralis-client.maxmudov8883.workers.dev}"
-          check() { # path, expected status
+          site="${PUBLIC_SITE_URL:-https://auralis-client.pages.dev}"
+          check() {
             for attempt in 1 2 3 4 5 6; do
               code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$site$1" || true)
               [ "$code" = "$2" ] && { echo "ok   $1 -> $code"; return 0; }
@@ -98,5 +85,3 @@ jobs:
           check "/" 200
           check "/library" 200
           check "/playlist/anything-at-all" 200
-          check "/sw.js" 200
-          check "/manifest.webmanifest" 200

@@ -11,6 +11,7 @@
 import type { Artwork, Track } from './types';
 
 const isForeign = (value: unknown): boolean => typeof value === 'string' && /^(?:https?:)?\/\//i.test(value);
+const IMGBB_HOSTS = new Set(['i.ibb.co', 'ibb.co']);
 
 /** A path or data address we may render, or null. */
 export function ownImage(value: string | null | undefined): string | null {
@@ -18,8 +19,9 @@ export function ownImage(value: string | null | undefined): string | null {
   if (isForeign(value)) {
     try {
       const url = new URL(value, typeof location === 'undefined' ? undefined : location.href);
+      if (url.protocol === 'https:' && IMGBB_HOSTS.has(url.hostname.toLowerCase())) return url.href;
       const allowed = [__API_BASE__, typeof location === 'undefined' ? '' : location.origin].filter(Boolean);
-      if (!allowed.some((base) => new URL(base).origin === url.origin) || !/^\/api\/v1\/(art|avatar|profile\/photo)\//.test(url.pathname)) return null;
+      if (!allowed.some((base) => new URL(base).origin === url.origin) || !/^\/api\/v1\/(art|avatar|profile\/photo|dm\/media)\//.test(url.pathname)) return null;
       return url.href;
     } catch { return null; }
   }

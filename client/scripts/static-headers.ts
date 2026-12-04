@@ -5,8 +5,7 @@
  * It deliberately does NOT write `_redirects`. The usual single-page rule
  * (`/* /index.html 200`, or one per route) is reported by Cloudflare's asset layer as
  * an "infinite loop" and ignored, with a warning on every deploy. Deep links and
- * refreshes are served by `assets.not_found_handling = "single-page-application"` in
- * wrangler.jsonc instead, which Cloudflare Pages also does by default.
+ * refreshes are served by Cloudflare Pages' default single-page application handling.
  *
  * The Content-Security-Policy has to name the one inline script the page needs
  * (the theme bootstrap that runs before first paint). Hashing it here, from the
@@ -36,12 +35,11 @@ export function contentSecurityPolicy(scriptHashes: string[], apiOrigin: string,
     // React sets styles through the CSSOM, which CSP allows; the inline <style>
     // is the first-paint splash.
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob:${api}`,
+    `img-src 'self' data: blob: https://i.ibb.co https://ibb.co${api}`,
     `media-src 'self' blob:${api}`,
     `connect-src 'self'${api}`,
     "font-src 'self'",
     "manifest-src 'self'",
-    "worker-src 'self'",
     ...(turnstile ? [`frame-src ${TURNSTILE_ORIGIN}`] : []),
     "object-src 'none'",
     "base-uri 'self'",
@@ -64,17 +62,9 @@ export function headersFile(csp: string): string {
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# The shell, the service worker and the manifest must be revalidated every time,
-# or a deploy would not reach installed copies of the app.
+# The shell must be revalidated every time, or a deploy would not reach browsers.
 /index.html
   Cache-Control: no-cache
-/sw.js
-  Cache-Control: no-cache
-/registerSW.js
-  Cache-Control: no-cache
-/manifest.webmanifest
-  Cache-Control: no-cache
-  Content-Type: application/manifest+json
 
 /icons/*
   Cache-Control: public, max-age=604800

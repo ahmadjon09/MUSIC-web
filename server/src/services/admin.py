@@ -12,8 +12,8 @@ from ..core.logging import metrics
 
 
 class AdminService:
-    def __init__(self, db, accounts=None, mirror=None):
-        self.db, self.accounts, self.mirror = db, accounts, mirror
+    def __init__(self, db, accounts=None):
+        self.db, self.accounts = db, accounts
 
     async def users(self, query="", offset=0, limit=30):
         query = query.strip()[:100]
@@ -73,9 +73,6 @@ class AdminService:
         await self.db.write(tx)
         if self.accounts:
             self.accounts._memo.clear()
-        if self.mirror:
-            self.mirror.queue("documents", target_id)
-            self.mirror.queue("tokens", target_id)
         return {"ok": True}
 
     async def bootstrap(self, email):
@@ -108,18 +105,11 @@ class AdminService:
                 "INSERT INTO admin_audit(actor_id,target_id,action,reason,at) VALUES ('bootstrap',?,'promote','Initial administrator setup',?)",
                 (user["id"], now),
             )
-            c.execute(
-                "INSERT INTO mirror_outbox(kind,key,created_at) VALUES ('documents',?,?) "
-                "ON CONFLICT(kind,key) DO UPDATE SET created_at=excluded.created_at",
-                (user["id"], now),
-            )
             return user["id"]
 
-        user_id = await self.db.write(tx)
+        await self.db.write(tx)
         if self.accounts:
             self.accounts._memo.clear()
-        if self.mirror:
-            self.mirror.queue("documents", user_id)
         return {"ok": True}
 
     async def audit(self):
@@ -162,7 +152,14 @@ class Sampler:
         disk = shutil.disk_usage(root)
         values = (stamp, cpu_percent, rss, round(disk.used / disk.total * 100, 2), request_rate, error_rate, timings.get("avg_ms"))
         def tx(c):
-            c.execute("INSERT OR REPLACE INTO admin_sample VALUES (?,?,?,?,?,?,?)", values)
+            c.execute(
+                "INSERT INTO admin_sample(at,cpu_percent,rss_mb,disk_used_percent,requests_per_second,errors_per_second,latency_ms) "
+                "VALUES (?,?,?,?,?,?,?) "
+                "ON CONFLICT(at) DO UPDATE SET cpu_percent=excluded.cpu_percent, rss_mb=excluded.rss_mb, "
+                "disk_used_percent=excluded.disk_used_percent, requests_per_second=excluded.requests_per_second, "
+                "errors_per_second=excluded.errors_per_second, latency_ms=excluded.latency_ms",
+                values,
+            )
             c.execute("DELETE FROM admin_sample WHERE at<?", (stamp - 86400,))
         await self.services.db.write(tx)
 

@@ -289,19 +289,30 @@ class AudioCache:
                     entry.total_bytes = declared  # exact Content-Range while it downloads
                 fd = os.open(entry.part_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 written = 0
+                head_buf = bytearray()
+                validated = False
                 async for chunk in response.aiter_bytes(CHUNK):
                     if not chunk:
                         continue
-                    if written == 0 and not looks_like_mp3(chunk):
-                        raise UpstreamError("The audio source did not return an MP3.")
+                    if not validated:
+                        head_buf.extend(chunk[: 8192 - len(head_buf)])
+                        if looks_like_mp3(bytes(head_buf)):
+                            validated = True
+                        elif len(head_buf) >= 2048:
+                            raise UpstreamError("The audio source did not return an MP3.")
                     os.write(fd, chunk)
                     written += len(chunk)
                     if written > MAX_DIRECT_BYTES:
                         raise UpstreamError("That file is too large to play.")
                     if not first.done() and written >= DIRECT_FIRST_BYTES:
+                        if not validated and not looks_like_mp3(bytes(head_buf)):
+                            raise UpstreamError("The audio source did not return an MP3.")
+                        validated = True
                         first.set_result(None)
             os.close(fd)
             fd = None
+            if not validated and not looks_like_mp3(bytes(head_buf)):
+                raise UpstreamError("The audio source did not return an MP3.")
             if written < 2048 or (declared and written < declared):
                 raise UpstreamError("The audio download ended early.")
             if not first.done():

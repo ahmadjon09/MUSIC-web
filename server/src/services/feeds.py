@@ -15,8 +15,7 @@ log = logging.getLogger("auralis.feeds")
 
 
 class FeedWorker:
-    def __init__(self, db: Database, recommender: Recommender, mirror=None):
-        self.mirror = mirror
+    def __init__(self, db: Database, recommender: Recommender):
         self.db = db
         self.recommender = recommender
         self.pending: dict[str, asyncio.Task] = {}
@@ -60,8 +59,6 @@ class FeedWorker:
                 "ON CONFLICT(user_id) DO UPDATE SET items=excluded.items,generated_at=excluded.generated_at",
                 (user_id, json.dumps(items), now),
             ))
-        if items and self.mirror is not None:
-            self.mirror.queue("documents", user_id)
         return {"items": items, "next_cursor": None, "generated_at": now}
 
     async def run(self) -> None:

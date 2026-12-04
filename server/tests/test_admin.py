@@ -153,7 +153,7 @@ async def test_operator_command_promotes_only_an_existing_account(tmp_path, monk
     from src.core.config import Settings
     from src.core.db import Database
     from src.services.accounts import AccountService
-    cfg = Settings(session_secret='test', db_path=str(tmp_path / 'operator.db'))
+    cfg = Settings(session_secret='test', environment='test', db_path=str(tmp_path / 'operator.db'))
     db = Database(cfg.database_path)
     accounts = AccountService(db, cfg)
     user, _, _ = await accounts.register('trusted@example.com', 'correct horse battery')
@@ -162,5 +162,4 @@ async def test_operator_command_promotes_only_an_existing_account(tmp_path, monk
     manage_admin.main()
     assert (await accounts.fresh(user.id)).role == 'admin'
     assert db.read_sync(lambda c: c.execute('SELECT COUNT(*) FROM admin_audit').fetchone()[0]) == 1
-    assert db.read_sync(lambda c: c.execute("SELECT COUNT(*) FROM mirror_outbox WHERE kind='documents'").fetchone()[0]) == 1
     db.close()

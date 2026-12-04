@@ -122,7 +122,16 @@ export function onAuthInvalid(handler: (() => void) | null): void {
  * the same for every listener, and keeping the header off those calls is what lets
  * the edge cache keep serving them to signed-in listeners too.
  */
-const ACCOUNT_PATHS = ['/api/v1/admin/', '/api/v1/auth/', '/api/v1/me', '/api/v1/recommendations'];
+const ACCOUNT_PATHS = [
+  '/api/v1/admin/',
+  '/api/v1/auth/',
+  '/api/v1/me',
+  '/api/v1/media/',
+  '/api/v1/dm/',
+  '/api/v1/users/',
+  '/api/v1/artists/',
+  '/api/v1/recommendations',
+];
 
 export function carriesAccountToken(path: string): boolean {
   return ACCOUNT_PATHS.some((prefix) => path.startsWith(prefix));
@@ -582,6 +591,12 @@ export const api = {
   },
   /** Remove the uploaded photo; the generated avatar comes back. */
   deletePhoto: () => apiDelete<AccountUser>('/api/v1/me/photo'),
+  /** Upload a playlist cover or image, returning its hosted URL. */
+  uploadMediaImage: (file: Blob) => {
+    const form = new FormData();
+    form.append('file', file, file instanceof File ? file.name : 'cover.jpg');
+    return apiUpload<{ url: string }>('/api/v1/media/image', form);
+  },
   /** Erase the account and everything stored with it. The password is asked for again. */
   deleteAccount: (password: string) => apiPost<{ ok: boolean }>('/api/v1/me/delete', { password }),
   /** Listening history, playback time, likes and searches, up to 100 per call. */

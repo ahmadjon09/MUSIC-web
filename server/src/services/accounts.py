@@ -33,13 +33,12 @@ import logging
 import os
 import re
 import secrets
-import sqlite3
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ..core.config import Settings, get_settings
-from ..core.db import Database
+from ..core.db import INTEGRITY_ERRORS, Database
 from ..core.errors import (
     AccountLocked,
     AuthInvalid,
@@ -49,6 +48,7 @@ from ..core.errors import (
 )
 from .avatar import valid_seed
 from .catalog.ids import validate_track_id
+from .imgbb import ImgBBService, is_imgbb_url
 from .profile_photo import PhotoRejected, PhotoStore, parse_crop, photo_url, render
 
 log = logging.getLogger("auralis.accounts")
@@ -62,7 +62,8 @@ _WEAK = frozenset(
 
 #: An account row plus the version of its uploaded photo, when it has one.
 USER_SELECT = (
-    "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at, a.role, a.banned "
+    "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at, "
+    "p.imgbb_url AS photo_imgbb_url, a.role, a.banned "
     "FROM users u LEFT JOIN profile_photo p ON p.user_id = u.id LEFT JOIN account_access a ON a.user_id=u.id "
 )
 
@@ -85,26 +86,32 @@ class User:
     #: The uploaded photo's version, or ``None`` while the generated avatar is shown.
     photo: str | None = None
     photo_at: int = 0
+    photo_imgbb_url: str | None = None
     role: str = "user"
     banned: bool = False
 
     @property
     def avatar_url(self) -> str:
         """The photo when there is one, else the generated vector avatar."""
+        if self.photo_imgbb_url and is_imgbb_url(self.photo_imgbb_url):
+            return self.photo_imgbb_url
         return self.photo_url("md") or f"/api/v1/avatar/{self.avatar_seed}.svg"
 
     def photo_url(self, size: str = "md") -> str | None:
+        if self.photo_imgbb_url and is_imgbb_url(self.photo_imgbb_url):
+            return self.photo_imgbb_url
         return photo_url(self.id, self.photo, size)
 
     def public(self) -> dict[str, Any]:
+        has_photo = bool(self.photo or self.photo_imgbb_url)
         return {
             "id": self.id,
             "role": self.role,
             "email": self.email,
             "display_name": self.display_name,
             "avatar_url": self.avatar_url,
-            "has_photo": bool(self.photo),
-            "avatar_style": "photo" if self.photo else "generated",
+            "has_photo": has_photo,
+            "avatar_style": "photo" if has_photo else "generated",
             "created_at": self.created_at,
         }
 
@@ -266,14 +273,13 @@ class AccountService:
         settings: Settings | None = None,
         *,
         clock: Callable[[], float] = time.time,
+        imgbb: ImgBBService | None = None,
     ) -> None:
         self.db = db
         self.settings = settings or get_settings()
         self._clock = clock
         self.photos = PhotoStore.from_settings(self.settings)
-        #: The durable copy of accounts and their library (off unless configured). Set by
-        #: the app factory; every write here reports what changed so it can be sent.
-        self.mirror: Any = None
+        self.imgbb = imgbb
         self._failures: dict[str, list[float]] = {}
         self._memo: dict[str, tuple[User, int, float]] = {}  # digest -> (user, expires, cached_at)
 
@@ -297,7 +303,7 @@ class AccountService:
 
     # ------------------------------------------------------------------ tokens
     def _issue_token(
-        self, conn: sqlite3.Connection, user_id: str, now: int, label: str, device: str = ""
+        self, conn: Any, user_id: str, now: int, label: str, device: str = ""
     ) -> tuple[str, int]:
         token = secrets.token_urlsafe(32)
         expires = now + self.settings.auth_token_ttl_days * 86400
@@ -329,7 +335,7 @@ class AccountService:
         return token, expires
 
     @staticmethod
-    def _user(row: sqlite3.Row) -> User:
+    def _user(row: Any) -> User:
         keys = row.keys()
         return User(
             role=(row["role"] or "user") if "role" in keys else "user",
@@ -338,6 +344,7 @@ class AccountService:
             avatar_seed=row["avatar_seed"], created_at=int(row["created_at"]),
             photo=(row["photo_digest"] if "photo_digest" in keys else None),
             photo_at=int(row["photo_at"] or 0) if "photo_at" in keys else 0,
+            photo_imgbb_url=(row["photo_imgbb_url"] or None) if "photo_imgbb_url" in keys else None,
         )
 
     # ------------------------------------------------------------------ credentials
@@ -358,25 +365,20 @@ class AccountService:
             avatar_seed=make_avatar_seed(user_id, email), created_at=now,
         )
 
-        def tx(conn: sqlite3.Connection) -> tuple[str, int]:
+        def tx(conn: Any) -> tuple[str, int]:
             try:
                 conn.execute(
                     "INSERT INTO users(id, email, display_name, password_hash, avatar_seed, created_at, last_login_at) "
                     "VALUES (?,?,?,?,?,?,?)",
                     (user.id, user.email, user.display_name, stored, user.avatar_seed, now, now),
                 )
-            except sqlite3.IntegrityError as exc:
+            except INTEGRITY_ERRORS as exc:
                 raise EmailTaken("An account with this email already exists. Sign in instead.") from exc
             if terms_accepted:
                 conn.execute("INSERT INTO account_consent(user_id, version, accepted_at) VALUES (?,?,?)", (user.id, "2026-11", now))
             return self._issue_token(conn, user.id, now, label, device)
 
         token, expires = await self.db.write(tx)
-        # The account and its first sign-in travel together: a restored Space has to keep
-        # the browser that registered signed in.
-        self._mirrored(("user", user.id), ("tokens", user.id))
-        if terms_accepted:
-            self._mirrored(("documents", user.id))
         return user, token, expires
 
     async def login(
@@ -404,12 +406,11 @@ class AccountService:
         now = int(self._clock())
         user = self._user(row)
 
-        def tx(conn: sqlite3.Connection) -> tuple[str, int]:
+        def tx(conn: Any) -> tuple[str, int]:
             conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, user.id))
             return self._issue_token(conn, user.id, now, label, device)
 
         token, expires = await self.db.write(tx)
-        self._mirrored(("user", user.id), ("tokens", user.id))
         return user, token, expires
 
     async def update_profile(
@@ -428,7 +429,7 @@ class AccountService:
         if not updates:
             raise InvalidRequest("Choose a display name or avatar to update.")
 
-        def tx(conn: sqlite3.Connection) -> User | None:
+        def tx(conn: Any) -> User | None:
             columns = ", ".join(f"{col} = ?" for col in updates)
             cur = conn.execute(
                 f"UPDATE users SET {columns} WHERE id = ?",
@@ -445,7 +446,6 @@ class AccountService:
         for digest, (cached_user, expires, cached_at) in list(self._memo.items()):
             if cached_user.id == user_id:
                 self._memo[digest] = (updated, expires, cached_at)
-        self._mirrored(("user", user_id))
         return updated
 
     async def delete_account(self, user_id: str, password: str) -> bool:
@@ -470,16 +470,10 @@ class AccountService:
             raise InvalidCredentials("That password does not match.")
         self._failures.pop(email, None)
 
-        def tx(conn: sqlite3.Connection) -> None:
+        def tx(conn: Any) -> None:
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
-            conn.execute(
-                "INSERT INTO mirror_deleted_user(user_id, at) VALUES (?,?) "
-                "ON CONFLICT(user_id) DO UPDATE SET at = excluded.at",
-                (user_id, int(self._clock())),
-            )
 
         await self.db.write(tx)
-        self._mirrored(("delete", user_id))
         await asyncio.to_thread(self.photos.delete, user_id)
         # Authentications remembered in memory must not outlive the account.
         self._memo = {digest: memo for digest, memo in self._memo.items() if memo[0].id != user_id}
@@ -493,7 +487,8 @@ class AccountService:
         now = self._clock()
         row = await self.db.read(
             lambda c: c.execute(
-                "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at, a.role, a.banned, "
+                "SELECT u.*, p.digest AS photo_digest, p.uploaded_at AS photo_at, "
+                "p.imgbb_url AS photo_imgbb_url, a.role, a.banned, "
                 "t.expires_at AS t_expires, t.last_used_at AS t_used "
                 "FROM auth_tokens t JOIN users u ON u.id = t.user_id "
                 "LEFT JOIN profile_photo p ON p.user_id = u.id LEFT JOIN account_access a ON a.user_id=u.id WHERE t.token_hash = ?",
@@ -524,9 +519,9 @@ class AccountService:
                         crop_y: object = None, crop_side: object = None) -> User:
         """Store a new profile photo for an account and return the account as it is now.
 
-        The image is decoded, cropped and re-encoded off the event loop. Every failure is
-        an ``InvalidRequest`` with a sentence worth showing: too big, not an image, too
-        small, unreadable.
+        The image is decoded, cropped and re-encoded off the event loop, then uploaded to
+        imgbb.com. In ``test`` environments without an ``IMGBB_API_KEY``, falls back to
+        local ``PhotoStore`` so offline unit tests can exercise cropping and serving.
         """
         store = self.photos
         try:
@@ -536,32 +531,50 @@ class AccountService:
         except PhotoRejected as exc:
             raise InvalidRequest(exc.message, detail={"field": "photo"}) from exc
 
-        def tx(conn: sqlite3.Connection) -> None:
+        imgbb_url = ""
+        delete_url = ""
+        if self.imgbb is not None and self.imgbb.enabled:
+            uploaded = await self.imgbb.upload(rendered["lg"], name=f"avatar-{user_id}-{digest[:12]}")
+            if uploaded is None:
+                raise InvalidRequest(
+                    "That photo could not be uploaded right now. Try again in a moment.",
+                    detail={"field": "photo"},
+                )
+            imgbb_url = uploaded.url
+            delete_url = uploaded.delete_url
+        elif self.settings.environment != "test":
+            raise InvalidRequest(
+                "Image hosting is not configured on the server (IMGBB_API_KEY missing).",
+                detail={"field": "photo"},
+            )
+        else:
+            try:
+                await asyncio.to_thread(store.save, user_id, rendered, digest)
+            except OSError as exc:
+                log.warning("profile photo could not be written", extra={"extra_fields": {"user": user_id}})
+                raise InvalidRequest("That photo could not be saved. Try again in a moment.") from exc
+
+        def tx(conn: Any) -> None:
             conn.execute(
-                "INSERT INTO profile_photo(user_id, digest, uploaded_at) VALUES (?,?,?) "
-                "ON CONFLICT(user_id) DO UPDATE SET digest = excluded.digest, uploaded_at = excluded.uploaded_at",
-                (user_id, digest, int(self._clock())),
+                "INSERT INTO profile_photo(user_id, digest, uploaded_at, imgbb_url, delete_url) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET digest = excluded.digest, uploaded_at = excluded.uploaded_at, "
+                "imgbb_url = excluded.imgbb_url, delete_url = excluded.delete_url",
+                (user_id, digest, int(self._clock()), imgbb_url, delete_url),
             )
 
-        try:
-            await asyncio.to_thread(store.save, user_id, rendered, digest)
-        except OSError as exc:
-            log.warning("profile photo could not be written", extra={"extra_fields": {"user": user_id}})
-            raise InvalidRequest("That photo could not be saved. Try again in a moment.") from exc
         await self.db.write(tx)
         user = await self.fresh(user_id)
         if user is None:  # pragma: no cover - the account was deleted mid-upload
             await asyncio.to_thread(store.delete, user_id)
             raise AuthInvalid("Sign in again to continue.")
         self._replace_memo(user)
-        self._mirrored(("photo", user_id), ("user", user_id))
-        log.info("profile photo updated", extra={"extra_fields": {"user": user_id}})
+        log.info("profile photo updated", extra={"extra_fields": {"user": user_id, "imgbb": bool(imgbb_url)}})
         return user
 
     async def clear_photo(self, user_id: str) -> User:
         """Go back to the generated vector avatar and remove the stored files."""
 
-        def tx(conn: sqlite3.Connection) -> None:
+        def tx(conn: Any) -> None:
             conn.execute("DELETE FROM profile_photo WHERE user_id = ?", (user_id,))
 
         await self.db.write(tx)
@@ -570,18 +583,8 @@ class AccountService:
         if user is None:  # pragma: no cover
             raise AuthInvalid("Sign in again to continue.")
         self._replace_memo(user)
-        self._mirrored(("photo", user_id))
         log.info("profile photo removed", extra={"extra_fields": {"user": user_id}})
         return user
-
-    def _mirrored(self, *jobs: tuple[str, str]) -> None:
-        """Queue what a write changed. Never raises: the local database already has it."""
-        if self.mirror is None:
-            return
-        try:
-            self.mirror.queue_many(jobs)
-        except Exception:  # noqa: BLE001 - a queue failure must not fail the write
-            log.warning("could not queue a change for the durable copy")
 
     def _replace_memo(self, user: User) -> None:
         for digest, (cached, expires, cached_at) in list(self._memo.items()):
@@ -596,14 +599,8 @@ class AccountService:
 
     async def logout(self, token: str) -> None:
         digest = token_digest(token)
-        memo = self._memo.pop(digest, None)
-        row = await self.db.read(
-            lambda c: c.execute("SELECT user_id FROM auth_tokens WHERE token_hash = ?", (digest,)).fetchone()
-        )
+        self._memo.pop(digest, None)
         await self.db.write(lambda c: c.execute("DELETE FROM auth_tokens WHERE token_hash = ?", (digest,)))
-        owner = (memo[0].id if memo else None) or (row["user_id"] if row is not None else None)
-        if owner:
-            self._mirrored(("tokens", owner))
 
     # ------------------------------------------------------------------ events
     async def record_events(self, user_id: str, events: list[dict[str, Any]]) -> dict[str, int]:
@@ -641,28 +638,7 @@ class AccountService:
                 raise
             ops.append(op)
         if ops:
-            def apply(conn: sqlite3.Connection) -> set[str]:
-                self._apply(conn, ops)
-                # Remember every track liked here, so a later removal can be told apart
-                # from a track this device never had (see services/mirror.py).
-                for name, args in ops:
-                    if name == "like":
-                        conn.execute(
-                            "INSERT OR IGNORE INTO mirror_like_seen(user_id, track_id) VALUES (?,?)", args[:2]
-                        )
-                return {args[0] for name, args in ops if name in ("play", "like", "unlike", "search", "search_seen")}
-
-            touched = await self.db.write(apply)
-            kinds = {name for name, _args in ops}
-            jobs: list[tuple[str, str]] = []
-            for user_id_touched in touched:
-                if kinds & {"play"}:
-                    jobs.append(("plays", user_id_touched))
-                if kinds & {"like", "unlike"}:
-                    jobs.append(("likes", user_id_touched))
-                if kinds & {"search", "search_seen"}:
-                    jobs.append(("searches", user_id_touched))
-            self._mirrored(*jobs)
+            await self.db.write(lambda conn: self._apply(conn, ops))
         return counts
 
     @staticmethod
@@ -686,26 +662,29 @@ class AccountService:
         return ("like" if liked else "unlike", (user_id, track_id, stamp))
 
     @staticmethod
-    def _apply(conn: sqlite3.Connection, ops: list[tuple[str, tuple[Any, ...]]]) -> None:
+    def _apply(conn: Any, ops: list[tuple[str, tuple[Any, ...]]]) -> None:
         for name, args in ops:
             if name == "play":
                 conn.execute(
                     "INSERT INTO plays(user_id, client_id, track_id, started_at, listened_ms, duration_ms, completed, context) "
                     "VALUES (?,?,?,?,?,?,?,?) "
                     "ON CONFLICT(user_id, client_id) DO UPDATE SET "
-                    "listened_ms = MAX(listened_ms, excluded.listened_ms), "
-                    "duration_ms = MAX(duration_ms, excluded.duration_ms), "
-                    "completed = MAX(completed, excluded.completed)",
+                    "listened_ms = CASE WHEN excluded.listened_ms > plays.listened_ms THEN excluded.listened_ms ELSE plays.listened_ms END, "
+                    "duration_ms = CASE WHEN excluded.duration_ms > plays.duration_ms THEN excluded.duration_ms ELSE plays.duration_ms END, "
+                    "completed = CASE WHEN excluded.completed > plays.completed THEN excluded.completed ELSE plays.completed END",
                     args,
                 )
             elif name == "like":
-                conn.execute("INSERT OR IGNORE INTO likes(user_id, track_id, created_at) VALUES (?,?,?)", args)
+                conn.execute(
+                    "INSERT INTO likes(user_id, track_id, created_at) VALUES (?,?,?) ON CONFLICT(user_id, track_id) DO NOTHING",
+                    args,
+                )
             elif name == "unlike":
                 conn.execute("DELETE FROM likes WHERE user_id = ? AND track_id = ?", args[:2])
             elif name == "search":
                 conn.execute(
                     "INSERT INTO search_terms(user_id, term, count, last_at) VALUES (?,?,1,?) "
-                    "ON CONFLICT(user_id, term) DO UPDATE SET count = count + 1, last_at = excluded.last_at",
+                    "ON CONFLICT(user_id, term) DO UPDATE SET count = search_terms.count + 1, last_at = excluded.last_at",
                     args,
                 )
             elif name == "search_seen":
@@ -750,11 +729,10 @@ class AccountService:
                 seen.append(("search_seen", (user_id, normal, int(now))))
         if seen:
             await self.db.write(lambda c: self._apply(c, seen))
-            self._mirrored(("searches", user_id))
         return await self.library(user_id)
 
     async def library(self, user_id: str, history_limit: int = 200) -> dict[str, Any]:
-        def read(conn: sqlite3.Connection) -> dict[str, Any]:
+        def read(conn: Any) -> dict[str, Any]:
             likes = conn.execute(
                 "SELECT track_id, created_at FROM likes WHERE user_id = ? ORDER BY created_at DESC LIMIT 2000", (user_id,)
             ).fetchall()
@@ -792,7 +770,7 @@ class AccountService:
         """
         now = self._clock()
 
-        def read(conn: sqlite3.Connection) -> tuple[list[sqlite3.Row], list[sqlite3.Row], list[sqlite3.Row]]:
+        def read(conn: Any) -> tuple[list[Any], list[Any], list[Any]]:
             plays = conn.execute(
                 "SELECT p.track_id, p.started_at, p.listened_ms, p.duration_ms, p.completed, "
                 "t.artist_id, t.artist, t.genre FROM plays p LEFT JOIN tracks t ON t.id = p.track_id "
@@ -854,7 +832,7 @@ class AccountService:
         now = int(self._clock())
         cutoff_plays = now - 365 * 86400
 
-        def tx(conn: sqlite3.Connection) -> dict[str, int]:
+        def tx(conn: Any) -> dict[str, int]:
             tokens = conn.execute("DELETE FROM auth_tokens WHERE expires_at < ?", (now,)).rowcount
             plays = conn.execute("DELETE FROM plays WHERE started_at < ?", (cutoff_plays,)).rowcount
             return {"tokens": tokens, "plays": plays}

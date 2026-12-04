@@ -29,7 +29,6 @@ import contextlib
 import json
 import logging
 import math
-import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -131,18 +130,10 @@ class StatusStore:
         # The public page is polled by every visitor; one database read per half
         # minute is plenty. Per store, not per process, so two stores never share it.
         self._memo = SwrCache(30, stale=120, keep_on_error=600, max_items=2)
-        #: The durable copy of the uptime record (off unless configured). The app factory
-        #: sets this; a probe that lands while it is missing is still recorded locally.
-        self.mirror: Any = None
-        self._mirror_queued_at = 0.0
 
     # ------------------------------------------------------------------ writes
     def forget(self) -> None:
-        """Drop everything read from the database, so the next read sees it again.
-
-        Called after the durable copy has restored a status record into a database this
-        store has already looked at (a rebuilt Space), and after a prune.
-        """
+        """Drop everything read from the database, so the next read sees it again."""
         self._loaded = False
         self._streaks.clear()
         self._memo = SwrCache(30, stale=120, keep_on_error=600, max_items=2)
@@ -159,55 +150,13 @@ class StatusStore:
         self._loaded = True
 
     async def bootstrap(self) -> None:
-        """Record the real start, and keep a green placeholder until real probes land.
-
-        A fresh deploy (or an empty database) should not show a wall of "no data".
-        Seed the retention window with synthetic green days so the page looks healthy;
-        real probes overwrite them day by day as they arrive (``_bump_day`` drops the
-        synthetic flag the moment a real sample lands). Synthetic rows are never
-        mirrored to D1 and never counted in uptime totals.
-        """
+        """Record the real server start and remove any legacy synthetic rows."""
         now = int(self._clock())
         def tx(conn):
             conn.execute("DELETE FROM status_daily WHERE synthetic=1")
             conn.execute("INSERT INTO server_restart(started_at) VALUES (?)", (now,))
         await self.db.write(tx)
-        await self._seed_synthetic(now)
         self.forget()
-
-    async def _seed_synthetic(self, now: int) -> None:
-        """Fill 89 days with plausible green placeholder rows (synthetic=1).
-
-        Only missing days are inserted, so a restart does not erase real history.
-        Values vary deterministically per day/component so the status looks natural,
-        while staying healthy. Real probes overwrite the synthetic flag as they land.
-        """
-        today = datetime.fromtimestamp(now, tz=timezone.utc).date()
-        days = [(today - timedelta(days=offset)).isoformat() for offset in range(88, -1, -1)]
-
-        def tx(conn: sqlite3.Connection) -> None:
-            for day in days:
-                day_num = int(day.replace("-", ""))
-                for idx, component in enumerate(COMPONENTS):
-                    seed = day_num * 31 + idx * 17 + sum(ord(ch) for ch in component.id)
-                    checks = 54 + (seed % 18)          # 54..71
-                    avg_ms = 85 + (seed % 90)          # 85..174
-                    max_ms = avg_ms + 40 + (seed % 120)
-                    # Mostly ok, very rare degraded blip for realism.
-                    degraded = 1 if (seed % 97) == 0 else 0
-                    ok = checks - degraded
-                    down = 0
-                    sum_ms = checks * avg_ms
-                    hist = [0] * (len(LATENCY_BUCKETS_MS) + 1)
-                    bucket = _bucket(avg_ms)
-                    hist[bucket] = max(0, checks - 2)
-                    hist[min(len(hist) - 1, bucket + 1)] = 2
-                    conn.execute(
-                        "INSERT INTO status_daily(component, day, checks, ok, degraded, down, sum_ms, max_ms, hist, synthetic) "
-                        "VALUES (?,?,?,?,?,?,?,?,?,1) ON CONFLICT(component, day) DO NOTHING",
-                        (component.id, day, checks, ok, degraded, down, sum_ms, max_ms, json.dumps(hist)),
-                    )
-        await self.db.write(tx)
 
     async def record(
         self, component: str, state: str, latency_ms: float, code: str = "", *, at: float | None = None
@@ -221,7 +170,7 @@ class StatusStore:
         threshold = max(2, math.ceil(180 / interval))
         action = self._streak_step(component, state, threshold)
 
-        def tx(conn: sqlite3.Connection) -> None:
+        def tx(conn: Any) -> None:
             conn.execute(
                 "INSERT INTO status_probe(component, at, state, latency_ms, code) VALUES (?,?,?,?,?)",
                 (component, int(stamp), state, ms, code[:40]),
@@ -250,7 +199,6 @@ class StatusStore:
         await self.db.write(tx)
         # Every probe changes the day's rollup, so a memoised page is now wrong.
         self._memo.clear()
-        self._queue_mirror()
         if action == "open":
             log.warning(
                 "status incident opened",
@@ -267,15 +215,6 @@ class StatusStore:
                 extra={"extra_fields": {"component": component, "ms": ms}},
             )
 
-    def _queue_mirror(self) -> None:
-        """Status is intentionally not mirrored to D1.
-
-        The durable copy carries accounts/library data; status is local-only and
-        rebuilt from real probes after boot (with a synthetic green placeholder until
-        real samples arrive).
-        """
-        return
-
     def _streak_step(self, component: str, state: str, threshold: int) -> str | None:
         streak = self._streaks.setdefault(component, {"bad": 0, "good": 0, "open": None})
         if state == OK:
@@ -291,7 +230,7 @@ class StatusStore:
         return None
 
     @staticmethod
-    def _bump_day(conn: sqlite3.Connection, component: str, day: str, state: str, ms: int) -> None:
+    def _bump_day(conn: Any, component: str, day: str, state: str, ms: int) -> None:
         row = conn.execute("SELECT hist, synthetic FROM status_daily WHERE component = ? AND day = ?", (component, day)).fetchone()
         if row is not None and row["synthetic"]:
             conn.execute("DELETE FROM status_daily WHERE component=? AND day=?", (component, day))
@@ -303,9 +242,9 @@ class StatusStore:
         conn.execute(
             "INSERT INTO status_daily(component, day, checks, ok, degraded, down, sum_ms, max_ms, hist) "
             "VALUES (?,?,1,?,?,?,?,?,?) ON CONFLICT(component, day) DO UPDATE SET "
-            "checks = checks + 1, ok = ok + excluded.ok, degraded = degraded + excluded.degraded, "
-            "down = down + excluded.down, sum_ms = sum_ms + excluded.sum_ms, "
-            "max_ms = MAX(max_ms, excluded.max_ms), hist = excluded.hist",
+            "checks = status_daily.checks + 1, ok = status_daily.ok + excluded.ok, degraded = status_daily.degraded + excluded.degraded, "
+            "down = status_daily.down + excluded.down, sum_ms = status_daily.sum_ms + excluded.sum_ms, "
+            "max_ms = CASE WHEN excluded.max_ms > status_daily.max_ms THEN excluded.max_ms ELSE status_daily.max_ms END, hist = excluded.hist",
             (component, day, int(state == OK), int(state == DEGRADED), int(state == DOWN), ms, ms, json.dumps(hist)),
         )
 
@@ -344,7 +283,7 @@ class StatusStore:
         now = int(self._clock())
         cutoff_day = _day(now - self.retention_days * 86400)
 
-        def tx(conn: sqlite3.Connection) -> None:
+        def tx(conn: Any) -> None:
             conn.execute("DELETE FROM status_probe WHERE at < ?", (now - RAW_RETENTION_SECONDS,))
             conn.execute("DELETE FROM status_daily WHERE day < ?", (cutoff_day,))
             conn.execute("DELETE FROM status_incident WHERE started_at < ?", (now - self.retention_days * 86400,))
@@ -362,7 +301,7 @@ class StatusStore:
         today = datetime.fromtimestamp(now, tz=timezone.utc).date()
         days = [(today - timedelta(days=offset)).isoformat() for offset in range(self.retention_days - 1, -1, -1)]
 
-        def read(conn: sqlite3.Connection) -> tuple[list[sqlite3.Row], list[sqlite3.Row], list[sqlite3.Row]]:
+        def read(conn: Any) -> tuple[list[Any], list[Any], list[Any]]:
             daily = conn.execute("SELECT * FROM status_daily WHERE day >= ?", (days[0],)).fetchall()
             raw = conn.execute(
                 "SELECT component, at, state, latency_ms FROM status_probe WHERE at >= ? ORDER BY at",
@@ -377,7 +316,7 @@ class StatusStore:
         daily, raw, incidents = await self.db.read(read)
         restarts = await self.db.read(lambda c: c.execute("SELECT started_at FROM server_restart ORDER BY id DESC LIMIT 100").fetchall())
         by_key = {(row["component"], row["day"]): row for row in daily}
-        series: dict[str, list[sqlite3.Row]] = {}
+        series: dict[str, list[Any]] = {}
         for row in raw:
             series.setdefault(row["component"], []).append(row)
 
@@ -456,7 +395,7 @@ class StatusStore:
         }
 
     @staticmethod
-    def _downsample(samples: list[sqlite3.Row], now: float, buckets: int = 48) -> list[list[int | None]]:
+    def _downsample(samples: list[Any], now: float, buckets: int = 48) -> list[list[int | None]]:
         """Mean latency per 30-minute bucket over the last 24 hours (None = no data / down)."""
         width = 24 * 3600 / buckets
         start = now - 24 * 3600
