@@ -129,9 +129,13 @@ describe('a whole session in a browser', () => {
       await clickText(page, 'main button', 'Create account');
       await waitModals(page, 1);
       await modalReady(page, 'Account');
+      await page.type(`${dialog('Account')} input[autocomplete=name]`, 'Anon');
       await page.type(`${dialog('Account')} input[type=email]`, `anon.${Date.now()}@example.com`);
       await page.type(`${dialog('Account')} input[autocomplete$="password"]`, 'correct horse battery staple');
-      await clickText(page, `${dialog('Account')} button`, 'Create account');
+      // Registration is two steps: the details, then the terms.
+      await clickText(page, `${dialog('Account')} button[type=submit]`, 'Continue');
+      await page.click(`${dialog('Account')} input[type=checkbox]`);
+      await clickText(page, `${dialog('Account')} button[type=submit]`, 'Create account');
       await waitToast(page, 'Welcome', 10000);
       await waitModals(page, 0);
       await stop('profile, signed in');

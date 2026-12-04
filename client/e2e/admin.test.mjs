@@ -37,7 +37,7 @@ it('the autoplay switch remains symmetric and the language picker is custom on p
       const before = await page.$eval(switchButton, (el) => el.getAttribute('aria-checked'));
       await page.click(switchButton);
       assert.notEqual(await page.$eval(switchButton, (el) => el.getAttribute('aria-checked')), before);
-      await page.click('button[aria-label="Choose language"]');
+      await page.click('[data-testid="language-picker"]');
       await page.waitForSelector('[role=dialog] [role=radio]');
       assert.equal(await page.$$eval('[role=dialog] [role=radio]', (els) => els.length), 3);
       await page.keyboard.press('Escape'); await waitModals(page, 0);

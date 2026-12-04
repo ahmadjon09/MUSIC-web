@@ -89,7 +89,9 @@ function png(width, height) {
 
 /** Each modal: where it lives, what the listener taps to open it, and what it is called. */
 const MODALS = [
-  { kind: 'language', name: 'language picker', label: 'Choose language', path: '/profile', trigger: 'button[aria-label="Choose language"]', open: (p) => click(p, 'button[aria-label="Choose language"]') },
+  // The picker's name begins with the language it shows (a WCAG 2.5.3 rule),
+  // so it is found by its test id rather than by a label that changes.
+  { kind: 'language', name: 'language picker', label: 'Choose language', path: '/profile', trigger: '[data-testid="language-picker"]', open: (p) => click(p, '[data-testid="language-picker"]') },
   { kind: 'player', name: 'full-screen player', label: 'Now playing', path: '/', play: true, trigger: '[data-testid="open-player"]', open: (p) => click(p, '[data-testid="open-player"]') },
   { kind: 'queue', name: 'queue', label: 'Play queue', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label="Queue"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label="Queue"]`) },
   { kind: 'lyrics', name: 'lyrics', label: 'Lyrics', path: '/', play: true, opener: 'player', trigger: `${dialog('Now playing')} button[aria-label="Lyrics"]`, open: (p) => click(p, `${dialog('Now playing')} button[aria-label="Lyrics"]`) },

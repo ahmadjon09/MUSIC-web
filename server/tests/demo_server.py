@@ -189,6 +189,12 @@ def _tokens(query: str) -> list[str]:
 
 
 class DemoPrimary(FakePrimary):
+    # The origin the stored audio addresses belong to. The catalogue only hands
+    # a track's own audio to the primary source when the address belongs to it,
+    # and every address here is on this origin: without it the demo would try to
+    # download from the network and every track would fail to play.
+    origin = "https://media.example.test"
+
     async def search(self, query: str, *, fresh: bool = False) -> list[Any]:
         self.searches.append(query)
         tokens = _tokens(query)
