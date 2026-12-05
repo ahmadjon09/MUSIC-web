@@ -66,11 +66,11 @@ function PageFallback() {
  * sheet are untouched by moving around.
  */
 export function Shell() {
-  const language = useLocale((s) => s.language);
-  return <ShellContent key={language} />;
+  return <ShellContent />;
 }
 
 function ShellContent() {
+  const language = useLocale((s) => s.language);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const playerOn = usePlayer((state) => state.queue.length > 0);
   const keyboard = useKeyboardOpen();
@@ -99,11 +99,11 @@ function ShellContent() {
   const sidebarPref = usePrefs((s) => s.sidebarOpen);
   const sidebarState = sidebarPref === null ? 'auto' : sidebarPref ? 'open' : 'closed';
   useEffect(() => {
-    document.documentElement.lang = useLocale.getState().language;
+    document.documentElement.lang = language;
     let accepted = guestAccepted();
     try { accepted ||= Boolean(sessionStorage.getItem(CONSENT_KEY)); } catch { /* Storage blocked. */ }
     if (!user && !accepted && !/^\/(terms|privacy|about|dmca)/.test(pathname) && !modalOpen) modals.open('consent');
-  }, [user, pathname, modalOpen, modals]);
+  }, [language, user, pathname, modalOpen, modals]);
 
   return (
     <ScrollerContext.Provider value={scroller}>
@@ -116,7 +116,7 @@ function ShellContent() {
           <main id="main" ref={setScroller} tabIndex={-1} className="scroller relative min-h-0 flex-1" style={{ paddingBottom: 'var(--pad-bottom)' }}>
             <ErrorBoundary resetKey={pathname}>
               <Suspense fallback={<PageFallback />}>
-                <div key={pathname} className="page-enter mx-auto w-full max-w-[1200px]">
+                <div key={language} className="page-enter mx-auto w-full max-w-[1200px]">
                   <Outlet />
                 </div>
               </Suspense>

@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
-import { handleSeoPage, handleStaticSeoPage } from '../functions/_seo';
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { deployment, SITE_ORIGIN, SPACE_ORIGIN } from '../scripts/deployment.mjs';
 import { fallbackSitemapXml } from '../scripts/sitemap';
 import { contentSecurityPolicy, headersFile, preconnectTag } from '../scripts/static-headers';
+import { buildStaticJsonLd, makeNextMetadata, staticOgImage } from '../src/next/seoMeta';
 
 describe('generated headers', () => {
   it('names the inline script by hash and nothing else may run inline', () => {
@@ -14,59 +15,45 @@ describe('generated headers', () => {
     expect(csp).toContain("frame-ancestors 'none'");
   });
 
-  it('allows imgbb hosts and only allows the API origin when configured', () => {
+  it('allows imgbb hosts and only allows the Cloudflare-proxied API origin when configured', () => {
     const localCsp = contentSecurityPolicy([], '');
     expect(localCsp).toContain("img-src 'self' data: blob: https://i.ibb.co https://ibb.co;");
     expect(localCsp).toContain("connect-src 'self'; ");
     expect(localCsp).not.toContain('worker-src');
-    expect(contentSecurityPolicy([], 'https://api.example.test')).toContain("connect-src 'self' https://api.example.test");
+    expect(contentSecurityPolicy([], 'https://base.vebox.uz')).toContain("connect-src 'self' https://base.vebox.uz");
+    expect(contentSecurityPolicy([], 'https://base.vebox.uz')).toContain("media-src 'self' blob: https://base.vebox.uz");
     expect(preconnectTag('')).toBe('');
-    expect(preconnectTag('https://api.example.test')).toContain('rel="preconnect"');
+    expect(preconnectTag('https://base.vebox.uz')).toContain('rel="preconnect"');
   });
 
-  it('lets the app use the microphone for song recognition and nothing else sensitive', () => {
+  it('lets the app use the microphone for song recognition and caches immutable Next.js chunks', () => {
     const file = headersFile(contentSecurityPolicy([], ''));
     expect(file).toContain('microphone=(self)');
     expect(file).toContain('camera=()');
-    expect(file).toContain('/assets/*\n  Cache-Control: public, max-age=31536000, immutable');
+    expect(file).toContain('/_next/static/*\n  Cache-Control: public, max-age=31536000, immutable');
     expect(file).not.toContain('/sw.js');
   });
 
-  it('does not ship a _redirects rule that Cloudflare rejects as an infinite loop', () => {
+  it('does not ship Cloudflare Workers/Pages Functions or an infinite-loop _redirects rule', () => {
     expect(() => readFileSync(new URL('../public/_redirects', import.meta.url))).toThrow();
-  });
-
-  it('renders a keyword-rich head for a page without a per-item API endpoint', async () => {
-    const baseHtml = '<!doctype html><html><head><title>Auralis</title><meta name="description" content="desc" /><meta name="keywords" content="old" /><meta name="robots" content="index,follow" /><meta property="og:title" content="Auralis" /><meta property="og:description" content="desc" /><meta property="og:type" content="website" /><meta property="og:image" content="https://auralis.vebox.uz/og-default.jpg" /><meta name="twitter:image" content="https://auralis.vebox.uz/og-default.jpg" /></head><body></body></html>';
-    const assetsFetch = vi.fn(async () => new Response(baseHtml, { status: 200, headers: { 'Content-Type': 'text/html' } }));
-    const res = await handleStaticSeoPage(
-      {
-        request: new Request('https://auralis.vebox.uz/genre/uzbek', { headers: { 'user-agent': 'TelegramBot' } }),
-        env: { ASSETS: { fetch: assetsFetch } },
-        params: {},
-        next: async () => new Response('spa'),
-      },
-      {
-        title: 'Uzbek music',
-        description: 'Discover Uzbek music.',
-        keywords: 'uzbek music, uzbek songs',
-        path: '/genre/uzbek',
-        image: 'https://auralis.vebox.uz/og/track/p1',
-      },
-    );
-    const html = await res.text();
-    expect(html).toContain('<title>Uzbek music · Auralis</title>');
-    expect(html).toContain('uzbek music, uzbek songs, Auralis, music streaming, listen online');
-    expect(html).toContain('rel="canonical" href="https://auralis.vebox.uz/genre/uzbek"');
-    expect(html).toContain('https://auralis.vebox.uz/og/track/p1');
+    expect(existsSync(new URL('../functions', import.meta.url))).toBe(false);
   });
 });
 
-describe('the build commands', () => {
+describe('zero-worker deployment & Next.js 16 static metadata', () => {
   const scripts = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> }).scripts;
 
-  it('`npm run build` builds the static SPA bundle without workers', () => {
-    expect(scripts.build).toBe('vite build');
+  it('targets https://base.vebox.uz in production instead of any raw cloud host', () => {
+    expect(SITE_ORIGIN).toBe('https://auralis.vebox.uz');
+    expect(SPACE_ORIGIN).toBe('https://base.vebox.uz');
+    const prod = deployment({}, true);
+    expect(prod.publicApi).toBe('https://base.vebox.uz');
+    expect(prod.site).toBe('https://auralis.vebox.uz');
+  });
+
+  it('`npm run build` exports the Next.js 16 static bundle without workers', () => {
+    expect(scripts.build).toContain('next build');
+    expect(scripts.build).toContain('postbuild-export.mjs');
     expect(scripts['build:cf']).toBe('npm run build');
     expect(scripts['check:cf']).toBeUndefined();
   });
@@ -84,77 +71,25 @@ describe('the build commands', () => {
     expect(file).toContain('/robots.txt');
   });
 
-  it('injects dynamic track OG and JSON-LD metadata for crawler previews and skips normal browsers', async () => {
-    const baseHtml =
-      '<!doctype html><html><head><title>Auralis</title><meta name="description" content="desc" /><meta property="og:title" content="Auralis" /><meta property="og:description" content="desc" /><meta property="og:type" content="website" /><meta property="og:image" content="https://auralis.vebox.uz/og-default.jpg" /><meta name="twitter:image" content="https://auralis.vebox.uz/og-default.jpg" /></head><body></body></html>';
-    const nextSpy = vi.fn(async () => new Response('spa', { status: 200 }));
-    const assetsFetch = vi.fn(async () => new Response(baseHtml, { status: 200, headers: { 'Content-Type': 'text/html' } }));
-
-    // Normal browser passes through without invoking metadata fetch
-    const humanRes = await handleSeoPage(
-      {
-        request: new Request('https://auralis.vebox.uz/track/p1234', { headers: { 'user-agent': 'Mozilla/5.0' } }),
-        env: { ASSETS: { fetch: assetsFetch } },
-        params: { id: 'p1234' },
-        next: nextSpy,
-      },
-      'track',
-    );
-    expect(await humanRes.text()).toBe('spa');
-    expect(nextSpy).toHaveBeenCalledOnce();
-
-    // TelegramBot receives full track OG image, title and MusicRecording schema
-    const origFetch = globalThis.fetch;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({ title: 'Lavanda', artist: 'Gulsanam Mamazoitova', duration_ms: 234000, genre: 'Uzbek Pop' }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
-      ),
-    );
-    try {
-      const botRes = await handleSeoPage(
-        {
-          request: new Request('https://auralis.vebox.uz/track/p1234', { headers: { 'user-agent': 'TelegramBot (like TwitterBot)' } }),
-          env: { ASSETS: { fetch: assetsFetch } },
-          params: { id: 'p1234' },
-          next: nextSpy,
-        },
-        'track',
-      );
-      const html = await botRes.text();
-      expect(html).toContain('<title>Lavanda — Gulsanam Mamazoitova · Auralis</title>');
-      expect(html).toContain('/api/v1/og.png?kind=track&amp;id=p1234&amp;v=3');
-      expect(html).toContain('"@type":"MusicRecording"');
-    } finally {
-      vi.stubGlobal('fetch', origFetch);
-    }
-  });
-
-  it('renders a keyword-rich head for a page without a per-item API endpoint', async () => {
-    const baseHtml = '<!doctype html><html><head><title>Auralis</title><meta name="description" content="desc" /><meta name="keywords" content="old" /><meta name="robots" content="index,follow" /><meta property="og:title" content="Auralis" /><meta property="og:description" content="desc" /><meta property="og:type" content="website" /><meta property="og:image" content="https://auralis.vebox.uz/og-default.jpg" /><meta name="twitter:image" content="https://auralis.vebox.uz/og-default.jpg" /></head><body></body></html>';
-    const assetsFetch = vi.fn(async () => new Response(baseHtml, { status: 200, headers: { 'Content-Type': 'text/html' } }));
-    const res = await handleStaticSeoPage(
-      {
-        request: new Request('https://auralis.vebox.uz/genre/uzbek', { headers: { 'user-agent': 'TelegramBot' } }),
-        env: { ASSETS: { fetch: assetsFetch } },
-        params: {},
-        next: async () => new Response('spa'),
-      },
-      {
-        title: 'Uzbek music',
-        description: 'Discover Uzbek music.',
-        keywords: 'uzbek music, uzbek songs',
-        path: '/genre/uzbek',
-        image: 'https://auralis.vebox.uz/og/track/p1',
-      },
-    );
-    const html = await res.text();
-    expect(html).toContain('<title>Uzbek music · Auralis</title>');
-    expect(html).toContain('uzbek music, uzbek songs, Auralis, music streaming, listen online');
-    expect(html).toContain('rel="canonical" href="https://auralis.vebox.uz/genre/uzbek"');
-    expect(html).toContain('https://auralis.vebox.uz/og/track/p1');
+  it('builds rich Next.js Metadata, branded OG image URLs and Schema.org JSON-LD graphs', () => {
+    const og = staticOgImage('genre', 'uzbek', { title: 'Uzbek Music', artist: 'Auralis' });
+    expect(og).toContain('/api/v1/og.png?kind=genre&id=uzbek');
+    const meta = makeNextMetadata({
+      title: 'Uzbek Music',
+      description: 'Discover Uzbek songs.',
+      path: '/genre/uzbek',
+      keywords: ['uzbek music', 'uzbek songs'],
+      image: og,
+    });
+    expect(meta.title).toBe('Uzbek Music · Auralis');
+    expect(meta.alternates?.canonical).toBe('https://auralis.vebox.uz/genre/uzbek');
+    const ld = buildStaticJsonLd({
+      title: 'Uzbek Music',
+      description: 'Discover Uzbek songs.',
+      path: '/genre/uzbek',
+    });
+    const graph = ld['@graph'] as Array<Record<string, unknown>>;
+    expect(graph.some((node) => node['@type'] === 'WebSite')).toBe(true);
+    expect(graph.some((node) => node['@type'] === 'WebApplication')).toBe(true);
   });
 });

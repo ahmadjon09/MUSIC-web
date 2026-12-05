@@ -6,12 +6,13 @@
  */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from './test.mjs';
 import { launch, newPage, VIEWPORTS } from './launch.mjs';
 import { fixtures, seed, settle, sleep, visit, waitModals } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
-const AXE = require.resolve('axe-core/axe.min.js');
+const AXE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 const data = await fixtures();
 let browser;
 before(async () => (browser = await launch(VIEWPORTS['390x844'])));
@@ -41,7 +42,8 @@ const ROUTES = [
 const MODALS = ['player', 'queue', 'lyrics', `track.${data.track.id}`, `add.${data.track.id}`, 'new-playlist', 'auth.register', 'auth.login', 'edit-profile', 'search', 'theme', 'speed', `share.${data.track.id}`, 'install', 'confirm.sign-out', `image.${data.track.id}`];
 
 async function audit(page, context) {
-  await page.addScriptTag({ path: AXE });
+  // DevTools evaluation installs the auditor without weakening the app's CSP.
+  await page.evaluate(AXE);
   const result = await page.evaluate(
     async (selector) => {
       // Gradients and images cannot be judged by a contrast engine; those are reported as "incomplete", not failed.

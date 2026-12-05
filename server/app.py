@@ -27,9 +27,9 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
 import anyio
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import ORJSONResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, ORJSONResponse, PlainTextResponse, Response
 
 from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_seo, routes_admin, routes_social, routes_dm
 from src.core.config import get_settings
@@ -38,6 +38,7 @@ from src.core.errors import register_error_handlers
 from src.core.logging import configure_logging, safe_reason
 from src.core.middleware import RequestContextMiddleware
 from src.core.security import OriginPolicy
+from src.core.tunnel import CloudflareTunnelKeeper
 from src.core.process_control import (
     normalize_advertised_port,
     pick_port,
@@ -52,7 +53,22 @@ settings = get_settings()
 configure_logging(json_output=settings.log_json)
 log = logging.getLogger("auralis.app")
 
-ROBOTS = "User-agent: *\nDisallow: /\n"
+ROBOTS = (
+    "User-agent: *\n"
+    "Allow: /api/v1/og.png\n"
+    "Allow: /api/v1/art/\n"
+    "Allow: /api/v1/seo/\n"
+    "Allow: /api/v1/share/\n"
+    "Allow: /share/\n"
+    "Allow: /s/\n"
+    "Allow: /sitemap.xml\n"
+    "Disallow: /api/v1/admin\n"
+    "Disallow: /api/v1/auth\n"
+    "Disallow: /api/v1/me\n"
+    "Disallow: /api/v1/dm\n"
+    "Disallow: /gradio_api/\n"
+    f"Sitemap: {(os.environ.get('PUBLIC_SITE_URL') or 'https://auralis.vebox.uz').strip().rstrip('/')}/sitemap.xml\n"
+)
 
 
 def _is_loopback_pattern(entry: str) -> bool:
@@ -76,6 +92,14 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     keeper = ExtractorKeeper(services.settings)
     application.state.keeper = keeper
     keeper.start()
+
+    tunnel = CloudflareTunnelKeeper(
+        services.settings.cloudflare_tunnel_token,
+        protocol=services.settings.cloudflare_tunnel_protocol,
+    )
+    application.state.tunnel = tunnel
+    if services.settings.environment != "test" and tunnel.enabled:
+        tunnel.start()
 
     if services.status is not None:
         await services.status.bootstrap()
@@ -209,6 +233,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             "imgbb": bool(services.imgbb and services.imgbb.enabled),
             "session_required": services.settings.require_session,
             "turnstile": bool(services.settings.turnstile_secret),
+            "cloudflare_tunnel": tunnel.enabled,
             "origin_enforced": policy.active,
             "allowed_origins": list(policy.entries)[:8],
         }},
@@ -247,6 +272,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await asyncio.gather(application.state.harvester_task, return_exceptions=True)
         if services.probes is not None:
             await services.probes.stop()
+        await tunnel.stop()
         await keeper.stop()
         await services.audio.shutdown()
         await services.discovery.close()
@@ -297,7 +323,18 @@ def create_app() -> FastAPI:
 
     @app.get("/robots.txt", include_in_schema=False)
     async def robots() -> PlainTextResponse:
-        return PlainTextResponse(ROBOTS)
+        return PlainTextResponse(
+            ROBOTS,
+            headers={"Cache-Control": "public, max-age=3600", "CDN-Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.get("/share/{kind}/{item_id}", include_in_schema=False)
+    @app.get("/s/{kind}/{item_id}", include_in_schema=False)
+    async def public_share_card(request: Request, kind: str, item_id: str) -> HTMLResponse:
+        svc = getattr(app.state, "services", None)
+        if svc is None:
+            return HTMLResponse(status_code=503, content="Service warming up")
+        return await routes_seo.render_share_html(svc, request, kind, item_id)
 
     @app.get("/sitemap.xml", include_in_schema=False)
     async def root_sitemap() -> Response:
@@ -308,7 +345,11 @@ def create_app() -> FastAPI:
         return Response(
             xml,
             media_type="application/xml; charset=utf-8",
-            headers={"Cache-Control": "public, max-age=1800", "X-Content-Type-Options": "nosniff"},
+            headers={
+                "Cache-Control": "public, max-age=1800, stale-while-revalidate=86400",
+                "CDN-Cache-Control": "public, max-age=3600",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     @app.get("/healthz", include_in_schema=False)

@@ -45,7 +45,11 @@ import type {
  * PUBLIC_API_BASE and the API answers CORS directly.
  */
 const API_BASE = __API_BASE__.replace(/\/$/, '');
-const TURNSTILE_KEY = (import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || '').trim();
+const TURNSTILE_KEY = (
+  typeof __TURNSTILE_SITE_KEY__ !== 'undefined'
+    ? __TURNSTILE_SITE_KEY__
+    : (import.meta.env?.PUBLIC_TURNSTILE_SITE_KEY || '')
+).trim();
 const SESSION_STORAGE = 'auralis.session.v1';
 
 export class ApiError extends Error {

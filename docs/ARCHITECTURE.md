@@ -3,26 +3,12 @@
 ## The shape of it
 
 ```
- phone / desktop
- ┌──────────────────────────────────────────────┐
- │ React single-page app (one audio element)     │
- │  router · modals as history · stores · cache  │
- └───────────────┬──────────────────────────────┘
-                 │ same-origin /api/*
- ┌───────────────▼──────────────────────────────┐        static assets are served by
- │ Cloudflare Worker (client/worker)             │        Cloudflare's asset layer and
- │  allowlisted headers · Range passthrough ·    │        never run the Worker
- │  edge cache (custom domains)                  │
- └───────────────┬──────────────────────────────┘
-                 │
- ┌───────────────▼──────────────────────────────┐
- │ FastAPI on a Hugging Face Space (server/)     │
- │  sessions · accounts · catalogue · art ·      │
- │  playback · lyrics · recognition · status     │
- └──┬───────────┬───────────┬──────────┬────────┘
-    │           │           │          │
- primary     discovery    SQLite    audio cache
- source      catalogue   (DATA_DIR)  (disk, TTL + usage)
+Browser: React player, one audio element, URL-backed overlays
+  ├── auralis.vebox.uz → Cloudflare Pages (Next.js static export)
+  └── base.vebox.uz → Cloudflare Tunnel → FastAPI on a Space
+                                         ├── catalogue adapters
+                                         ├── SQLite (DATA_DIR)
+                                         └── disk audio cache
 ```
 
 ## The browser
@@ -35,16 +21,19 @@ Every overlay is a **history entry**. Opening one pushes `?modal=…` onto the a
 closing walks history back. That one rule is what makes Back, swipe-back, refresh and
 shared links behave. Details in [CLIENT.md](CLIENT.md#modals-are-history).
 
-## The Worker
+## Static hosting and the API domain
 
-Cloudflare serves static assets itself. Public page metadata, robots and the dynamic
-sitemap also use the Worker (see `run_worker_first` in `client/wrangler.jsonc`). For `/api/*` it forwards
-the call to the API origin (a runtime variable, `API_ORIGIN`), passes Range requests and
-streamed bodies through, and decides what the browser may learn about the infrastructure:
-only an allowlist of response headers is forwarded, so internal host names, replica ids
-and canonical links never reach a page. It also keeps the answers that are identical for
-everyone in the edge cache when the site is on a custom domain (the Cache API stores
-nothing on `*.workers.dev`).
+Next.js exports route metadata and JSON-LD at build time. Cloudflare Pages serves the
+assets without Workers or Functions. Dynamic track, artist and playlist routes fall
+back to the app shell. Social links use the API's `/share/{kind}/{id}` endpoint, which
+renders item-specific metadata before redirecting people to the frontend.
+
+The API is configured for `base.vebox.uz`. A supervised Cloudflare Tunnel can route it
+on a host permitting port 7844; standard Spaces block that port and need a separate
+gateway or a supported custom-domain arrangement (see DEPLOY-CF.md). The browser never
+needs the raw origin hostname. Public responses carry cache headers; authenticated
+calls, mutations and streams are marked no-store for edge caches. During local
+development and E2E runs, a same-origin proxy forwards API and share requests.
 
 ## The API
 
@@ -52,7 +41,7 @@ nothing on `*.workers.dev`).
   gated by a Turnstile challenge). It carries no personal data and exists to rate-limit.
 * **Accounts.** Email and password only. Passwords are hashed with scrypt, sign-in
   tokens are random 256-bit values of which only a SHA-256 is stored, and repeated
-  failures lock the address. Display name and avatar are derived, never asked for.
+  failures lock the address. Profiles support a display name and avatar.
 * **Catalogue.** Two sources are merged: a *primary* one that yields direct audio files,
   and a *discovery* catalogue for charts, related music and metadata. Results are
   de-duplicated, ranked, cached stale-while-revalidate, and served with opaque ids.
@@ -91,4 +80,4 @@ table. Payloads, headers and logs use neutral names (`matches`, `engine_version`
 `upstream.catalogue`). Images are re-issued as paths on the API itself. The two libraries
 the server needs are imported in one module (`core/libraries.py`) and referred to by
 role everywhere else. `scripts/check_anonymity.py` fails the build if a name appears
-anywhere else, and the browser test suite asserts that a session talks only to its own origin.
+anywhere else, and the browser suite checks that local-proxy sessions contact only their own origin.

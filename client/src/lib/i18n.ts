@@ -13,6 +13,7 @@ interface LocaleState {
 const KEY = 'auralis.locale.v1';
 function read(): { language: Language; interests: string[] } {
   try {
+    if (typeof localStorage === 'undefined') return { language: 'en', interests: [] };
     const value = JSON.parse(localStorage.getItem(KEY) ?? '{}');
     return { language: ['uz', 'ru', 'en'].includes(value.language) ? value.language : 'en', interests: Array.isArray(value.interests) ? value.interests.filter((v: unknown) => typeof v === 'string') : [] };
   } catch { return { language: 'en', interests: [] }; }

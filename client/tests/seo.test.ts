@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeAll, describe, expect, it } from 'vitest';
-import { applyMetadata, ogImageUrl } from '../src/lib/seo';
+import { applyMetadata, ogImageUrl, shareCardUrl } from '../src/lib/seo';
 
 beforeAll(() => {
   (globalThis as unknown as { __API_BASE__: string }).__API_BASE__ = '';
@@ -14,7 +14,7 @@ describe('page metadata', () => {
       keywords: ['Lavanda', 'Gulsanam Mamazoitova', 'Lavanda lyrics'],
       type: 'music.song',
       path: '/track/p123',
-      image: ogImageUrl('track', 'p123'),
+      image: ogImageUrl('track', 'p123', { title: 'Lavanda', artist: 'Gulsanam Mamazoitova' }),
       jsonLd: { '@type': 'MusicRecording', name: 'Lavanda' },
     });
 
@@ -32,11 +32,12 @@ describe('page metadata', () => {
     expect(ld['@graph'][0]['@type']).toBe('MusicRecording');
   });
 
-  it('marks private screens noindex and keeps a share card on every kind', () => {
+  it('marks private screens noindex and routes OG/share cards directly to /api/v1/og.png & /share/*', () => {
     applyMetadata({ title: 'Your library', path: '/library', noindex: true });
     expect(document.head.querySelector('meta[name="robots"]')?.getAttribute('content')).toContain('noindex');
     expect(ogImageUrl('site')).toContain('/api/v1/og.png?kind=site');
     expect(ogImageUrl('artist', '42')).toContain('kind=artist');
     expect(ogImageUrl('playlist', '99')).toContain('kind=playlist');
+    expect(shareCardUrl('track', 'p123')).toContain('/share/track/p123');
   });
 });

@@ -1,6 +1,6 @@
 /** Public deployment defaults for static builds; no credentials belong here. */
 export const SITE_ORIGIN = 'https://auralis.vebox.uz';
-export const SPACE_ORIGIN = 'https://ahmadjon09-fd33d.hf.space';
+export const SPACE_ORIGIN = 'https://base.vebox.uz';
 
 function origin(value, name, production) {
   let url;
@@ -20,7 +20,7 @@ function origin(value, name, production) {
   return url.origin;
 }
 
-/** Resolve at BUILD time: static hosting passes direct API origin in production. */
+/** Resolve at BUILD time: static hosting passes direct Cloudflare-proxied API origin in production. */
 export function deployment(env = {}, production = false) {
   const site = origin(
     env.PUBLIC_SITE_URL?.trim() || (production ? SITE_ORIGIN : 'http://localhost:5173'),
@@ -36,7 +36,7 @@ export function deployment(env = {}, production = false) {
     production,
   );
   if (production && (internalApi === site || publicApi === site)) {
-    throw new Error('API origin must point to the backend Space, not the frontend site.');
+    throw new Error('API origin must point to the backend API domain, not the frontend site.');
   }
   return { site, publicApi, internalApi };
 }
