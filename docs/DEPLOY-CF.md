@@ -6,7 +6,7 @@ the connector below is optional and requires an environment that permits its egr
 O‘zbekcha bosqichma-bosqich qo‘llanma: [TUNNEL-UZ.md](TUNNEL-UZ.md).
 
 1. **Frontend (`https://auralis.vebox.uz`)** — pure **Next.js 16 static export** (`output: 'export'` -> `client/dist/client`) deployed to **Cloudflare Pages** with zero `functions/` and zero Workers.
-2. **Backend API & Audio Streams (`https://base.vebox.uz`)** — routed through **Cloudflare DNS Proxy (Orange Cloud)** via a free outbound **Cloudflare Tunnel (`cloudflared`)** supervised by `server/src/core/tunnel.py` on a host that permits outbound port 7844. No raw `.hf.space` hostname is ever exposed in the client bundle, network tab, audio `<audio src>`, or OpenGraph image URLs.
+2. **Backend API & Audio Streams (`https://ahmadjon09-jdsa8d.hf.space`)** — called directly by the browser by default. Serving it from a custom domain (`https://base.vebox.uz`) through **Cloudflare DNS Proxy (Orange Cloud)** and an outbound **Cloudflare Tunnel (`cloudflared`)** is optional and covered below.
 
 ---
 
@@ -86,26 +86,42 @@ In **Cloudflare Dashboard → `vebox.uz` → Caching → Cache Rules** (10 free 
 | Setting | Value |
 | --- | --- |
 | Root directory | `client` |
+| Framework preset | `None` |
 | Build command | `npm run build` |
 | Build output directory | `dist/client` |
-| Node version | `24` (`client/.nvmrc`) |
+| Deploy command | *(none — Pages publishes `dist/client` directly)* |
+| Node version | `24` (`client/.nvmrc`, or set `NODE_VERSION=24`) |
 | `PUBLIC_SITE_URL` | `https://auralis.vebox.uz` |
-| `PUBLIC_API_BASE` | `https://base.vebox.uz` |
+| `PUBLIC_API_BASE` | `https://ahmadjon09-jdsa8d.hf.space` (default if unset) |
+
+If Root directory is the repository root instead of `client`, use build command
+`cd client && npm ci && npm run build` and build output directory `client/dist/client`.
+
+**Do not use the `Next.js` preset (`npx opennextjs-cloudflare build`).** OpenNext expects
+a Next.js server build in `.next` and a Worker entry point. This app sets
+`output: 'export'` and `distDir: 'dist/client'`, so `next build` succeeds and then
+OpenNext fails while bundling a Worker that does not exist. Set Framework preset to
+`None` and remove any custom deploy command (`wrangler deploy` / `opennextjs-cloudflare deploy`).
+
+If you deploy through **Workers & Pages → Create → Import a repository** as a Worker
+project rather than a Pages project, remove the project and create it under **Pages**,
+or deploy with `.github/workflows/deploy-cloudflare.yml`. Do not connect both GitHub
+Actions and Cloudflare's Git integration to the same `auralis-client` project.
 
 ### How Zero-Worker SPA Fallback & SEO Work
 
 - `npm run build` runs `next build --webpack && node scripts/postbuild-export.mjs`.
 - Pre-rendered HTML + Schema.org `@graph` JSON-LD + OpenGraph tags are generated for `/`, `/charts`, `/genres`, `/genre/[slug]`, `/search`, `/recognize`, `/about`, `/privacy`, `/terms`, `/dmca`, `/status`, `/library`, and `/profile`.
 - `postbuild-export.mjs` removes `404.html` so Cloudflare Pages' built-in zero-worker asset router serves `/index.html` (`200 OK`) for dynamic routes (`/track/:id`, `/artist/:id`, `/playlist/:id`), writes per-page SHA-256 CSP policies to `dist/client/_headers` (under the 2,000-character line and 100-rule limits), and writes `dist/client/sitemap.xml`.
-- Social sharing cards (`ShareModal` / `/share/track/:id` on `https://base.vebox.uz`) serve server-rendered OpenGraph metadata + auto-generated 1200×630 cover-art cards (`/api/v1/og.png`) to Telegram, WhatsApp, Discord, Facebook, and X bots, while immediately redirecting human visitors to `https://auralis.vebox.uz/track/:id`.
+- Social sharing cards (`ShareModal` / `/share/track/:id` on `https://ahmadjon09-jdsa8d.hf.space`) serve server-rendered OpenGraph metadata + auto-generated 1200×630 cover-art cards (`/api/v1/og.png`) to Telegram, WhatsApp, Discord, Facebook, and X bots, while immediately redirecting human visitors to `https://auralis.vebox.uz/track/:id`.
 
 ---
 
 ## 4. Verify Live Deployment
 
 ```sh
-curl -i https://base.vebox.uz/api/v1/healthz
-curl -I "https://base.vebox.uz/api/v1/og.png?kind=site"
+curl -i https://ahmadjon09-jdsa8d.hf.space/api/v1/healthz
+curl -I "https://ahmadjon09-jdsa8d.hf.space/api/v1/og.png?kind=site"
 curl -i https://auralis.vebox.uz/
 curl -i https://auralis.vebox.uz/track/demo -H 'Accept: text/html'
 ```

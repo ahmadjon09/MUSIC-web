@@ -15,15 +15,15 @@ describe('generated headers', () => {
     expect(csp).toContain("frame-ancestors 'none'");
   });
 
-  it('allows imgbb hosts and only allows the Cloudflare-proxied API origin when configured', () => {
+  it('allows imgbb hosts and only allows the configured API origin when set', () => {
     const localCsp = contentSecurityPolicy([], '');
     expect(localCsp).toContain("img-src 'self' data: blob: https://i.ibb.co https://ibb.co;");
     expect(localCsp).toContain("connect-src 'self'; ");
     expect(localCsp).not.toContain('worker-src');
-    expect(contentSecurityPolicy([], 'https://base.vebox.uz')).toContain("connect-src 'self' https://base.vebox.uz");
-    expect(contentSecurityPolicy([], 'https://base.vebox.uz')).toContain("media-src 'self' blob: https://base.vebox.uz");
+    expect(contentSecurityPolicy([], SPACE_ORIGIN)).toContain(`connect-src 'self' ${SPACE_ORIGIN}`);
+    expect(contentSecurityPolicy([], SPACE_ORIGIN)).toContain(`media-src 'self' blob: ${SPACE_ORIGIN}`);
     expect(preconnectTag('')).toBe('');
-    expect(preconnectTag('https://base.vebox.uz')).toContain('rel="preconnect"');
+    expect(preconnectTag(SPACE_ORIGIN)).toContain('rel="preconnect"');
   });
 
   it('lets the app use the microphone for song recognition and caches immutable Next.js chunks', () => {
@@ -43,11 +43,11 @@ describe('generated headers', () => {
 describe('zero-worker deployment & Next.js 16 static metadata', () => {
   const scripts = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> }).scripts;
 
-  it('targets https://base.vebox.uz in production instead of any raw cloud host', () => {
+  it('targets https://ahmadjon09-jdsa8d.hf.space as the default production API', () => {
     expect(SITE_ORIGIN).toBe('https://auralis.vebox.uz');
-    expect(SPACE_ORIGIN).toBe('https://base.vebox.uz');
+    expect(SPACE_ORIGIN).toBe('https://ahmadjon09-jdsa8d.hf.space');
     const prod = deployment({}, true);
-    expect(prod.publicApi).toBe('https://base.vebox.uz');
+    expect(prod.publicApi).toBe('https://ahmadjon09-jdsa8d.hf.space');
     expect(prod.site).toBe('https://auralis.vebox.uz');
   });
 

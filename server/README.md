@@ -150,9 +150,11 @@ PORT=7861 python -m tests.demo_server
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SESSION_SECRET` | — | HMAC key for session tokens, stream links and signed image addresses (required in production) |
+| `DB_URL` | — | PostgreSQL connection string (`postgresql://...` or `postgres://...`; required in production). `DATABASE_URL`, `POSTGRES_URL` and `NEON_DATABASE_URL` also work |
+| `IMGBB_API_KEY` | — | ImgBB API key for profile photos, playlist covers and DM images (required for uploads in production; `IMGBB_KEY` also works) |
 | `ALLOWED_ORIGINS` | the shipped deployments + the web app's local dev and preview ports | CORS *and* origin-gate allow-list; comma-separated, `https://*.workers.dev` wildcards supported. Empty falls back to `DEFAULT_ALLOWED_ORIGINS` in `src/core/config.py` |
-| `DATA_DIR` | `/data` if writable, else `~/.local/share/auralis` | Where the SQLite file lives |
-| `DATABASE_PATH` | `<DATA_DIR>/auralis.db` | Full path of the database file (overrides `DATA_DIR`) |
+| `DATA_DIR` | `/data` if writable, else `~/.local/share/auralis` | Data directory (local/test SQLite fallback when `DB_URL` is unset outside production) |
+| `DATABASE_PATH` | `<DATA_DIR>/auralis.db` | SQLite path for local dev/tests only (overrides `DATA_DIR`) |
 | `TURNSTILE_SECRET` | — | Enables Cloudflare Turnstile on session issue |
 | `AUDIO_CACHE_DIR` | `/home/user/.cache/auralis-audio` | Audio cache; evicted by size and age |
 | `MAX_CONCURRENT_DOWNLOADS` | `128` | Simultaneous direct audio downloads before a new track joins the queue |

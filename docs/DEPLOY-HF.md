@@ -1,8 +1,8 @@
 # DEPLOY — Hugging Face Space (faqat server)
 
 Faqat `server/` deploy qilinadi. Frontend Cloudflare Pages'da Worker'larsiz turadi.
-Brauzer uchun API domeni `https://base.vebox.uz` qilib sozlangan, ammo domenni ishlaydigan
-origin bilan ulash alohida deploy bosqichidir.
+Brauzer API'ga sukut bo'yicha to'g'ridan-to'g'ri `https://ahmadjon09-jdsa8d.hf.space`
+manziliga murojaat qiladi. Custom domen (`https://base.vebox.uz`) ishlatish ixtiyoriy.
 
 **Tarmoq cheklovi:** standart Spaces faqat 80, 443 va 8080 chiqish portlariga ruxsat beradi;
 Cloudflare Tunnel HTTP/2 bilan ham TCP 7844 talab qiladi. Shuning uchun Space ichidagi
@@ -35,8 +35,7 @@ Repo → **Settings → Secrets and variables → Actions**:
 | Tur | Nom | Qiymat |
 | --- | --- | --- |
 | Secret | `HF_TOKEN` | huggingface.co/settings/tokens → **Write** rolli token |
-| Variable | `HF_SPACE_ID` | `<username>/auralis-api` |
-| Variable (ixtiyoriy) | `HF_SPACE_HOST` | Custom domain bo'lsa; aks holda `<username>-auralis-api.hf.space` |
+| Variable | `HF_SPACE_ID` | `ahmadjon09/jdsa8d` (host: `ahmadjon09-jdsa8d.hf.space`) |
 
 Space'ning o'zida (**Space → Settings → Variables and secrets**) server
 sozlamalarini kiriting:
@@ -44,6 +43,8 @@ sozlamalarini kiriting:
 | Nom | Kerakmi | Ma'nosi |
 | --- | --- | --- |
 | `SESSION_SECRET` | **ha** | sessiya tokenlari va oqim havolalarini imzolash kaliti |
+| `DB_URL` | **ha** | PostgreSQL ulanish satri (`postgresql://...` yoki `postgres://...`); `DATABASE_URL` ham ishlaydi |
+| `IMGBB_API_KEY` | **ha** | profil rasmi, playlist muqovasi va DM rasmlari uchun ImgBB kaliti |
 | `CLOUDFLARE_TUNNEL_TOKEN` | faqat ruxsatli hostda | outbound 7844 talab qiladigan tunnel tokeni; standart Spaces uchun yechim emas |
 | `PUBLIC_SITE_URL` | ixtiyoriy | frontend kanonik manzili (standart: `https://auralis.vebox.uz`) |
 | `ALLOWED_ORIGINS` | kerak bo'lsa | ilova domeni (vergul bilan, `https://*.auralis-client.pages.dev` kabi yulduzcha mumkin) |
@@ -131,7 +132,7 @@ production'ga tushmaydi.
 ## 4. Tekshirish
 
 ```bash
-curl https://<username>-auralis-api.hf.space/api/v1/healthz
+curl https://ahmadjon09-jdsa8d.hf.space/api/v1/healthz
 # {"status":"ok","version":"1.0.0","engine_version":"…","upstream":{"catalogue":{"available":true, …}}, …}
 ```
 
@@ -149,8 +150,9 @@ Server ishlayapti, lekin so'rov yuborgan sayt `ALLOWED_ORIGINS` ro'yxatida yo'q.
 Kodda quyidagilar bor:
 
 - `ALLOWED_ORIGINS` bo'sh qolsa ham sukut qiymati `https://auralis.vebox.uz`,
-  `https://base.vebox.uz`, `https://*.vebox.uz` va `https://*.auralis-client.pages.dev`
-  domenlarini qamrab oladi (`src/core/config.py`: `DEFAULT_ALLOWED_ORIGINS`).
+  `https://auralis-client.pages.dev`, `https://*.auralis-client.pages.dev` va
+  `https://ahmadjon09-jdsa8d.hf.space` manzillarini qamrab oladi
+  (`src/core/config.py`: `DEFAULT_ALLOWED_ORIGINS`).
 - CORS va origin tekshiruvi **bitta** `OriginPolicy` dan o'qiydi, shuning uchun
   ikkalasi hech qachon bir-biriga zid chiqmaydi.
 - Har bir rad javobi `error.origin` va `error.hint` maydonlarini qaytaradi, logda
@@ -162,7 +164,7 @@ Domenni o'zgartirsangiz (yoki preview domenlar uchun) yulduzcha
 ishlatish mumkin:
 
 ```text
-ALLOWED_ORIGINS=https://auralis.vebox.uz,https://base.vebox.uz,https://*.auralis-client.pages.dev
+ALLOWED_ORIGINS=https://auralis.vebox.uz,https://*.auralis-client.pages.dev,https://ahmadjon09-jdsa8d.hf.space
 ```
 
 `*` faqat subdomen uchun; `https://evil-workers.dev` kabi o'xshash domenlar

@@ -60,7 +60,7 @@ DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
     "https://auralis-client.pages.dev",
     "https://*.auralis-client.pages.dev",
     "https://auralis.vebox.uz",
-    "https://ahmadjon09-fd33d.hf.space",
+    "https://ahmadjon09-jdsa8d.hf.space",
 )
 
 

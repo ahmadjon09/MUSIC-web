@@ -1,6 +1,6 @@
 /** Public deployment defaults for static builds; no credentials belong here. */
 export const SITE_ORIGIN = 'https://auralis.vebox.uz';
-export const SPACE_ORIGIN = 'https://base.vebox.uz';
+export const SPACE_ORIGIN = 'https://ahmadjon09-jdsa8d.hf.space';
 
 function origin(value, name, production) {
   let url;
@@ -20,7 +20,7 @@ function origin(value, name, production) {
   return url.origin;
 }
 
-/** Resolve at BUILD time: static hosting passes direct Cloudflare-proxied API origin in production. */
+/** Resolve at BUILD time: static hosting passes the public backend API origin in production. */
 export function deployment(env = {}, production = false) {
   const site = origin(
     env.PUBLIC_SITE_URL?.trim() || (production ? SITE_ORIGIN : 'http://localhost:5173'),

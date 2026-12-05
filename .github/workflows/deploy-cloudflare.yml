@@ -8,7 +8,7 @@ name: Deploy static client to Cloudflare Pages
 #   Secret   CLOUDFLARE_ACCOUNT_ID   dashboard -> Account ID
 # Optional variables:
 #   PUBLIC_SITE_URL   the public origin of the static site (defaults to auralis-client.pages.dev)
-#   PUBLIC_API_BASE   the Cloudflare-proxied API origin (defaults to https://base.vebox.uz)
+#   PUBLIC_API_BASE   the public backend API origin (defaults to https://ahmadjon09-jdsa8d.hf.space)
 
 on:
   push:
@@ -61,7 +61,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
-      PUBLIC_API_BASE: ${{ vars.PUBLIC_API_BASE || 'https://base.vebox.uz' }}
+      PUBLIC_API_BASE: ${{ vars.PUBLIC_API_BASE || 'https://ahmadjon09-jdsa8d.hf.space' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

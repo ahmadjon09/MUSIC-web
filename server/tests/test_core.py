@@ -666,7 +666,7 @@ class TestOriginPatterns:
         cfg = settings(allowed_origins=DEFAULT_ALLOWED_ORIGINS, environment="production")
         assert origin_allowed(cfg, "https://auralis-client.maxmudov8883.workers.dev", None) is True
         assert origin_allowed(cfg, "https://auralis.vebox.uz", None) is True
-        assert origin_allowed(cfg, "https://ahmadjon09-fd33d.hf.space", None) is True
+        assert origin_allowed(cfg, "https://ahmadjon09-jdsa8d.hf.space", None) is True
         assert origin_allowed(cfg, "https://evil.example", None) is False
 
     def test_shipped_defaults_cover_the_web_apps_own_dev_and_preview_ports(self) -> None:

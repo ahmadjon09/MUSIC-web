@@ -5,10 +5,10 @@
 ```
 Browser: React player, one audio element, URL-backed overlays
   ├── auralis.vebox.uz → Cloudflare Pages (Next.js static export)
-  └── base.vebox.uz → Cloudflare Tunnel → FastAPI on a Space
-                                         ├── catalogue adapters
-                                         ├── SQLite (DATA_DIR)
-                                         └── disk audio cache
+  └── ahmadjon09-jdsa8d.hf.space → FastAPI on a Space
+                                    ├── catalogue adapters
+                                    ├── PostgreSQL (DB_URL)
+                                    └── disk audio cache
 ```
 
 ## The browser
@@ -28,10 +28,11 @@ assets without Workers or Functions. Dynamic track, artist and playlist routes f
 back to the app shell. Social links use the API's `/share/{kind}/{id}` endpoint, which
 renders item-specific metadata before redirecting people to the frontend.
 
-The API is configured for `base.vebox.uz`. A supervised Cloudflare Tunnel can route it
-on a host permitting port 7844; standard Spaces block that port and need a separate
-gateway or a supported custom-domain arrangement (see DEPLOY-CF.md). The browser never
-needs the raw origin hostname. Public responses carry cache headers; authenticated
+Production builds call `https://ahmadjon09-jdsa8d.hf.space` directly (`PUBLIC_API_BASE`
+overrides it). To serve the API from a custom domain such as `base.vebox.uz`, a
+supervised Cloudflare Tunnel can route it on a host permitting port 7844; standard
+Spaces block that port and need a separate gateway or a supported custom-domain
+arrangement (see DEPLOY-CF.md). Public responses carry cache headers; authenticated
 calls, mutations and streams are marked no-store for edge caches. During local
 development and E2E runs, a same-origin proxy forwards API and share requests.
 
