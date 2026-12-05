@@ -6,6 +6,7 @@ import { usePlayer } from '../../stores/player';
 import { toast } from '../../stores/toast';
 import { useTheme, type ThemeChoice } from '../../theme';
 import { Button } from '../../ui/Button';
+import { Switch } from '../../ui/shadcn/switch';
 import { ModalBody, ModalHeader } from '../ModalRoute';
 import { MenuRow } from '../parts';
 import { useModals } from '../useModals';
@@ -16,6 +17,8 @@ export function ThemeModal() {
   const { close } = useModals();
   const choice = useTheme((s) => s.choice);
   const setChoice = useTheme((s) => s.setChoice);
+  const autoplay = usePlayer((s) => s.autoplay);
+  const setAutoplay = usePlayer((s) => s.setAutoplay);
   const options: { value: ThemeChoice; label: string; hint: string; icon: typeof Sun }[] = [
     { value: 'system', label: t("Match my device"), hint: t("Light or dark, whichever your device is using"), icon: Monitor },
     { value: 'light', label: t("Light"), hint: t("Easy in daylight"), icon: Sun },
@@ -29,6 +32,14 @@ export function ThemeModal() {
           {options.map((option) => (
             <MenuRow key={option.value} role="radio" checked={choice === option.value} icon={option.icon} label={option.label} hint={option.hint} trailing={choice === option.value ? tick : undefined} onClick={() => setChoice(option.value)} />
           ))}
+        </div>
+        <p className="px-4 pb-1 pt-5 text-[11px] font-bold uppercase tracking-[0.13em] text-ink-2">{t('Playback')}</p>
+        <div className="mx-1 flex min-h-16 items-center gap-3 rounded-lg px-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[15px] font-medium">{t('Autoplay')}</p>
+            <p className="text-[13px] leading-snug text-ink-1">{t('When the queue ends, keep playing similar music.')}</p>
+          </div>
+          <Switch checked={autoplay} onCheckedChange={setAutoplay} label={t('Autoplay')} />
         </div>
       </ModalBody>
     </>

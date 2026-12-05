@@ -1,9 +1,9 @@
 import { t } from '../lib/i18n';
 import { useParams } from 'react-router';
-import { useGenres, useGenreTracks } from '../data/queries';
+import { flattenTracks, useGenres, useGenreTracks } from '../data/queries';
 import { genreColors } from '../ui/Cards';
 import { DetailBar } from '../ui/DetailBar';
-import { usePageTitle } from '../ui/Page';
+import { useGenreMetadata } from '../lib/seo';
 import { PullToRefresh } from '../ui/PullToRefresh';
 import { TrackQueryList } from '../ui/TrackList';
 import { Link } from 'react-router';
@@ -16,8 +16,9 @@ export default function Genre() {
   const info = genres.data?.find((g) => g.slug === slug);
   const name = info?.name ? t(info.name) : slug.replace(/-/g, ' ');
   const tracks = useGenreTracks(slug);
+  const topTrack = flattenTracks(tracks.data)[0];
   const [from, to] = genreColors(slug);
-  usePageTitle(name);
+  useGenreMetadata(name, slug, info?.blurb ?? '', topTrack);
   return (
     <div>
       <PullToRefresh onRefresh={() => tracks.refetch()} />

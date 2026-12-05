@@ -1,6 +1,9 @@
 import { t } from '../lib/i18n';
+import { ChevronsUp } from 'lucide-react';
 import { useRef } from 'react';
 import { Artwork } from '../ui/Artwork';
+import { useArtworkAura } from '../ui/aura';
+import { Equalizer } from '../ui/TrackRow';
 import { LikeButton } from '../ui/LikeButton';
 import { useModals } from '../modals/useModals';
 import { usePlayer } from '../stores/player';
@@ -25,6 +28,8 @@ export function MiniPlayer() {
   const track = useCurrentTrack();
   const error = usePlayer((state) => state.error);
   const { open } = useModals();
+  const isPlaying = usePlayer((state) => state.isPlaying);
+  const aura = useArtworkAura(track?.artwork, track?.id ?? '');
   const start = useRef<{ y: number; x: number } | null>(null);
   if (!track) return null;
 
@@ -33,7 +38,7 @@ export function MiniPlayer() {
       <div
         role="group"
         aria-label={t("Now playing")}
-        className="relative flex h-16 touch-pan-x items-center overflow-hidden rounded-xl bg-surface-3 pr-1 shadow-3"
+        className="glass-strong relative flex h-16 touch-pan-x items-center overflow-hidden rounded-2xl border border-line pr-1 shadow-3"
         onPointerDown={(event) => (start.current = { y: event.clientY, x: event.clientX })}
         onPointerUp={(event) => {
           const from = start.current;
@@ -43,8 +48,16 @@ export function MiniPlayer() {
         }}
         onPointerCancel={() => (start.current = null)}
       >
-        <button type="button" onClick={() => open('player')} data-testid="open-player" className="flex h-16 min-w-0 flex-1 items-center gap-3 pl-2 text-left">
-          <Artwork art={track.artwork} seed={track.id} sizes="48px" priority className="size-12 shrink-0" />
+        <span aria-hidden className="pointer-events-none absolute inset-0" style={{ background: `radial-gradient(90% 160% at 0% 50%, rgb(${aura} / 0.24), transparent 68%)` }} />
+        <button type="button" onClick={() => open('player')} data-testid="open-player" className="relative flex h-16 min-w-0 flex-1 items-center gap-3 pl-2 text-left">
+          <span className="relative size-12 shrink-0">
+            <Artwork art={track.artwork} seed={track.id} sizes="48px" priority className="size-12 rounded-lg shadow-1" />
+            {isPlaying && (
+              <span aria-hidden className="absolute inset-0 grid place-items-center rounded-lg bg-accent/90">
+                <Equalizer playing />
+              </span>
+            )}
+          </span>
           <span className="min-w-0">
             <span className="block truncate text-[14px] font-semibold leading-snug">{track.title}</span>
             <span className={error ? 'block truncate text-[12.5px] leading-snug text-warn' : 'block truncate text-[12.5px] leading-snug text-ink-1'}>
@@ -55,6 +68,9 @@ export function MiniPlayer() {
         </button>
         <LikeButton track={track} />
         <PlayPauseButton size="sm" />
+        <span aria-hidden className="grid size-7 shrink-0 place-items-center text-ink-2">
+          <ChevronsUp size={18} />
+        </span>
         <ProgressLine />
       </div>
     </div>

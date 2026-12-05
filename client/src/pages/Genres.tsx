@@ -1,12 +1,13 @@
 import { t } from '../lib/i18n';
 import { useGenres } from '../data/queries';
 import { GenreTile } from '../ui/Cards';
-import { PageHeader, usePageTitle } from '../ui/Page';
+import { PageHeader } from '../ui/Page';
+import { useGenresMetadata } from '../lib/seo';
 import { ErrorState } from '../ui/States';
 import { Skeleton } from '../ui/Spinner';
 
 export default function Genres() {
-  usePageTitle(t("Genres"));
+  useGenresMetadata();
   const genres = useGenres();
   return (
     <div>

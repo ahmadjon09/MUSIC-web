@@ -75,7 +75,11 @@ export default function Search() {
   const [draft, setDraft] = useState(q);
   const recent = useLibrary((s) => s.searches);
   const genres = useGenres();
-  usePageTitle(q ? `“${q}”` : t("Search"));
+  usePageTitle(q ? `“${q}”` : t('Search'), {
+    noindex: Boolean(q),
+    description: q ? t('Search results for “{v0}” on Auralis.', { v0: q }) : t('Search every song, artist and playlist on Auralis.'),
+    keywords: q ? [q, `${q} song`, `${q} music`] : ['search music', 'find songs', 'search artists', 'search playlists'],
+  });
 
   useEffect(() => setDraft(q), [q]);
 

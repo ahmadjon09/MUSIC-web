@@ -45,7 +45,7 @@ export function MenuRow({
       {Icon && <Icon size={22} aria-hidden className={cn('shrink-0', tone === 'default' ? 'text-ink-1' : '')} />}
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{label}</span>
-        {hint && <span className="block truncate text-[13px] text-ink-2">{hint}</span>}
+        {hint && <span className="block text-[13px] leading-snug text-ink-2 line-clamp-2">{hint}</span>}
       </span>
       {trailing}
     </button>

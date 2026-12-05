@@ -1,13 +1,14 @@
 import { t } from '../lib/i18n';
 import { useCharts } from '../data/queries';
-import { PageHeader, usePageTitle } from '../ui/Page';
+import { PageHeader } from '../ui/Page';
+import { useChartsMetadata } from '../lib/seo';
 import { PullToRefresh } from '../ui/PullToRefresh';
 import { TrackQueryList } from '../ui/TrackList';
 import { Button } from '../ui/Button';
 import { Link } from 'react-router';
 
 export default function Charts() {
-  usePageTitle(t("Charts"));
+  useChartsMetadata();
   const query = useCharts();
   return (
     <div>

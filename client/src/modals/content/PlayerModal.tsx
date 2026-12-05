@@ -1,11 +1,14 @@
 import { t } from '../../lib/i18n';
-import { ChevronDown, Ellipsis, Gauge, ListMusic, ListPlus, Mic2, Share2 } from 'lucide-react';
+import { ChevronDown, Ellipsis, Gauge, ListMusic, ListPlus, Mic2, Share2, SkipForward } from 'lucide-react';
 import { Link } from 'react-router';
 import { artistPath } from '../../lib/nav';
+import { Aura } from '../../ui/Aura';
 import { Artwork } from '../../ui/Artwork';
+import { useArtworkAura } from '../../ui/aura';
 import { IconButton } from '../../ui/Button';
 import { LikeButton } from '../../ui/LikeButton';
 import { EmptyState } from '../../ui/States';
+import { Equalizer } from '../../ui/TrackRow';
 import { Transport } from '../../player/Controls';
 import { seekTo, useCurrentTrack, usePosition } from '../../player/hooks';
 import { Scrubber } from '../../player/Scrubber';
@@ -19,6 +22,32 @@ function Seek({ title }: { title: string }) {
   return <Scrubber value={position} max={duration} buffered={buffered} onSeek={seekTo} label={t("Seek in {v0}", { v0: title })} />;
 }
 
+/** The next song, one tap from the queue. */
+function QueuePeek() {
+  const queue = usePlayer((s) => s.queue);
+  const index = usePlayer((s) => s.index);
+  const { open } = useModals();
+  const next = queue[index + 1];
+  if (!next) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => open('queue')}
+      className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface-2/60 p-2.5 text-left transition-colors hover:bg-surface-2"
+    >
+      <Artwork art={next.artwork} seed={next.id} sizes="40px" className="size-10 shrink-0 rounded-md" />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-2">
+          <SkipForward size={11} aria-hidden /> {t('Up next')}
+        </span>
+        <span className="mt-0.5 block truncate text-[13px] font-semibold leading-snug">{next.title}</span>
+        <span className="block truncate text-[11.5px] text-ink-2">{next.artist.username}</span>
+      </span>
+      <ListMusic size={16} className="shrink-0 text-ink-2" aria-hidden />
+    </button>
+  );
+}
+
 /**
  * The full-screen player. Swipe down (on the header or the cover) or press Back to
  * collapse it: it is a history entry, so closing is just going back.
@@ -29,8 +58,10 @@ export default function PlayerModal() {
   const origin = usePlayer((s) => s.originLabel);
   const error = usePlayer((s) => s.error);
   const rate = usePlayer((s) => s.rate);
+  const isPlaying = usePlayer((s) => s.isPlaying);
   const autoplay = usePlayer((s) => s.autoplay);
   const extending = usePlayer((s) => s.extending);
+  const aura = useArtworkAura(track?.artwork, track?.id ?? '');
 
   if (!track) {
     return (
@@ -47,20 +78,35 @@ export default function PlayerModal() {
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* A tiny cover, blown up and blurred: the colour of the song, at almost no cost. */}
       <img src={backdrop} alt="" aria-hidden className="pointer-events-none absolute inset-0 size-full scale-150 object-cover opacity-50 blur-3xl" />
+      <Aura color={aura} seed={track.id} intensity={0.6} />
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-b from-bg/20 via-bg/70 to-bg" />
 
       <Header onClose={close} origin={origin} onMore={() => open('track', track.id)} />
 
-      <div className="relative flex min-h-0 flex-1 flex-col gap-4 px-6 pb-[calc(var(--sab)+16px)] pl-[calc(1.5rem+var(--sal))] pr-[calc(1.5rem+var(--sar))] md:flex-row md:items-center md:gap-10 md:px-10 short:flex-row short:items-center short:gap-6">
-        <div data-drag-handle className="grid min-h-0 flex-1 touch-none place-items-center md:flex-[1.1] short:flex-1" style={{ touchAction: 'none' }}>
-          <button type="button" onClick={() => open('image', track.id)} aria-label={t("View cover full size")} className="aspect-square max-h-full w-full max-w-[min(100%,460px)] overflow-hidden rounded-xl shadow-3">
-            <Artwork art={track.artwork} seed={track.id} priority sizes="(min-width: 768px) 460px, 86vw" className="size-full rounded-xl" />
-          </button>
+      <div className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 pb-[calc(var(--sab)+16px)] pl-[calc(1.5rem+var(--sal))] pr-[calc(1.5rem+var(--sar))] md:flex-row md:items-center md:gap-10 md:overflow-hidden md:px-10 short:flex-row short:items-center short:gap-6">
+        <div data-drag-handle className="grid min-h-0 flex-none touch-none place-items-center md:flex-[1.1] short:flex-1" style={{ touchAction: 'none' }}>
+          <div className="relative w-full max-w-[min(100%,46dvh,440px)] md:max-w-[min(100%,440px)]">
+            <div aria-hidden className="absolute -inset-4 rounded-[32px] bg-accent/15 blur-2xl" />
+            <span
+              aria-hidden
+              className="vinyl left-[16%] top-[-4%] w-[90%]"
+              data-spinning={isPlaying ? 'true' : 'false'}
+              style={{ animationDelay: '-9s' }}
+            />
+            <button type="button" onClick={() => open('image', track.id)} aria-label={t("View cover full size")} className="relative z-10 aspect-square w-full overflow-hidden rounded-2xl shadow-3 ring-1 ring-white/10">
+              <Artwork art={track.artwork} seed={track.id} priority sizes="(min-width: 768px) 460px, 86vw" className="size-full rounded-2xl" />
+            </button>
+          </div>
         </div>
 
         <div className="mx-auto flex w-full max-w-[460px] shrink-0 flex-col gap-2 md:flex-1 short:flex-1">
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
+              <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent-text">
+                {isPlaying ? <Equalizer playing tone="accent" /> : <span className="size-1.5 rounded-full bg-ink-2" />}
+                {isPlaying ? t('Playing') : t('Paused')}
+                {track.genre && <span className="font-medium normal-case tracking-normal text-ink-2">· {track.genre}</span>}
+              </div>
               <h2 className="truncate text-[22px] font-bold leading-tight">{track.title}</h2>
               <Link
                 to={artistPath(track.artist)}
@@ -68,7 +114,7 @@ export default function PlayerModal() {
                   event.preventDefault();
                   goTo(artistPath(track.artist));
                 }}
-                className="inline-flex min-h-11 max-w-full items-center truncate text-[16px] text-ink-1 hover:text-ink-0"
+                className="-my-2 inline-flex min-h-11 max-w-full items-center truncate text-[15px] text-ink-1 hover:text-ink-0"
               >
                 <span className="truncate">{track.artist.username}</span>
               </Link>
@@ -84,8 +130,9 @@ export default function PlayerModal() {
 
           <Seek title={track.title} />
           <Transport size="lg" />
+          <QueuePeek />
 
-          <div className="mt-1 flex items-center justify-between">
+          <div className="mt-0.5 flex items-center justify-between">
             <IconButton label={t("Playback speed, {v0}×", { v0: rate })} onClick={() => open('speed')} className={rate !== 1 ? 'text-accent-text' : ''}>
               <Gauge size={22} aria-hidden />
             </IconButton>
