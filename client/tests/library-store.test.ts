@@ -107,6 +107,17 @@ describe('playlists', () => {
     expect(ids()).toEqual(['b', 'a']);
   });
 
+  it('persists a locally framed cover and restores it after reload', () => {
+    const playlist = lib().createPlaylist('Cover test');
+    const cover = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD';
+    lib().setPlaylistCover(playlist.id, cover);
+    expect(lib().playlists[0]!.cover).toBe(cover);
+
+    useLibrary.setState({ hydrated: false, playlists: [] });
+    lib().hydrate();
+    expect(lib().playlists.find((item) => item.id === playlist.id)?.cover).toBe(cover);
+  });
+
   it('renames and deletes', () => {
     const p = lib().createPlaylist('Old');
     lib().renamePlaylist(p.id, 'New');

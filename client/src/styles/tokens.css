@@ -23,14 +23,14 @@
   --c-ink2: #a39c8d;
   --c-line: rgb(255 244 224 / 0.09);
   --c-line-strong: rgb(255 244 224 / 0.18);
-  --c-accent: #e8a33d;
-  --c-accent-ink: #1a1408;
-  --c-accent-text: #eab04f;
-  --c-accent-soft: rgb(232 163 61 / 0.14);
+  --c-accent: #57e4c1;
+  --c-accent-ink: #071511;
+  --c-accent-text: #77f2d2;
+  --c-accent-soft: rgb(87 228 193 / 0.16);
   --c-danger: #f0776b;
   --c-ok: #6fbf8f;
   --c-warn: #e8b04a;
-  --c-focus: #f2b85c;
+  --c-focus: #77f2d2;
   --c-scrim: rgb(0 0 0 / 0.62);
   --c-glass: rgb(25 24 21 / 0.86);
   --sh1: 0 1px 2px rgb(0 0 0 / 0.4);
@@ -52,14 +52,14 @@
   --c-line-strong: rgb(60 45 20 / 0.22);
   /* A deeper saffron than the dark theme: the light page needs 3:1 around an
      icon-only control such as the play button. */
-  --c-accent: #c47a10;
-  --c-accent-ink: #1a1408;
-  --c-accent-text: #87500a;
-  --c-accent-soft: rgb(196 122 16 / 0.16);
+  --c-accent: #087f68;
+  --c-accent-ink: #ffffff;
+  --c-accent-text: #086b58;
+  --c-accent-soft: rgb(8 127 104 / 0.12);
   --c-danger: #b3261e;
   --c-ok: #176a3b;
   --c-warn: #7d5200;
-  --c-focus: #87500a;
+  --c-focus: #086b58;
   --c-scrim: rgb(28 22 10 / 0.5);
   --c-glass: rgb(255 255 255 / 0.86);
   --sh1: 0 1px 2px rgb(60 45 20 / 0.12);

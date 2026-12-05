@@ -946,3 +946,320 @@ html.scroll-locked #main {
 :root[data-theme='light'] .aura {
   opacity: 0.4;
 }
+
+/* ---------------------------------------------------------------------------
+   Listening-room refresh: editorial page openings, tactile artwork and warm
+   motion. The palette stays tied to the accessible saffron tokens above.
+   --------------------------------------------------------------------------- */
+@layer components {
+  .page-heading {
+    isolation: isolate;
+    padding-bottom: 1rem;
+  }
+
+  .page-heading::before {
+    position: absolute;
+    z-index: -1;
+    top: -3rem;
+    right: -4rem;
+    width: min(64vw, 38rem);
+    height: 12rem;
+    border-radius: 999px;
+    background: radial-gradient(ellipse at center, color-mix(in srgb, var(--c-accent) 18%, transparent), color-mix(in srgb, var(--c-accent) 5%, transparent) 44%, transparent 72%);
+    content: '';
+    pointer-events: none;
+  }
+
+  .page-heading::after {
+    position: absolute;
+    right: 1rem;
+    bottom: 0;
+    left: 1rem;
+    height: 1px;
+    background: linear-gradient(90deg, var(--c-accent), var(--c-line) 28%, transparent 88%);
+    opacity: 0.55;
+    content: '';
+    pointer-events: none;
+  }
+
+  .music-featured {
+    isolation: isolate;
+    border-color: color-mix(in srgb, var(--c-accent) 22%, var(--c-line));
+    background:
+      radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--c-accent) 15%, transparent), transparent 42%),
+      linear-gradient(135deg, var(--c-s1), color-mix(in srgb, var(--c-s2) 64%, var(--c-s1)));
+    transition: border-color 240ms ease, box-shadow 240ms ease, transform 240ms var(--ease-out);
+  }
+
+  .music-featured:hover {
+    border-color: color-mix(in srgb, var(--c-accent) 38%, var(--c-line));
+    box-shadow: var(--sh3);
+  }
+
+  .cover-shade img,
+  .playlist-cover-art,
+  .art-glow img {
+    transition: transform 500ms var(--ease-out), filter 500ms var(--ease-out);
+  }
+
+  .cover-shade:hover img,
+  .cover-shade:focus-visible img,
+  .group\/art:hover .art-glow img,
+  .group\/cover:hover .playlist-cover-art {
+    transform: scale(1.045);
+  }
+
+  .page-enter .grid > li > a,
+  .page-enter .grid > li > .group\/art,
+  .page-enter .grid > li > .group {
+    transition: transform 220ms var(--ease-out), filter 220ms ease;
+  }
+
+  .page-enter .grid > li > a:hover,
+  .page-enter .grid > li > .group\/art:hover,
+  .page-enter .grid > li > .group:hover {
+    transform: translateY(-3px);
+  }
+
+  .page-enter [data-testid='play-tile'],
+  .page-enter .music-featured,
+  .page-enter .rounded-3xl.border {
+    -webkit-backdrop-filter: saturate(1.06);
+    backdrop-filter: saturate(1.06);
+  }
+
+  .page-enter button,
+  .page-enter a {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.playlist-cover-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@media (max-width: 420px) {
+  .music-featured {
+    border-radius: 22px;
+  }
+
+  .page-heading-title {
+    font-size: clamp(1.65rem, 8vw, 2rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cover-shade img,
+  .playlist-cover-art,
+  .art-glow img,
+  .music-featured,
+  .page-enter .grid > li > a,
+  .page-enter .grid > li > .group\/art,
+  .page-enter .grid > li > .group {
+    transition: none !important;
+  }
+}
+
+@layer components {
+  .tabbar a {
+    position: relative;
+    isolation: isolate;
+    transition: color 180ms ease, transform 180ms var(--ease-out);
+  }
+
+  .tabbar a::before {
+    position: absolute;
+    z-index: -1;
+    inset: 6px 12% 5px;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    background: transparent;
+    content: '';
+    transition: background-color 180ms ease, border-color 180ms ease, transform 220ms var(--ease-spring);
+  }
+
+  .tabbar a[aria-current='page']::before {
+    border-color: color-mix(in srgb, var(--c-accent) 22%, transparent);
+    background: var(--c-accent-soft);
+  }
+
+  .tabbar a[aria-current='page'] svg {
+    filter: drop-shadow(0 2px 8px color-mix(in srgb, var(--c-accent) 36%, transparent));
+  }
+
+  @media (hover: hover) {
+    .tabbar a:not([aria-current='page']):hover::before {
+      background: var(--c-s2);
+    }
+
+    .tabbar a:hover svg {
+      transform: translateY(-1px);
+    }
+  }
+
+  .music-featured .vinyl {
+    filter: drop-shadow(0 12px 25px rgb(0 0 0 / 0.28));
+  }
+}
+
+@layer components {
+  .detail-bar {
+    border-bottom: 1px solid transparent;
+  }
+
+  .detail-bar.glass {
+    border-bottom-color: var(--c-line);
+  }
+
+  .group\/track-row img {
+    transition: transform 360ms var(--ease-out), filter 360ms ease;
+  }
+
+  @media (hover: hover) {
+    .group\/track-row:hover img {
+      transform: scale(1.055);
+      filter: saturate(1.08);
+    }
+
+    .group\/track-row:hover [data-testid='play-row'] {
+      color: var(--c-ink0);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group\/track-row img {
+    transition: none !important;
+  }
+}
+
+/* A deliberately bold, image-first landing moment: this is the visual anchor of the
+   product, not another generic gradient card. The local art also loads offline. */
+#app {
+  background-image: radial-gradient(ellipse at 78% 4%, color-mix(in srgb, var(--c-accent) 7%, transparent), transparent 36%);
+}
+
+.discovery-hero {
+  min-height: 320px;
+  isolation: isolate;
+  border: 1px solid color-mix(in srgb, var(--c-accent) 24%, rgb(255 255 255 / 0.12));
+  background: #071713;
+  box-shadow: 0 24px 80px -35px color-mix(in srgb, var(--c-accent) 35%, transparent), 0 16px 42px -28px rgb(0 0 0 / 0.72);
+  contain: paint;
+}
+
+.discovery-hero-image {
+  z-index: -2;
+  animation: hero-image-drift 24s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.discovery-hero-shade {
+  z-index: -1;
+  background:
+    linear-gradient(90deg, rgb(4 12 10 / 0.94) 0%, rgb(5 15 13 / 0.82) 35%, rgb(5 15 13 / 0.28) 74%, rgb(5 15 13 / 0.08) 100%),
+    linear-gradient(0deg, rgb(4 12 10 / 0.52), transparent 50%),
+    radial-gradient(ellipse at 75% 20%, color-mix(in srgb, var(--c-accent) 19%, transparent), transparent 46%);
+}
+
+.discovery-orbit {
+  z-index: 0;
+  pointer-events: none;
+  animation: orbit-breathe 8s ease-in-out infinite alternate;
+  box-shadow: 0 0 50px color-mix(in srgb, var(--c-accent) 12%, transparent), inset 0 0 36px color-mix(in srgb, var(--c-accent) 6%, transparent);
+}
+
+.discovery-orbit--inner {
+  animation-delay: -3s;
+  animation-duration: 10s;
+}
+
+.discovery-kicker {
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+}
+
+.discovery-hero h2 {
+  text-shadow: 0 8px 34px rgb(0 0 0 / 0.48);
+  animation: hero-copy-in 700ms var(--ease-out) both;
+}
+
+.discovery-hero-content > p:not(.discovery-kicker) {
+  animation: hero-copy-in 800ms 80ms var(--ease-out) both;
+}
+
+.discovery-hero-content > div {
+  animation: hero-copy-in 850ms 150ms var(--ease-out) both;
+}
+
+.hero-cta {
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--c-accent) 22%, transparent);
+  transition: transform 200ms var(--ease-spring), box-shadow 200ms ease, filter 200ms ease;
+}
+
+.hero-cta:hover {
+  transform: translateY(-2px) scale(1.025);
+  box-shadow: 0 12px 34px color-mix(in srgb, var(--c-accent) 34%, transparent);
+  filter: brightness(1.06);
+}
+
+.hero-cta-secondary:hover {
+  transform: translateY(-2px);
+}
+
+.discovery-equalizer {
+  opacity: 0.7;
+}
+
+.discovery-equalizer span {
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(to top, var(--c-accent), rgb(255 255 255 / 0.72));
+  transform-origin: bottom;
+  animation: equalize 1.25s ease-in-out infinite;
+}
+
+@keyframes hero-image-drift {
+  from { transform: scale(1.02) translate3d(0, 0, 0); }
+  to { transform: scale(1.09) translate3d(-1%, 1%, 0); }
+}
+
+@keyframes orbit-breathe {
+  from { transform: scale(0.97) rotate(-8deg); opacity: 0.45; }
+  to { transform: scale(1.04) rotate(8deg); opacity: 0.95; }
+}
+
+@keyframes hero-copy-in {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@media (max-width: 520px) {
+  .discovery-hero {
+    min-height: 340px;
+    border-radius: 24px;
+  }
+
+  .discovery-hero-shade {
+    background:
+      linear-gradient(90deg, rgb(4 12 10 / 0.86), rgb(5 15 13 / 0.52) 78%, rgb(5 15 13 / 0.28)),
+      linear-gradient(0deg, rgb(4 12 10 / 0.76), transparent 72%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .discovery-hero-image,
+  .discovery-orbit,
+  .discovery-hero h2,
+  .discovery-hero-content > p:not(.discovery-kicker),
+  .discovery-hero-content > div {
+    animation: none !important;
+  }
+
+  .hero-cta,
+  .hero-cta-secondary {
+    transition: none !important;
+  }
+}
