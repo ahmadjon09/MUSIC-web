@@ -60,8 +60,7 @@ DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
     "https://auralis-client.pages.dev",
     "https://*.auralis-client.pages.dev",
     "https://auralis.vebox.uz",
-    "https://base.vebox.uz",
-    "https://*.vebox.uz",
+    "https://ahmadjon09-fd33d.hf.space",
 )
 
 
@@ -174,14 +173,10 @@ class Settings:
     status_probe_interval_seconds: int = 60
     status_retention_days: int = 90
 
-    # Ops & Zero-Worker Cloudflare Tunnel / DNS Proxy
+    # Ops
     log_json: bool = True
     internal_metrics_token: str = ""
     blocklist_path: str = "blocklist.json"
-    cloudflare_tunnel_token: str = ""
-    cloudflare_tunnel_protocol: str = "http2"
-    public_api_origin: str = "https://base.vebox.uz"
-    public_site_origin: str = "https://auralis.vebox.uz"
     extra: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -285,8 +280,4 @@ def get_settings() -> Settings:
         recognize_concurrency=env_int("RECOGNIZE_CONCURRENCY", 8),
         internal_metrics_token=env_str("INTERNAL_METRICS_TOKEN", ""),
         blocklist_path=env_str("BLOCKLIST_PATH", "blocklist.json"),
-        cloudflare_tunnel_token=env_str("CLOUDFLARE_TUNNEL_TOKEN", "") or env_str("TUNNEL_TOKEN", ""),
-        cloudflare_tunnel_protocol=env_str("CLOUDFLARE_TUNNEL_PROTOCOL", "http2"),
-        public_api_origin=env_str("PUBLIC_API_ORIGIN", "") or env_str("PUBLIC_API_BASE", "https://base.vebox.uz"),
-        public_site_origin=env_str("PUBLIC_SITE_URL", "https://auralis.vebox.uz"),
     )

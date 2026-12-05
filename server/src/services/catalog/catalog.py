@@ -56,17 +56,7 @@ from .shape import (
     publish_discovery_artist,
     publish_playlist,
 )
-from .text import (
-    fold,
-    match_score,
-    norm_key,
-    query_relevance_score,
-    rank_artists_for_query,
-    rank_playlists_for_query,
-    rank_tracks_for_query,
-    search_tokens,
-    slugify,
-)
+from .text import fold, match_score, norm_key, slugify
 
 log = logging.getLogger("auralis.catalog")
 
@@ -447,28 +437,16 @@ class Catalog:
                 or not row.duration_s
                 or row.duration_s * 1000 <= self.settings.max_track_duration_ms
             ]
-            # Sort primary rows by relevance to query while preserving source stability on ties
-            if len(rows) > 1:
-                scored_rows = [
-                    (query_relevance_score(query, r.artist, r.title), -idx, r)
-                    for idx, r in enumerate(rows)
-                ]
-                q_letters = sum(len(t) for t in search_tokens(query))
-                direct_rows = [entry for entry in scored_rows if entry[0][1]]
-                if q_letters >= 3 and len(direct_rows) >= 5:
-                    scored_rows = direct_rows
-                scored_rows.sort(key=lambda item: (item[0][1], round(item[0][0], 2), item[1]), reverse=True)
-                rows = [item[2] for item in scored_rows]
-
             primary_page = await self.publish_rows(rows[p_off : p_off + limit])
             discovery_page = await self.publish_discovery_tracks(d_items)
+            # Put discovery first and reserve roughly one third of each page for
+            # the regional listing without hiding the wider catalogue beneath it.
             out, p_used, d_used = merge_source_page(
                 primary_page,
                 discovery_page,
                 limit,
                 primary_keys={norm_key(row.artist, row.title) for row in rows},
             )
-            out = rank_tracks_for_query(query, out)
 
             p_new = p_off + p_used
             if d_used < len(d_items):
@@ -496,8 +474,7 @@ class Catalog:
             extra: list[dict[str, Any]] = []
             if offset == 0:
                 extra = await self._primary_artists(query, {a["username"].casefold() for a in published})
-            ranked = rank_artists_for_query(query, published + extra)
-            return ranked[:limit], next_cursor, total + len(extra)
+            return published + extra, next_cursor, total + len(extra)
 
         return await self.cached("search_artists", f"{query.casefold()}|{limit}|{offset}", self.settings.search_cache_ttl_seconds, run)
 
@@ -533,8 +510,7 @@ class Catalog:
                 items, next_cursor, total = await self.discovery.search_playlists(query, limit=limit, offset=offset)
             except _SOFT_ERRORS:
                 return [], None, 0
-            published = [publish_playlist(i, self._sign) for i in items]
-            return rank_playlists_for_query(query, published), next_cursor, total
+            return [publish_playlist(i, self._sign) for i in items], next_cursor, total
 
         return await self.cached("search_playlists", f"{query.casefold()}|{limit}|{offset}", self.settings.search_cache_ttl_seconds, run)
 

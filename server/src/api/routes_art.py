@@ -1,24 +1,23 @@
 """Cover art and artist images, always from our own address.
 
-Public so ``<img>`` tags and social/search crawlers (Telegram, Facebook, X/Twitter,
-WhatsApp, Googlebot) can fetch cover art without custom headers or Referer blocks.
-Responses are immutable for real images and short-lived for generated placeholders,
-so Cloudflare's edge caches them aggressively while allowing later lookups to
-replace placeholders.
+Public in the sense that an ``<img>`` tag can load them (no custom headers), but
+still behind the origin gate, which accepts the page's ``Referer``. Responses are
+immutable for real images and short-lived for generated placeholders, so the edge
+can cache them hard and a later successful lookup still replaces a placeholder.
 """
 
 from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 
 from ..core.errors import NotFound
 from ..services.artwork import ArtResult, open_remote
 from ..services.catalog.ids import is_primary_track, validate_artist_id, validate_track_id
-from .deps import ServicesDep, _need
+from .deps import ServicesDep, _need, require_origin_header
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_origin_header)])
 
 SizeParam = Annotated[str, Query(pattern="^(sm|md|lg)$")]
 
@@ -26,11 +25,9 @@ SizeParam = Annotated[str, Query(pattern="^(sm|md|lg)$")]
 def _respond(result: ArtResult, if_none_match: str | None) -> Response:
     headers = {
         "Cache-Control": result.cache_control,
-        "CDN-Cache-Control": result.cache_control,
         "ETag": result.etag,
         "X-Content-Type-Options": "nosniff",
         "Cross-Origin-Resource-Policy": "cross-origin",
-        "Access-Control-Allow-Origin": "*",
     }
     if result.content_type == "image/svg+xml":
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'"

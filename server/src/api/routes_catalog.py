@@ -64,19 +64,15 @@ async def search(
     if type == "artists":
         items, next_cursor, total = await catalog.search_artists(query, limit=limit, cursor=cursor)
         response.headers["X-Auralis-Source"] = catalog.source_header()
-        response.headers["Cache-Control"] = "public, max-age=120, stale-while-revalidate=600"
         return ArtistList(items=[Artist(**i) for i in items], next_cursor=next_cursor, total=total)
     if type == "playlists":
         items, next_cursor, total = await catalog.search_playlists(query, limit=limit, cursor=cursor)
         response.headers["X-Auralis-Source"] = catalog.source_header()
-        response.headers["Cache-Control"] = "public, max-age=120, stale-while-revalidate=600"
         return PlaylistList(items=[Playlist(**i) for i in items], next_cursor=next_cursor, total=total)
 
     items, next_cursor, total = await catalog.search_tracks(query, limit=limit, cursor=cursor)
     sources = catalog.source_header()
     response.headers["X-Auralis-Source"] = sources
-    if user is None:
-        response.headers["Cache-Control"] = "public, max-age=120, stale-while-revalidate=600"
     primary_count = sum(1 for item in items if is_primary_track(str(item.get("id") or "")))
     log.info("search", extra={"extra_fields": {
         "q": query[:40],
@@ -96,12 +92,11 @@ async def search(
 
 @router.get("/search/suggest", response_model=dict)
 async def suggest(
-    services: ServicesDep, client: ClientDep, catalog: CatalogDep, response: Response,
+    services: ServicesDep, client: ClientDep, catalog: CatalogDep,
     q: Annotated[str, Query(min_length=1, max_length=80)],
 ) -> dict[str, Any]:
     services.search_limiter.check(client.session.sid, cost=0.5)
     payload = await catalog.suggest(" ".join(q.split()))
-    response.headers["Cache-Control"] = "public, max-age=120, stale-while-revalidate=600"
     return {
         "tracks": [Track(**t).model_dump() for t in payload["tracks"]],
         "artists": [Artist(**a).model_dump() for a in payload["artists"]],
@@ -175,21 +170,19 @@ async def track_lookup(
 # artists
 # --------------------------------------------------------------------------- #
 @router.get("/artists/{artist_id}", response_model=Artist)
-async def artist_detail(services: ServicesDep, client: ClientDep, catalog: CatalogDep, response: Response, artist_id: str) -> Artist:
+async def artist_detail(services: ServicesDep, client: ClientDep, catalog: CatalogDep, artist_id: str) -> Artist:
     services.search_limiter.check(client.session.sid, cost=0.5)
-    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=900"
     return Artist(**await catalog.get_artist(validate_artist_id(artist_id)))
 
 
 @router.get("/artists/{artist_id}/tracks", response_model=TrackList)
 async def artist_tracks(
-    services: ServicesDep, client: ClientDep, catalog: CatalogDep, response: Response, artist_id: str,
+    services: ServicesDep, client: ClientDep, catalog: CatalogDep, artist_id: str,
     limit: Annotated[int, Query(ge=1, le=50)] = 24,
     cursor: str | None = None,
 ) -> TrackList:
     services.search_limiter.check(client.session.sid, cost=0.5)
     items, next_cursor = await catalog.artist_tracks(validate_artist_id(artist_id), limit=limit, cursor=cursor)
-    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=900"
     return _track_list(items, next_cursor)
 
 
@@ -197,9 +190,8 @@ async def artist_tracks(
 # playlists
 # --------------------------------------------------------------------------- #
 @router.get("/playlists/{playlist_id}", response_model=Playlist)
-async def playlist_detail(services: ServicesDep, client: ClientDep, catalog: CatalogDep, response: Response, playlist_id: str) -> Playlist:
+async def playlist_detail(services: ServicesDep, client: ClientDep, catalog: CatalogDep, playlist_id: str) -> Playlist:
     services.search_limiter.check(client.session.sid, cost=0.5)
-    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=900"
     return Playlist(**await catalog.get_playlist(validate_id(playlist_id)))
 
 
