@@ -6,11 +6,9 @@ import { framedSquare } from '../features/crop';
 import { startCrop } from '../features/cropSession';
 import { ACCEPTED_PHOTO_TYPES, fileName, photoProblem } from '../features/photoPicker';
 import { usePlaylist, usePlaylistRelated, useSeededPicks } from '../data/queries';
-import { api } from '../lib/api';
 import { formatLongDuration } from '../lib/format';
 import { isLocalPlaylist, playlistPath } from '../lib/nav';
 import { useModals } from '../modals/useModals';
-import { useAccount } from '../stores/account';
 import { playlistTracks, useLibrary } from '../stores/library';
 import { toast } from '../stores/toast';
 import { Artwork } from '../ui/Artwork';
@@ -57,19 +55,9 @@ function LocalPlaylist({ id }: { id: string }) {
       file: picked,
       playlistId,
       commit: async (crop) => {
-        const framed = await framedSquare(picked, crop, useAccount.getState().user ? 512 : 256);
-        let cover = framed;
-        if (useAccount.getState().user) {
-          try {
-            const blob = await (await fetch(framed)).blob();
-            const uploaded = await api.uploadMediaImage(blob);
-            if (!uploaded.url) throw new Error('upload_failed');
-            cover = uploaded.url;
-          } catch {
-            toast.error(t("Couldn't upload cover. Try again in a moment."));
-            return;
-          }
-        }
+        // Local playlists (and their covers) belong to this browser. Keeping the
+        // compact framed image as a data URL makes it survive reloads and work offline.
+        const cover = await framedSquare(picked, crop, 320);
         useLibrary.getState().setPlaylistCover(playlistId, cover);
         toast.success(t("Cover updated"));
         close();
@@ -98,7 +86,7 @@ function LocalPlaylist({ id }: { id: string }) {
           fallback="/library"
           trailing={
             <>
-              <IconButton label={playlist.cover ? t("Change cover") : t("Add a cover")} onClick={() => coverInput.current?.click()}>
+              <IconButton label={playlist.cover ? t("Change cover") : t("Add a cover")} onClick={() => { if (coverInput.current) { coverInput.current.value = ''; coverInput.current.click(); } }}>
                 <ImagePlus size={20} aria-hidden />
               </IconButton>
               <IconButton label={t("Rename playlist")} onClick={() => open('rename', playlist.id)}>
@@ -111,7 +99,17 @@ function LocalPlaylist({ id }: { id: string }) {
           }
         />
         <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:items-end sm:text-left md:gap-6 md:px-6">
-          <PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="size-44 shrink-0 shadow-3" />
+          <div className="group/cover relative size-44 shrink-0">
+            <PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="size-full shadow-3" />
+            <button
+              type="button"
+              onClick={() => { if (coverInput.current) { coverInput.current.value = ''; coverInput.current.click(); } }}
+              className="absolute inset-x-2 bottom-2 flex min-h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/65 px-3 text-[12px] font-bold text-white opacity-100 shadow-2 backdrop-blur-md transition-[transform,background-color] hover:bg-black/80 active:scale-[0.98] sm:opacity-0 sm:group-hover/cover:opacity-100 sm:group-focus-within/cover:opacity-100"
+            >
+              <ImagePlus size={16} aria-hidden />
+              {playlist.cover ? t("Change cover") : t("Add a cover")}
+            </button>
+          </div>
           <div className="min-w-0">
             <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{t("Playlist")}</p>
             <h1 className="mt-1 text-[30px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[42px]">{playlist.name}</h1>

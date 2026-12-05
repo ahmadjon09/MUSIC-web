@@ -39,11 +39,11 @@ export function PageHeader({
   eyebrow?: string;
 }) {
   return (
-    <header className={cn('flex items-end gap-3 px-4 pb-3 pt-[calc(var(--sat)+20px)]', className)}>
-      <div className="min-w-0 flex-1">
-        {eyebrow && <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-accent-text">{eyebrow}</p>}
-        <h1 className="truncate text-[28px] font-bold leading-tight tracking-tight">{title}</h1>
-        {sub && <p className="mt-0.5 text-[14px] leading-snug text-ink-1">{sub}</p>}
+    <header className={cn('page-heading relative isolate flex items-end gap-3 px-4 pb-4 pt-[calc(var(--sat)+24px)]', className)}>
+      <div className="relative min-w-0 flex-1">
+        {eyebrow && <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-accent-text">{eyebrow}</p>}
+        <h1 className="page-heading-title truncate text-[30px] font-extrabold leading-tight tracking-[-0.04em] sm:text-[34px]">{title}</h1>
+        {sub && <p className="mt-1 max-w-[44rem] text-[14px] leading-relaxed text-ink-1 sm:text-[15px]">{sub}</p>}
       </div>
       {actions}
     </header>

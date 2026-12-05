@@ -57,7 +57,7 @@ export function DetailBar({ title, trailing, fallback }: { title: string; traili
   return (
     <div
       className={cn(
-        'sticky top-0 z-header flex min-h-14 items-center gap-1 px-2 transition-[background-color,box-shadow] duration-200',
+        'detail-bar sticky top-0 z-header flex min-h-14 items-center gap-1 px-2 transition-[background-color,box-shadow] duration-200',
         'pt-[var(--sat)] pl-[calc(0.5rem+var(--sal))] pr-[calc(0.5rem+var(--sar))]',
         solid ? 'glass shadow-1' : 'bg-transparent',
       )}

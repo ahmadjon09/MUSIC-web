@@ -69,7 +69,7 @@ function Featured({ track, onPlay }: { track: Track; onPlay: () => void }) {
   return (
     <section
       aria-labelledby="featured-title"
-      className="relative overflow-hidden rounded-3xl border border-line bg-surface-1 p-4 shadow-2 sm:p-6"
+      className="music-featured relative overflow-hidden rounded-[28px] border border-line bg-surface-1 p-4 shadow-2 sm:p-6"
     >
       <Aura color={aura} seed={track.id} intensity={0.5} />
       <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/10 to-transparent" />
@@ -220,8 +220,39 @@ export default function Home() {
         }
       />
 
+      <section className="discovery-hero relative mx-4 mt-3 overflow-hidden rounded-[30px]" aria-labelledby="discovery-title" data-testid="discovery-hero">
+        <img src="/images/listening-room.jpg" alt="" aria-hidden className="discovery-hero-image absolute inset-0 size-full object-cover" />
+        <div aria-hidden className="discovery-hero-shade absolute inset-0" />
+        <div aria-hidden className="discovery-orbit absolute -right-10 -top-16 size-64 rounded-full border border-white/15 sm:right-8 sm:top-[-5rem] sm:size-80" />
+        <div aria-hidden className="discovery-orbit discovery-orbit--inner absolute -right-2 top-[-2rem] size-48 rounded-full border border-white/10 sm:right-16 sm:top-[-3rem] sm:size-64" />
+        <div className="discovery-hero-content relative z-10 flex min-h-[320px] max-w-2xl flex-col items-start justify-end px-5 pb-6 pt-16 sm:min-h-[360px] sm:px-8 sm:pb-9 lg:min-h-[390px] lg:px-11">
+          <p className="discovery-kicker mb-3 inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/25 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.2em] text-white/90 backdrop-blur-md">
+            <Sparkles size={13} aria-hidden /> {t('Welcome to Auralis')}
+          </p>
+          <h2 id="discovery-title" className="max-w-xl text-[38px] font-black leading-[0.98] tracking-[-0.055em] text-white sm:text-[54px] lg:text-[64px]">
+            {t('A sound for every mood.')}
+          </h2>
+          <p className="mt-3 max-w-lg text-[14px] leading-relaxed text-white/80 sm:text-[16px]">
+            {t('Music, everywhere. Start with what is playing right now.')}
+          </p>
+          <div className="mt-5 flex flex-wrap gap-3">
+            <Link to="/search" className={buttonClasses({ variant: 'primary', className: 'hero-cta min-h-12 rounded-full px-5 font-bold' })}>
+              <Search size={17} aria-hidden /> {t('Find music')}
+            </Link>
+            <Link to="/recognize" className="hero-cta-secondary inline-flex min-h-12 items-center gap-2 rounded-full border border-white/25 bg-white/10 px-5 text-[14px] font-bold text-white backdrop-blur-md transition hover:bg-white/20">
+              <Play size={16} fill="currentColor" aria-hidden /> {t('Listen')}
+            </Link>
+          </div>
+        </div>
+        <div aria-hidden className="discovery-equalizer absolute bottom-8 right-8 hidden items-end gap-1 sm:flex">
+          {[18, 32, 12, 44, 24, 54, 28, 42, 16, 34, 22, 48].map((height, index) => (
+            <span key={index} style={{ height, animationDelay: `${index * -0.13}s` }} />
+          ))}
+        </div>
+      </section>
+
       {featured && (
-        <div className="mx-4 mt-1 grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="mx-4 mt-5 grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
           <Featured track={featured} onPlay={() => playTrending(0)} />
           {trending.length > 1 && (
             <aside aria-label={t('Next in the charts')} className="hidden flex-col rounded-3xl border border-line bg-surface-1 p-3 shadow-2 lg:flex">

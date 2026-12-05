@@ -26,7 +26,7 @@ export function PlaylistCover({
         src={cover}
         alt=""
         aria-hidden
-        className={cn('aspect-square rounded-md bg-surface-3 object-cover', fillWidth && 'w-full', className)}
+        className={cn('playlist-cover-art aspect-square rounded-md bg-surface-3 object-cover', fillWidth && 'w-full', className)}
       />
     );
   }
@@ -39,12 +39,12 @@ export function PlaylistCover({
     );
   }
   if (shown.length < 4) {
-    return <Artwork art={shown[0]!.artwork} seed={`${seed}-${shown[0]!.id}`} sizes="160px" className={cn(fillWidth && 'w-full', className)} />;
+    return <Artwork art={shown[0]!.artwork} seed={`${seed}-${shown[0]!.id}`} sizes="160px" className={cn('playlist-cover-art', fillWidth && 'w-full', className)} />;
   }
   return (
     <div className={cn('grid aspect-square grid-cols-2 grid-rows-2 overflow-hidden rounded-md bg-surface-2', fillWidth && 'w-full', className)} aria-hidden>
       {shown.map((track) => (
-        <Artwork key={track.id} art={track.artwork} seed={track.id} sizes="80px" className="rounded-none" />
+        <Artwork key={track.id} art={track.artwork} seed={track.id} sizes="80px" className="playlist-cover-art rounded-none" />
       ))}
     </div>
   );

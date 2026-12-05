@@ -47,7 +47,7 @@ export const TrackRow = memo(function TrackRow({ track, onPlay, rank, trailing }
   const { open } = useModals();
 
   return (
-    <div className={cn('flex h-16 items-center gap-1 pl-4 pr-1', !track.playable && 'opacity-50')}>
+    <div className={cn('group/track-row flex h-16 items-center gap-1 rounded-xl pl-4 pr-1 transition-colors duration-200 hover:bg-surface-2/65', !track.playable && 'opacity-50')}>
       {rank !== undefined && <span className="w-6 shrink-0 text-center text-[14px] tabular-nums text-ink-2">{rank}</span>}
       <button
         type="button"
