@@ -56,7 +56,7 @@ from .shape import (
     publish_discovery_artist,
     publish_playlist,
 )
-from .text import fold, match_score, norm_key, slugify
+from .text import fold, match_score, norm_key, relevance, slugify
 
 log = logging.getLogger("auralis.catalog")
 
@@ -107,28 +107,81 @@ def merge_source_page(
     limit: int,
     *,
     primary_keys: set[str] | None = None,
+    query: str | None = None,
 ) -> tuple[list[dict[str, Any]], int, int]:
-    """Interleave two already-ranked pages and report source rows consumed."""
-    out: list[dict[str, Any]] = []
+    """Interleave two already-ranked pages and report source rows consumed.
+
+    Without ``query`` this keeps whichever source has rows left, primary first.
+    With it, both pages are ranked together by how well each track answers the
+    words that were typed (``text.relevance``), then by engagement, so an exact
+    match found by the second source is not pushed below weaker matches from the
+    first one. Order inside one score still follows the source's own ranking.
+    """
     seen: set[str] = set()
     primary_keys = (primary_keys or set()) | {_track_key(track) for track in primary}
+
+    def take_source_first() -> tuple[list[dict[str, Any]], int, int]:
+        out: list[dict[str, Any]] = []
+        p_used = d_used = 0
+        while len(out) < limit and (p_used < len(primary) or d_used < len(discovery)):
+            take_primary = p_used < len(primary)
+            if take_primary:
+                track = primary[p_used]
+                p_used += 1
+            else:
+                track = discovery[d_used]
+                d_used += 1
+            key = _track_key(track)
+            # Keep the local catalogue's canonical row when the discovery source has
+            # another upload of the same recording (often with a bracketed suffix).
+            if not take_primary and key in primary_keys:
+                continue
+            if key not in seen:
+                seen.add(key)
+                out.append(track)
+        return out, p_used, d_used
+
+    if not query or not (primary and discovery):
+        return take_source_first()
+
+    def score(index: int, track: dict[str, Any]) -> tuple[float, float, int]:
+        artist = str((track.get("artist") or {}).get("username") or "")
+        title = str(track.get("title") or "")
+        # A later row is never worth more than an earlier one from the same source
+        # unless the words fit it better: index breaks ties without reordering.
+        return (round(relevance(query, artist, title), 3), round(engagement_score(track), 3), -index)
+
+    pool: list[tuple[int, int, dict[str, Any]]] = [
+        (0, index, track) for index, track in enumerate(primary)
+    ]
+    pool.extend((1, index, track) for index, track in enumerate(discovery))
+    # Something that answers one of the words always outranks something that answers
+    # none of them, so a loose hit is never padded above an exact one. Rows that match
+    # nothing stay at the bottom instead of vanishing, which keeps a page full when a
+    # source's results are sparse.
+    pool.sort(
+        key=lambda item: (
+            score(item[1], item[2])[0] > 0,
+            *score(item[1], item[2]),
+            item[0] == 0,
+        ),
+        reverse=True,
+    )
+
+    out: list[dict[str, Any]] = []
     p_used = d_used = 0
-    while len(out) < limit and (p_used < len(primary) or d_used < len(discovery)):
-        take_primary = p_used < len(primary)
-        if take_primary:
-            track = primary[p_used]
-            p_used += 1
-        else:
-            track = discovery[d_used]
-            d_used += 1
+    for source, index, track in pool:
+        if len(out) >= limit:
+            break
+        p_used = max(p_used, index + 1) if source == 0 else p_used
+        d_used = max(d_used, index + 1) if source == 1 else d_used
         key = _track_key(track)
-        # Keep the local catalogue's canonical row when the discovery source has
-        # another upload of the same recording (often with a bracketed suffix).
-        if not take_primary and key in primary_keys:
+        if source == 1 and key in primary_keys:
             continue
-        if key not in seen:
-            seen.add(key)
-            out.append(track)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(track)
     return out, p_used, d_used
 
 
@@ -446,6 +499,7 @@ class Catalog:
                 discovery_page,
                 limit,
                 primary_keys={norm_key(row.artist, row.title) for row in rows},
+                query=query,
             )
 
             p_new = p_off + p_used

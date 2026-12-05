@@ -1,10 +1,11 @@
 import { t } from '../lib/i18n';
 import { Clock, Search as SearchIcon, X } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { flattenItems, useGenres, useSearchArtists, useSearchPlaylists, useSearchTracks } from '../data/queries';
 import { useLibrary } from '../stores/library';
 import { ArtistCard, GenreTile, PlaylistCard } from '../ui/Cards';
+import { useDebounced } from '../ui/hooks';
 import { PageHeader, usePageTitle } from '../ui/Page';
 import { Segmented } from '../ui/Segmented';
 import { EmptyState, ErrorState } from '../ui/States';
@@ -59,7 +60,12 @@ function Results({ q, kind }: { q: string; kind: Kind }) {
   const playlists = useSearchPlaylists(kind === 'playlists' ? q : '');
   if (kind === 'tracks') {
     return (
-      <TrackQueryList query={tracks} label={t("Search: {v0}", { v0: q })} href={`/search?q=${encodeURIComponent(q)}`} empty={{ title: t("Nothing for “{v0}”", { v0: q }), body: t("Check the spelling, try fewer words, or look under Artists and Playlists.") }} />
+      <TrackQueryList
+        query={tracks}
+        label={t("Search: {v0}", { v0: q })}
+        href={`/search?q=${encodeURIComponent(q)}`}
+        empty={{ title: t("Nothing for “{v0}”", { v0: q }), body: t("Check the spelling, try fewer words, or look under Artists and Playlists.") }}
+      />
     );
   }
   if (kind === 'artists') return <GridResults query={artists} render={(a) => <ArtistCard artist={a} />} empty={t("No artists matched “{v0}”.", { v0: q })} />;
@@ -81,7 +87,27 @@ export default function Search() {
     keywords: q ? [q, `${q} song`, `${q} music`] : ['search music', 'find songs', 'search artists', 'search playlists'],
   });
 
-  useEffect(() => setDraft(q), [q]);
+  const input = useRef<HTMLInputElement>(null);
+
+  // The address is the truth, except while someone is typing in the box: a result page
+  // arriving late must not overwrite the letters after the ones it was asked for.
+  useEffect(() => {
+    if (document.activeElement !== input.current) setDraft(q);
+  }, [q]);
+
+  // Types like the overlay does: the results page follows the box after a pause, so a
+  // listener who mistyped one letter does not have to press anything to be corrected.
+  // Enter still submits at once, and Back keeps working because a new search replaces
+  // the previous entry rather than stacking up history.
+  const settledDraft = useDebounced(draft.trim().slice(0, 120), 450);
+  useEffect(() => {
+    if (!settledDraft || settledDraft === q) return;
+    const search = new URLSearchParams();
+    search.set('q', settledDraft);
+    if (kind !== 'tracks') search.set('type', kind);
+    navigate({ pathname: '/search', search: `?${search}` }, { replace: Boolean(q) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledDraft]);
 
   // One place records a search, so one search is one record: whether it came from this
   // box, the overlay, a recent-search tap or a link. A refresh of the same results is not another search.
@@ -122,6 +148,7 @@ export default function Search() {
         <div className="relative">
           <SearchIcon size={20} aria-hidden className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-2" />
           <input
+            ref={input}
             type="search"
             name="q"
             value={draft}

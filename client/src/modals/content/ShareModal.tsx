@@ -1,5 +1,5 @@
 import { t } from '../../lib/i18n';
-import { Copy, Image as ImageIcon, Share2 } from 'lucide-react';
+import { Copy, Share2 } from 'lucide-react';
 import { isLocalPlaylist, playlistPath, trackPath, artistPath } from '../../lib/nav';
 import { shareCardUrl } from '../../lib/seo';
 import { toast } from '../../stores/toast';
@@ -47,12 +47,9 @@ export default function ShareModal({ args }: ModalContentProps) {
       <ModalHeader title={t('Share')} onClose={close} />
       <ModalBody>
         {track && <TrackSummary track={track} />}
-        <div
-          className="selectable mb-4 break-all rounded-lg bg-surface-2 px-4 py-3 text-[14px] text-ink-1"
-          aria-label={t('Link')}
-        >
+        <p className="selectable mb-4 break-all rounded-lg bg-surface-2 px-4 py-3 text-[14px] text-ink-1" aria-label={t('Link')}>
           {url}
-        </div>
+        </p>
         <div className="flex flex-col gap-3">
           {canShare && (
             <Button
@@ -60,6 +57,8 @@ export default function ShareModal({ args }: ModalContentProps) {
               icon={<Share2 size={20} aria-hidden />}
               onClick={async () => {
                 try {
+                  // Still the link with the generated preview card, now inside the one
+                  // button instead of a second one that only copied it.
                   await navigator.share({ title: text, text, url: shareTarget });
                   close();
                 } catch {
@@ -82,20 +81,6 @@ export default function ShareModal({ args }: ModalContentProps) {
           >
             {t('Copy link')}
           </Button>
-          {hasRichCard && (
-            <Button
-              variant="secondary"
-              icon={<ImageIcon size={20} aria-hidden />}
-              onClick={async () => {
-                if (await copyText(previewUrl)) {
-                  toast.success(t('Link copied'));
-                  close();
-                } else toast.error(t("Couldn't copy the link. Select it above instead."));
-              }}
-            >
-              {t('Copy preview link')}
-            </Button>
-          )}
         </div>
       </ModalBody>
     </>
