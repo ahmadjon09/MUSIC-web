@@ -126,7 +126,8 @@ actually is, a static-assets-only Worker, in the root `wrangler.jsonc`:
     "directory": "./client/dist/client",
     "not_found_handling": "single-page-application"
   },
-  "build": { "command": "cd client && npm ci && npm run build" }
+  // works from the repo root and from `client/` (a dashboard build's root directory)
+  "build": { "command": "if [ -f client/package.json ]; then cd client; fi && npm ci && npm run build" }
 }
 ```
 
@@ -135,6 +136,23 @@ There is no `main` script, no `functions/`, no OpenNext and no request-time prox
 fallback: `/track/:id`, `/artist/:id` and `/playlist/:id` answer `200` with `index.html`.
 `build.command` runs inside `wrangler deploy`, so the dashboard's build command can stay
 empty and a fresh checkout still produces `client/dist/client`.
+
+The command must not start with a bare `cd client`. A Cloudflare build whose **root
+directory** is `client` (the Pages-era setting, and what the dashboard had) runs
+`wrangler deploy` from inside `client`, so `cd client` fails and the build ends with:
+
+```text
+[custom build] Running: cd client && npm ci && npm run build
+[custom build] /bin/sh: 1: cd: can't cd to client
+✘ [ERROR] Running custom build ... failed
+```
+
+Note that this happens *after* `Success: Build command completed`: the dashboard's own
+`npm run build` already produced `client/dist/client`, and only wrangler's repeat build
+breaks. `[ -f client/package.json ]` decides which directory wrangler is in, and
+`assets.directory` is resolved against the config file, so one command serves both.
+Setting the dashboard's root directory to the repository root works too, and the guard
+costs nothing.
 
 Directory URLs answer `307` to the trailing-slash form (`/about` -> `/about/`), which is
 what `trailingSlash: true` already produces in every internal link. `_headers` is read

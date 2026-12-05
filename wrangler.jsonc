@@ -7,13 +7,19 @@
   "name": "auralis-client",
   "compatibility_date": "2026-12-05",
   "assets": {
+    // Relative to this file, which wrangler finds by walking up from wherever
+    // it starts, so one path serves both `wrangler deploy` in the repo root and
+    // a dashboard build whose root directory is `client`.
     "directory": "./client/dist/client",
     // Pages' built-in SPA fallback, now the Workers equivalent: unknown paths
     // (`/track/:id`, `/artist/:id`, `/playlist/:id`) answer 200 with index.html.
     "not_found_handling": "single-page-application"
   },
   // Runs inside `wrangler deploy`, so the dashboard build command can stay empty.
+  // A dash shell has no `[[`; and the `test -f` guard means the command builds the
+  // export whether wrangler starts in the repo root or inside `client`, which is
+  // exactly what a Cloudflare build with root directory `client` does.
   "build": {
-    "command": "cd client && npm ci && npm run build"
+    "command": "if [ -f client/package.json ]; then cd client; fi && npm ci && npm run build"
   }
 }
