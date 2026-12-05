@@ -56,6 +56,19 @@ export function genreColors(slug: string): [string, string] {
   return [`hsl(${hue} 52% 34%)`, `hsl(${(hue + 38) % 360} 58% 22%)`];
 }
 
+/** The same genre colour as an `R G B` triplet, for gradients and the aura. */
+export function genreAura(slug: string): string {
+  let hash = 0;
+  for (let i = 0; i < slug.length; i += 1) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
+  const hue = hash % 360;
+  const s = 0.52;
+  const l = 0.42;
+  const k = (n: number) => (n + hue / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return `${Math.round(f(0) * 255)} ${Math.round(f(8) * 255)} ${Math.round(f(4) * 255)}`;
+}
+
 export function GenreTile({ genre, className, to }: { genre: Genre; className?: string; to?: string }) {
   const [start, end] = genreColors(genre.slug);
   return (

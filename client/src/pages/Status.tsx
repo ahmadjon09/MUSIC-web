@@ -6,6 +6,7 @@ import { cn } from '../lib/cn';
 import { formatDateTime, formatDay, formatSpan, timeAgo } from '../lib/format';
 import type { ComponentState, DayState, UptimeComponent, UptimeIncident, UptimeSnapshot } from '../lib/types';
 import { DetailBar } from '../ui/DetailBar';
+import { Aura } from '../ui/Aura';
 import { usePageTitle } from '../ui/Page';
 import { PullToRefresh } from '../ui/PullToRefresh';
 import { ErrorState } from '../ui/States';
@@ -214,14 +215,26 @@ export default function StatusPage() {
   return (
     <div>
       <PullToRefresh onRefresh={() => query.refetch()} />
-      <DetailBar title={t("Status")} fallback="/profile" trailing={<button type="button" aria-label={t("Refresh status")} onClick={() => void query.refetch()} className="tap rounded-full text-ink-1 hover:bg-surface-2"><RefreshCw size={20} className={query.isFetching ? 'animate-spin' : ''} aria-hidden /></button>} />
-      <header className="flex items-center gap-3 px-4 pb-3 pt-1">
-        <Activity size={28} className="text-accent-text" aria-hidden />
-        <div>
-          <h1 className="text-[28px] font-bold leading-tight tracking-tight">{t("Status")}</h1>
-          <p className="text-[14px] text-ink-1">{t("Live checks and 90 days of history")}</p>
+      <div className="relative overflow-hidden bg-gradient-to-b from-surface-3 to-transparent">
+        <Aura color="126 196 146" intensity={0.35} seed="status" />
+        <div className="relative">
+          <DetailBar title={t("Status")} fallback="/profile" trailing={<button type="button" aria-label={t("Refresh status")} onClick={() => void query.refetch()} className="tap rounded-full text-ink-1 hover:bg-surface-2"><RefreshCw size={20} className={query.isFetching ? 'animate-spin' : ''} aria-hidden /></button>} />
+          <header className="px-4 pb-5 pt-1">
+            <p className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.18em] text-accent-text">
+              <Activity size={12} aria-hidden /> {t("Live system")}
+            </p>
+            <h1 className="mt-1 text-[36px] font-bold leading-[1.02] tracking-[-0.03em]">{t("Status")}</h1>
+            <p className="mt-1.5 max-w-[48ch] text-[14px] leading-snug text-ink-1">{t("Live checks and 90 days of history")}</p>
+            {snapshot && (
+              <div className="mt-3 flex flex-wrap gap-2 text-[12px]">
+                <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface-1/80 px-3 font-semibold backdrop-blur"><span aria-hidden className="size-1.5 rounded-full bg-ok" /> {pct(snapshot.overall.uptime_90d)} {t("90-day uptime")}</span>
+                <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface-1/80 px-3 font-semibold backdrop-blur">{snapshot.components.length} {t("Services")}</span>
+                <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface-1/80 px-3 font-semibold backdrop-blur">{snapshot.incidents.length} {t("Incidents")}</span>
+              </div>
+            )}
+          </header>
         </div>
-      </header>
+      </div>
 
       <div className="space-y-6 px-4 pb-4">
         {query.isPending && (

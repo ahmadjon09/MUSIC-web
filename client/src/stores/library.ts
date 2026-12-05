@@ -47,7 +47,7 @@ export interface LibraryActions {
   likesList: () => Track[];
   createPlaylist: (name: string, firstTrack?: Track) => PlaylistLocal;
   renamePlaylist: (id: string, name: string) => void;
-  /** Set (or clear, with `null`) a playlist's cover photo, as a small data URL. */
+  /** Set (or clear, with `null`) a playlist's cover photo: an on-device data URL or a hosted https URL. */
   setPlaylistCover: (id: string, cover: string | null) => void;
   deletePlaylist: (id: string) => void;
   addToPlaylist: (playlistId: string, track: Track) => void;
@@ -143,9 +143,10 @@ export const useLibrary = create<LibraryStore>()((set, get) => ({
           playlists: Array.isArray(saved.playlists)
             ? (saved.playlists as PlaylistLocal[])
                 .filter((p) => p && typeof p.id === 'string' && Array.isArray(p.trackIds))
-                // A cover is a data URL this app wrote; anything else is dropped rather
-                // than handed to an <img> (a saved file could have been edited by hand).
-                .map((p) => (typeof p.cover === 'string' && p.cover.startsWith('data:image/') ? p : { ...p, cover: undefined }))
+                // A cover is either a data URL this app wrote or the https URL the image
+                // uploader returned; anything else is dropped rather than handed to an
+                // <img> (a saved file could have been edited by hand).
+                .map((p) => (typeof p.cover === 'string' && (p.cover.startsWith('data:image/') || p.cover.startsWith('https://')) ? p : { ...p, cover: undefined }))
             : [],
           history: cleanHistory(saved.history),
           tracks,

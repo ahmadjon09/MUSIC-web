@@ -67,6 +67,23 @@ describe('restoring from storage', () => {
     expect(JSON.stringify(lib())).not.toContain('cdn.example.test');
   });
 
+  it('keeps an uploaded https cover and an on-device data cover, but not a script URL', () => {
+    const playlist = (id: string, cover: string) => ({ id, name: 'A', trackIds: [], createdAt: 1, updatedAt: 1, cover });
+    localStorage.setItem('auralis.library.v1', JSON.stringify({
+      playlists: [
+        playlist('pl_data', 'data:image/jpeg;base64,/9j/4AAQ'),
+        playlist('pl_hosted', 'https://i.ibb.co/abc/cover.jpg'),
+        playlist('pl_script', 'javascript:alert(1)'),
+      ],
+    }));
+    useLibrary.setState({ hydrated: false });
+    lib().hydrate();
+    const covers = Object.fromEntries(lib().playlists.map((p) => [p.id, p.cover]));
+    expect(covers.pl_data).toBe('data:image/jpeg;base64,/9j/4AAQ');
+    expect(covers.pl_hosted).toBe('https://i.ibb.co/abc/cover.jpg');
+    expect(covers.pl_script).toBeUndefined();
+  });
+
   it('survives corrupt and partial data', () => {
     localStorage.setItem('auralis.library.v1', '{nope');
     useLibrary.setState({ hydrated: false });

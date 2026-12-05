@@ -14,6 +14,8 @@ import { useAccount } from '../stores/account';
 import { playlistTracks, useLibrary } from '../stores/library';
 import { toast } from '../stores/toast';
 import { Artwork } from '../ui/Artwork';
+import { Aura } from '../ui/Aura';
+import { useArtworkAura } from '../ui/aura';
 import { buttonClasses, IconButton } from '../ui/Button';
 import { DetailBar } from '../ui/DetailBar';
 import { usePageTitle } from '../ui/Page';
@@ -41,6 +43,7 @@ function LocalPlaylist({ id }: { id: string }) {
   const exclude = useMemo(() => (playlist?.trackIds ?? []).slice(0, 120), [playlist]);
   const picks = useSeededPicks(seeds, exclude);
   const coverInput = useRef<HTMLInputElement>(null);
+  const aura = useArtworkAura(tracks[0]?.artwork, playlist?.id ?? id);
 
   const pickCover = (picked: File | undefined) => {
     if (coverInput.current) coverInput.current.value = '';
@@ -57,17 +60,18 @@ function LocalPlaylist({ id }: { id: string }) {
       file: picked,
       playlistId,
       commit: async (crop) => {
-        const framed = await framedSquare(picked, crop, useAccount.getState().user ? 512 : 256);
+        // Frame locally first: that image is the cover whatever the network does next.
+        // A hosted copy is a bonus (it survives a fresh browser); when the uploader is
+        // unavailable the framed image is still a complete, persisted cover.
+        const framed = await framedSquare(picked, crop, useAccount.getState().user ? 384 : 256);
         let cover = framed;
         if (useAccount.getState().user) {
           try {
             const blob = await (await fetch(framed)).blob();
             const uploaded = await api.uploadMediaImage(blob);
-            if (!uploaded.url) throw new Error('upload_failed');
-            cover = uploaded.url;
+            if (uploaded.url) cover = uploaded.url;
           } catch {
-            toast.error(t("Couldn't upload cover. Try again in a moment."));
-            return;
+            /* keep the on-device cover; nothing for the listener to fix */
           }
         }
         useLibrary.getState().setPlaylistCover(playlistId, cover);
@@ -92,7 +96,8 @@ function LocalPlaylist({ id }: { id: string }) {
   return (
     <div>
       <PullToRefresh onRefresh={() => picks.refetch()} />
-      <div className="bg-gradient-to-b from-surface-3 to-transparent">
+      <div className="relative bg-gradient-to-b from-surface-3 to-transparent">
+        <Aura color={aura} intensity={0.55} seed={playlist.id} />
         <DetailBar
           title={playlist.name}
           fallback="/library"
@@ -111,7 +116,18 @@ function LocalPlaylist({ id }: { id: string }) {
           }
         />
         <header className="flex flex-col items-center gap-4 px-4 pb-4 pt-2 text-center sm:flex-row sm:items-end sm:text-left md:gap-6 md:px-6">
-          <PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="size-44 shrink-0 shadow-3" />
+          <div className="relative shrink-0">
+            <PlaylistCover tracks={tracks} seed={playlist.id} cover={playlist.cover} className="size-44 shadow-3" />
+            <button
+              type="button"
+              onClick={() => coverInput.current?.click()}
+              aria-label={playlist.cover ? t("Change cover") : t("Add cover")}
+              title={playlist.cover ? t("Change cover") : t("Add cover")}
+              className="absolute -bottom-1.5 -right-1.5 grid size-11 place-items-center rounded-full border-2 border-bg bg-accent text-accent-ink shadow-2 transition-transform hover:scale-105 active:scale-95"
+            >
+              <ImagePlus size={19} aria-hidden />
+            </button>
+          </div>
           <div className="min-w-0">
             <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{t("Playlist")}</p>
             <h1 className="mt-1 text-[30px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] md:text-[42px]">{playlist.name}</h1>
@@ -207,6 +223,7 @@ function CataloguePlaylist({ id }: { id: string }) {
   const playlist = query.data;
   const { open } = useModals();
   const members = useMemo<Track[]>(() => playlist?.tracks ?? [], [playlist]);
+  const aura = useArtworkAura(members[0]?.artwork, playlist?.id ?? id);
   usePlaylistMetadata(playlist);
 
   if (query.isError && !playlist) {
@@ -232,7 +249,8 @@ function CataloguePlaylist({ id }: { id: string }) {
   return (
     <div>
       <PullToRefresh onRefresh={() => Promise.all([query.refetch(), related.refetch()])} />
-      <div className="bg-gradient-to-b from-surface-3 to-transparent">
+      <div className="relative bg-gradient-to-b from-surface-3 to-transparent">
+        <Aura color={aura} intensity={0.55} seed={playlist.id} />
         <DetailBar
           title={playlist.title}
           fallback="/search"

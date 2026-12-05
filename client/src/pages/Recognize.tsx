@@ -4,7 +4,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Link } from 'react-router';
 import { Artwork } from '../ui/Artwork';
 import { Button, buttonClasses } from '../ui/Button';
-import { PageHeader, usePageTitle } from '../ui/Page';
+import { PageHero, usePageTitle } from '../ui/Page';
 import { EmptyState } from '../ui/States';
 import { Spinner } from '../ui/Spinner';
 import { TrackList, usePlayFrom } from '../ui/TrackList';
@@ -139,7 +139,13 @@ export default function Recognize() {
 
   return (
     <div>
-      <PageHeader title={t("Listen")} sub={t("Hold your device near the music and we will tell you what it is")} />
+      <PageHero
+        eyebrow={t('Name that tune')}
+        title={t('Listen')}
+        sub={t('Hold your device near the music and we will tell you what it is')}
+        aura="139 122 255"
+        actions={<Link to="/search" className={buttonClasses({ variant: 'secondary', className: 'h-11 px-4' })}><SearchIcon size={17} aria-hidden /> {t('Search instead')}</Link>}
+      />
       <div aria-live="polite" className="sr-only">
         {status}
         {state.phase === 'found' && t("Found {v0} by {v1}", { v0: state.response.result?.title, v1: state.response.result?.artist })}

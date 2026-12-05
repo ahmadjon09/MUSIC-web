@@ -1,4 +1,6 @@
-/** Join class names, skipping anything falsy. */
+import { twMerge } from 'tailwind-merge';
+
+/** Join class names and let later Tailwind utilities win over earlier ones. */
 export function cn(...parts: (string | false | null | undefined)[]): string {
-  return parts.filter(Boolean).join(' ');
+  return twMerge(parts.filter(Boolean).join(' '));
 }

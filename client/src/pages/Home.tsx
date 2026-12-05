@@ -23,6 +23,7 @@ import { LikeButton } from '../ui/LikeButton';
 import { MoodMixer } from '../ui/MoodMixer';
 import { PageHeader, usePageTitle } from '../ui/Page';
 import { PullToRefresh } from '../ui/PullToRefresh';
+import { SpotlightCard } from '../ui/reactbits';
 import { Shelf, ShelfItem } from '../ui/Shelf';
 import { ErrorState } from '../ui/States';
 import { CardSkeleton, TrackCard } from '../ui/TrackCard';
@@ -67,8 +68,10 @@ function Featured({ track, onPlay }: { track: Track; onPlay: () => void }) {
   const isPlaying = usePlayer((s) => s.isPlaying);
   const aura = useArtworkAura(track.artwork, track.id);
   return (
-    <section
+    <SpotlightCard
+      role="region"
       aria-labelledby="featured-title"
+      color={aura}
       className="relative overflow-hidden rounded-3xl border border-line bg-surface-1 p-4 shadow-2 sm:p-6"
     >
       <Aura color={aura} seed={track.id} intensity={0.5} />
@@ -107,7 +110,7 @@ function Featured({ track, onPlay }: { track: Track; onPlay: () => void }) {
             {[track.genre, formatDuration(track.duration_ms), track.playback_count > 0 ? `${formatCount(track.playback_count)} ${t('plays')}` : null].filter(Boolean).join(' · ')}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            <button type="button" onClick={onPlay} disabled={!track.playable} className={buttonClasses({ variant: 'primary', className: 'h-10 min-h-10 px-4 text-[13px]' })}>
+            <button type="button" onClick={onPlay} disabled={!track.playable} className={buttonClasses({ variant: 'primary', className: 'h-11 min-h-11 px-4 text-[13px]' })}>
               {isCurrent && isPlaying ? <Pause size={15} fill="currentColor" aria-hidden /> : <Play size={15} fill="currentColor" aria-hidden />}
               {isCurrent && isPlaying ? t('Pause') : t('Play')}
             </button>
@@ -120,7 +123,7 @@ function Featured({ track, onPlay }: { track: Track; onPlay: () => void }) {
           <span key={index} className="w-1 rounded-full bg-current" style={{ height, animation: `equalize ${1.3 + index * 0.07}s ease-in-out ${index * 0.1}s infinite` }} />
         ))}
       </div>
-    </section>
+    </SpotlightCard>
   );
 }
 
