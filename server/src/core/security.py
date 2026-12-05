@@ -46,20 +46,11 @@ def _sign(secret: str, message: str) -> str:
 
 
 def client_ip(headers: dict[str, str], fallback: str | None) -> str:
-    """Return the caller's IP safely behind Cloudflare Tunnel / DNS Proxy or PaaS proxies.
+    """Return the caller's IP, taking the *right-most* X-Forwarded-For entry.
 
-    When traffic arrives through Cloudflare (accompanied by ``CF-Ray``), ``CF-Connecting-IP``
-    carries the authentic visitor IPv4/IPv6 address while ``peer`` is local ``127.0.0.1``
-    (cloudflared) or a Cloudflare Anycast edge IP. Otherwise, take the *right-most*
-    ``X-Forwarded-For`` entry appended by the trusted reverse proxy.
+    HF Spaces appends the real peer to X-Forwarded-For; anything to the left was
+    supplied by the client and must never be trusted (that is the spoofing trick).
     """
-    cf_ip = headers.get("cf-connecting-ip", "").strip()
-    if cf_ip and headers.get("cf-ray"):
-        try:
-            ipaddress.ip_address(cf_ip)
-            return cf_ip
-        except ValueError:
-            pass
     xff = headers.get("x-forwarded-for", "")
     if xff:
         parts = [p.strip() for p in xff.split(",") if p.strip()]

@@ -24,13 +24,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     AUDIO_CACHE_DIR=/tmp/auralis-audio
 
 # ffmpeg: remux of the resolved stream into seekable mp3 (see docs/DECISIONS.md).
-# cloudflared: optional Zero-Worker outbound tunnel so https://base.vebox.uz routes
-# both API calls and /api/v1/stream/* audio streams through Cloudflare DNS Proxy.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
-    && ARCH="$(dpkg --print-architecture)" \
-    && case "$ARCH" in amd64) CF_BIN="cloudflared-linux-amd64" ;; arm64) CF_BIN="cloudflared-linux-arm64" ;; *) CF_BIN="" ;; esac \
-    && if [ -n "$CF_BIN" ]; then curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/${CF_BIN}" -o /usr/local/bin/cloudflared && chmod 0755 /usr/local/bin/cloudflared; fi \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

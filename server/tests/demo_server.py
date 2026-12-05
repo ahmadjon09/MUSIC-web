@@ -189,8 +189,6 @@ def _tokens(query: str) -> list[str]:
 
 
 class DemoPrimary(FakePrimary):
-    origin = "https://media.example.test"
-
     async def search(self, query: str, *, fresh: bool = False) -> list[Any]:
         self.searches.append(query)
         tokens = _tokens(query)
@@ -403,23 +401,11 @@ def build_app() -> FastAPI:
             await shutdown()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    from fastapi import Request
-    from fastapi.responses import HTMLResponse, PlainTextResponse
     from src.core.middleware import RequestContextMiddleware
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)
     for router in (routes_system, routes_catalog, routes_media, routes_art, routes_account, routes_admin, routes_seo):
         app.include_router(router.router, prefix="/api/v1")
-
-    @app.get("/share/{kind}/{item_id}", include_in_schema=False)
-    @app.get("/s/{kind}/{item_id}", include_in_schema=False)
-    async def demo_share_card(request: Request, kind: str, item_id: str) -> HTMLResponse:
-        return await routes_seo.render_share_html(services, request, kind, item_id)
-
-    @app.get("/robots.txt", include_in_schema=False)
-    async def demo_robots() -> PlainTextResponse:
-        return PlainTextResponse("User-agent: *\nAllow: /\n")
-
     app.state.services = services
     return app
 
