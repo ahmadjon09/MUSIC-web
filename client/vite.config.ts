@@ -15,15 +15,18 @@ export default defineConfig(({ mode }) => {
   const useLocalProxy = env.LOCAL_API_PROXY === '1' || mode !== 'production';
   const { site, publicApi, internalApi } = deployment(env, !useLocalProxy);
 
-  const apiProxy = publicApi
-    ? undefined
-    : { '/api': { target: internalApi, changeOrigin: true, secure: true } };
+  const apiProxy = {
+    '/api': { target: internalApi, changeOrigin: true, secure: true },
+    '/share': { target: internalApi, changeOrigin: true, secure: true },
+    '/s': { target: internalApi, changeOrigin: true, secure: true },
+  };
 
   return {
     envPrefix: ['VITE_', 'PUBLIC_'],
     define: {
       __API_BASE__: JSON.stringify(publicApi),
       __APP_VERSION__: JSON.stringify(pkg.version),
+      __TURNSTILE_SITE_KEY__: JSON.stringify(env.PUBLIC_TURNSTILE_SITE_KEY?.trim() || ''),
     },
     resolve: {
       alias: {

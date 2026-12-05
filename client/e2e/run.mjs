@@ -84,7 +84,7 @@ async function main() {
   }
 
   if (!(await reachable(`${API}/api/v1/healthz`))) {
-    const python = [join(server, '.venv', 'bin', 'python'), 'python3'].find((p) => p === 'python3' || existsSync(p));
+    const python = [join(server, '.venv', 'bin', 'python'), '/home/user/.venv/bin/python', 'python3'].find((p) => p === 'python3' || existsSync(p));
     process.env.DEMO_ADMIN_EMAIL ||= 'operator@example.test';
     process.env.DEMO_ADMIN_PASSWORD ||= randomBytes(24).toString('base64url');
     console.log(`starting the demo API (${python}) on ${new URL(API).port}`);
@@ -93,7 +93,7 @@ async function main() {
   }
   if (!(await reachable(`${BASE}/`))) {
     console.log(`starting the preview on ${new URL(BASE).port}`);
-    start('preview', 'npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', new URL(BASE).port, '--strictPort'], { cwd: client });
+    start('preview', process.execPath, ['scripts/preview-static.mjs', '--host', '127.0.0.1', '--port', new URL(BASE).port], { cwd: client, env: { ...process.env, LOCAL_API_PROXY: '1' } });
     await waitFor(`${BASE}/`, 'the preview');
   }
   await waitFor(`${BASE}/api/v1/healthz`, 'the API through the preview proxy');

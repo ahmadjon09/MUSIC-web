@@ -13,7 +13,7 @@ it('rejects non-admin visitors without exposing account data', async () => {
   try {
     await visit(page, '/admin');
     assert.match(await page.$eval('main', (el) => el.textContent), /Administrator access required/);
-    assert.equal(await page.$('input[placeholder="Name or email"]'), null);
+    assert.equal(await page.$('input[aria-label="Search users"]'), null);
     assert.deepEqual(problems, []);
   } finally { await page.close(); }
 });
@@ -37,7 +37,7 @@ it('the autoplay switch remains symmetric and the language picker is custom on p
       const before = await page.$eval(switchButton, (el) => el.getAttribute('aria-checked'));
       await page.click(switchButton);
       assert.notEqual(await page.$eval(switchButton, (el) => el.getAttribute('aria-checked')), before);
-      await page.click('button[aria-label="Choose language"]');
+      await page.click('button[aria-label^="Choose language:"]');
       await page.waitForSelector('[role=dialog] [role=radio]');
       assert.equal(await page.$$eval('[role=dialog] [role=radio]', (els) => els.length), 3);
       await page.keyboard.press('Escape'); await waitModals(page, 0);
@@ -60,22 +60,25 @@ it('shows actual process charts and supports audited ban/unban', async () => {
       localStorage.setItem('auralis.account.v1', JSON.stringify(auth));
     }, process.env.DEMO_ADMIN_EMAIL, process.env.DEMO_ADMIN_PASSWORD);
     await visit(page, '/admin');
-    await page.waitForSelector('input[placeholder="Name or email"]');
     await page.waitForSelector('.recharts-surface');
     assert.match(await page.$eval('main', (el) => el.textContent), /Actual measurements only/);
-    await page.type('input[placeholder="Name or email"]', 'moderation+');
-    await page.click('button[aria-label="Search users"]');
-    await page.waitForFunction(() => document.querySelectorAll('#admin-users ~ ul li').length > 0 || [...document.querySelectorAll('main li')].some((el) => el.textContent.includes('moderation+')));
-    await clickText(page, 'main li button', 'Suspend account');
+    await clickText(page, '[role=tab]', 'People');
+    await page.waitForSelector('input[aria-label="Search users"]');
+    await page.type('input[aria-label="Search users"]', 'moderation+');
+    await clickText(page, 'main form[role=search] button', 'Search');
+    await page.waitForFunction(() => [...document.querySelectorAll('main li')].some((el) => el.textContent.includes('moderation+')));
+    await page.click('main li button[aria-label="Suspend account"]');
     await page.type('input[maxlength="300"]', 'Browser regression test');
     await page.click('main form input[type=checkbox]');
     await clickText(page, 'main form button', 'Confirm action');
-    await page.waitForFunction(() => [...document.querySelectorAll('main li')].some((el) => el.textContent.includes('Suspended: Browser regression test')), { timeout: 10000 });
-    await clickText(page, 'main li button', 'Restore account');
+    await page.waitForSelector('main li button[aria-label="Restore account"]', { timeout: 10000 });
+    await page.click('main li button[aria-label="Restore account"]');
     await page.click('main form input[type=checkbox]');
     await clickText(page, 'main form button', 'Confirm action');
-    await page.waitForFunction(() => ![...document.querySelectorAll('main li')].some((el) => el.textContent.includes('Suspended: Browser regression test')), { timeout: 10000 });
-    assert.match(await page.$eval('[aria-labelledby="admin-audit"]', (el) => el.textContent), /Restore account/);
+    await page.waitForSelector('main li button[aria-label="Suspend account"]', { timeout: 10000 });
+    await clickText(page, '[role=tab]', 'Audit');
+    await page.waitForSelector('[aria-labelledby="admin-audit"]');
+    await page.waitForFunction(() => document.querySelector('[aria-labelledby="admin-audit"]')?.textContent.includes('Restore account'), { timeout: 10000 });
     assert.deepEqual(problems, []);
   } catch (error) {
     console.error(await page.$eval('main', (el) => el.innerText), problems);

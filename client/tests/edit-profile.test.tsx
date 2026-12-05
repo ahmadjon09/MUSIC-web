@@ -5,7 +5,7 @@ import { createMemoryRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EditProfileModal from '../src/modals/content/EditProfileModal';
-import Profile from '../src/pages/Profile';
+import Profile from '../src/screens/Profile';
 import { useAccount } from '../src/stores/account';
 import { fakeNetwork, json } from './fake-network';
 

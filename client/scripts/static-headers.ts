@@ -61,6 +61,8 @@ export function headersFile(csp: string): string {
 # Fingerprinted build output never changes under the same name.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
 
 # The shell must be revalidated every time, or a deploy would not reach browsers.
 /index.html

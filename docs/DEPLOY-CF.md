@@ -1,192 +1,111 @@
-# Deploy: Cloudflare (the app)
+# Deploy: Cloudflare (Frontend Pages + Zero-Worker Backend DNS Tunnel)
 
-One Worker named `auralis-client`: the static app plus a small Worker that proxies `/api/*`.
-No other Worker, Pages project or preview deployment is needed (see "Keeping it to one" below).
-(An earlier Uzbek version of this guide described the server-rendered client and is replaced.)
+The frontend is a Worker-free static export. The API domain needs a reachable origin;
+the connector below is optional and requires an environment that permits its egress.
 
-## Dashboard settings (Workers Builds)
+O‘zbekcha bosqichma-bosqich qo‘llanma: [TUNNEL-UZ.md](TUNNEL-UZ.md).
 
-Worker → Settings → Build:
+1. **Frontend (`https://auralis.vebox.uz`)** — pure **Next.js 16 static export** (`output: 'export'` -> `client/dist/client`) deployed to **Cloudflare Pages** with zero `functions/` and zero Workers.
+2. **Backend API & Audio Streams (`https://base.vebox.uz`)** — routed through **Cloudflare DNS Proxy (Orange Cloud)** via a free outbound **Cloudflare Tunnel (`cloudflared`)** supervised by `server/src/core/tunnel.py` on a host that permits outbound port 7844. No raw `.hf.space` hostname is ever exposed in the client bundle, network tab, audio `<audio src>`, or OpenGraph image URLs.
+
+---
+
+## 1. Backend domain: check the host's network policy first
+
+**Do not assume an embedded Tunnel works inside a standard Hugging Face Space.**
+[Spaces networking](https://huggingface.co/docs/hub/spaces-overview#networking) allows
+outbound ports 80, 443 and 8080 and blocks other ports.
+[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/)
+requires port 7844: TCP for HTTP/2, UDP for QUIC. `--protocol http2` does not move it
+to port 443. These documented policies are incompatible with a connector inside the
+Space unless the hosting provider explicitly grants an exception.
+
+Worker-free choices:
+
+- Run this backend and its connector on a host allowing outbound TCP 7844.
+- Keep the Space but run a connector on a separate permitted gateway. Configure its
+  upstream as the Space's HTTPS endpoint, with the correct origin Host header and TLS
+  server name. The origin hostname stays in gateway configuration, not the client.
+  This requires another machine; this repository does not provision it or guarantee
+  that it is free.
+- Use the hosting provider's custom-domain feature if the account supports it, then
+  verify its Cloudflare proxy requirements. Do not treat this as a free-plan guarantee.
+
+The following setup applies only to the first choice (connector beside FastAPI).
+There is no verified live deployment in this checkout.
+
+### Tunnel setup on a permitted host (`https://base.vebox.uz`)
+
+Why Cloudflare Tunnel instead of a plain `CNAME base -> *.hf.space`?
+A direct proxied `CNAME` on Cloudflare Free sends `Host: base.vebox.uz` to the origin router, which rejects unknown hostnames unless Enterprise Host Header Override is enabled. **Cloudflare Tunnel (`cloudflared`)** is available on the Free plan, uses zero Workers, requires zero inbound ports, and forwards `https://base.vebox.uz/*` (including `/api/v1/stream/*` HTTP `206 Partial Content` audio streams, `/api/v1/og.png` social cards, and `/share/*` links) directly to `http://127.0.0.1:7860` inside the backend container on a permitted host.
+
+### One-time setup in Cloudflare Zero Trust Dashboard
+
+1. Open **Cloudflare Dashboard → Zero Trust → Networks → Tunnels → Create a tunnel**.
+2. Choose **Cloudflared**, name it `auralis-base`, and click **Save tunnel**.
+3. Copy the **Tunnel Token** (`eyJhIjoi...`) shown on the install page (you do **not** need to install anything manually — `server/src/core/tunnel.py` downloads and supervises `cloudflared` automatically when `CLOUDFLARE_TUNNEL_TOKEN` is set).
+4. Switch to the **Public Hostname** tab → **Add a public hostname**:
+   - **Subdomain**: `base`
+   - **Domain**: `vebox.uz`
+   - **Service Type**: `HTTP`
+   - **URL**: `127.0.0.1:7860`
+   Cloudflare automatically creates the orange-cloud proxied DNS record `CNAME base -> <tunnel-uuid>.cfargotunnel.com`.
+5. Add the secret in the environment of the permitted backend host:
+   - **Secret** `CLOUDFLARE_TUNNEL_TOKEN` = `<your-eyJ...-token>`
+   - **Variable** `PUBLIC_SITE_URL` = `https://auralis.vebox.uz`
+   - **Variable** `ALLOWED_ORIGINS` = `https://auralis.vebox.uz,https://*.auralis-client.pages.dev`
+
+The published hostname must point at the actual Uvicorn port in your container.
+The connector needs outbound access to Cloudflare; a running process alone does not
+prove that the tunnel is connected. Check its health in the dashboard.
+
+On boot, `server/app.py` launches `cloudflared tunnel --no-autoupdate --protocol http2 run` in the background (passing `TUNNEL_TOKEN` via environment variable so it never appears in process arguments) and auto-restarts it if the connection ever drops.
+
+The Free plan still has service limits and applicable traffic policies. Check them for
+your expected audio volume; this setup is not a promise of unlimited free bandwidth.
+A tunnel masks the origin in app requests but does not make an otherwise-public origin
+inaccessible. Restrict direct origin access if that is a deployment requirement.
+
+---
+
+## 2. Cloudflare Free Edge Cache Rules for `base.vebox.uz` (Optional, Recommended)
+
+In **Cloudflare Dashboard → `vebox.uz` → Caching → Cache Rules** (10 free rules included):
+
+1. **Rule 1 — Bypass Stream & Private Endpoints**
+   - **When incoming requests match**: Hostname equals `base.vebox.uz` AND URI Path starts with any of `/api/v1/stream/`, `/api/v1/auth/`, `/api/v1/me/`, `/api/v1/session`, `/api/v1/resolve/`, `/api/v1/admin/`
+   - **Then**: **Bypass cache** (ensures `206 Partial Content` byte-range audio streams stream unbuffered and personal data is never cached).
+2. **Rule 2 — Edge-Cache Artwork, OG Cards & Public Catalog**
+   - **When incoming requests match**: Hostname equals `base.vebox.uz` AND URI Path starts with any of `/api/v1/art/`, `/api/v1/og.png`, `/api/v1/charts`, `/api/v1/genres`, `/share/`, `/api/v1/sitemap.xml`
+   - **Then**: **Eligible for cache** → Edge TTL: **Use cache-control header if present, bypass cache if not** (`server/` emits `CDN-Cache-Control` headers automatically).
+
+---
+
+## 3. Frontend Build & Deploy (`client/` on Cloudflare Pages)
 
 | Setting | Value |
 | --- | --- |
 | Root directory | `client` |
-| Build command | `npm run build` (`npm run build:cf` is the same command) |
-| Deploy command | `npx wrangler deploy` (`npx wrangler deploy -c dist/server/wrangler.json` is equivalent) |
-| Node | read from `client/.nvmrc` (24); or set `NODE_VERSION=24` (see "Node" below) |
+| Build command | `npm run build` |
+| Build output directory | `dist/client` |
+| Node version | `24` (`client/.nvmrc`) |
+| `PUBLIC_SITE_URL` | `https://auralis.vebox.uz` |
+| `PUBLIC_API_BASE` | `https://base.vebox.uz` |
 
-`npm run build` runs `vite build` (the app, into `dist/client`) and then bundles the Worker
-into `dist/server/` together with a `wrangler.json` whose paths are relative to that folder.
-That one command leaves behind everything either deploy command reads, so it does not matter
-which of the two build commands, or which of the two deploy commands, the dashboard was set
-up with. (A build that wrote only `dist/client` would fail at the last step of every
-production build with "config not found" for the second deploy command; a unit test pins
-that `build` writes both halves and that `build:cf` is an alias, not a second command.)
-`npx wrangler deploy` with no `-c` reads `client/wrangler.jsonc` and bundles
-`worker/index.ts` itself. Both were run, as a dry run, from a clean build.
+### How Zero-Worker SPA Fallback & SEO Work
 
-`npm run deploy:cf` builds and deploys from a terminal; `npm run check:cf` is a dry run
-(CI runs it on every push).
+- `npm run build` runs `next build --webpack && node scripts/postbuild-export.mjs`.
+- Pre-rendered HTML + Schema.org `@graph` JSON-LD + OpenGraph tags are generated for `/`, `/charts`, `/genres`, `/genre/[slug]`, `/search`, `/recognize`, `/about`, `/privacy`, `/terms`, `/dmca`, `/status`, `/library`, and `/profile`.
+- `postbuild-export.mjs` removes `404.html` so Cloudflare Pages' built-in zero-worker asset router serves `/index.html` (`200 OK`) for dynamic routes (`/track/:id`, `/artist/:id`, `/playlist/:id`), writes per-page SHA-256 CSP policies to `dist/client/_headers` (under the 2,000-character line and 100-rule limits), and writes `dist/client/sitemap.xml`.
+- Social sharing cards (`ShareModal` / `/share/track/:id` on `https://base.vebox.uz`) serve server-rendered OpenGraph metadata + auto-generated 1200×630 cover-art cards (`/api/v1/og.png`) to Telegram, WhatsApp, Discord, Facebook, and X bots, while immediately redirecting human visitors to `https://auralis.vebox.uz/track/:id`.
 
-## What the configuration does
+---
 
-`client/wrangler.jsonc`:
-
-```jsonc
-"assets": {
-  "directory": "./dist/client",
-  "binding": "ASSETS",
-  "not_found_handling": "single-page-application",   // deep links and refreshes get index.html
-  "run_worker_first": ["/api/*"]                      // only the API runs code
-},
-"vars": { "API_ORIGIN": "https://<your-space>.hf.space" }
-```
-
-* **SPA fallback.** Do not add a `_redirects` rule for it. `/* /index.html 200` and per-route
-  rewrites to `/index.html` are reported by Cloudflare as an infinite loop and ignored. A
-  test (`tests/deploy-config.test.ts`) pins the correct setting.
-* **`API_ORIGIN`** is a runtime variable: change it in the dashboard (Settings → Variables)
-  without rebuilding. The build refuses a non-HTTPS value, a local address, or the Worker's own
-  address (a proxy loop), so a bad value fails the deploy instead of every request.
-* **`vite build` generates `dist/client/_headers`:** the Content-Security-Policy (with the hash
-  of the one inline script, computed from the real HTML), security headers, `no-cache` for the
-  shell, the service worker and the manifest, and `immutable` for fingerprinted files.
-* The browser calls its own origin, so there is no CORS. To call the API directly instead,
-  set the build variable `PUBLIC_API_BASE=https://<api-host>`; the CSP then allows that origin
-  and a preconnect hint is added. The API's `ALLOWED_ORIGINS` must list the site.
-
-## Build variables (optional)
-
-| Variable | Effect |
-| --- | --- |
-| `API_BASE_INTERNAL` | becomes `API_ORIGIN` in the generated config |
-| `PUBLIC_API_BASE` | browsers call this origin directly (default: empty, same origin) |
-| `PUBLIC_TURNSTILE_SITE_KEY` | enables the challenge widget and widens the CSP to Cloudflare's challenge origin |
-
-## On the API (Hugging Face Space → Settings → Variables)
-
-```text
-ALLOWED_ORIGINS=https://auralis-client.<account>.workers.dev
-ENFORCE_ORIGIN=true
-```
-
-List every origin the site is served from (comma-separated, full `https://` origins, no
-paths). The Worker sends the site's own origin as `Origin` on calls that have none.
-
-## Caching: what to expect
-
-* Pages, scripts and icons are static assets: no Worker time, cached by Cloudflare.
-* The Worker's edge cache only stores anything on a **custom domain**; on `*.workers.dev`
-  the Cache API silently stores nothing and the Worker is a transparent proxy. Browsers,
-  the service worker and the API's own caches still apply. Attach a custom domain to turn
-  the edge cache on; no code change is needed.
-* Account data, sign-in, tickets, streams and anything with an `X-Auth-Token` are never cached.
-
-## Check a deploy
+## 4. Verify Live Deployment
 
 ```sh
-curl -i https://<site>/api/v1/healthz
-curl -i https://<site>/library -H 'Accept: text/html'        # 200, index.html (deep link)
-curl -i https://<site>/manifest.webmanifest                   # application/manifest+json
-curl -sI https://<site>/api/v1/healthz | grep -iE '^(server|via|link|x-proxied)'   # must print nothing
+curl -i https://base.vebox.uz/api/v1/healthz
+curl -I "https://base.vebox.uz/api/v1/og.png?kind=site"
+curl -i https://auralis.vebox.uz/
+curl -i https://auralis.vebox.uz/track/demo -H 'Accept: text/html'
 ```
-
-Health `status: ok`, a deep link answering 200 with the app shell, and no infrastructure
-headers in the last command.
-
-## When something is wrong
-
-| Symptom | Look at |
-| --- | --- |
-| `error code: 1003` or a 5xx from `/api/*` | `API_ORIGIN` points at the wrong place, or the Space is asleep (the first call wakes it). |
-| JSON `forbidden_origin` | the Space's `ALLOWED_ORIGINS` does not list this site. |
-| Session call answers 400 with a challenge message | the API requires Turnstile but the client was built without a site key. |
-| Deploy log says "Infinite loop detected in this rule" | a `_redirects` file with an SPA rewrite crept back in; remove it. |
-| A tab shows a blank page right after a deploy | an old tab asked for a script that no longer exists; the app reloads once by itself to pick up the new build. |
-
-## Node
-
-`client/.nvmrc` says `24` and `package.json` says `>=22.22.2`. Both come from the
-dependencies, not from taste: `react-router` 8.5 asks for Node 22.22 or later, and `jsdom` 31
-(the unit tests) for 22.22.2, 24.15 or later. A bare `22` is not guaranteed to reach that
-patch on a build image; `24` always does. The build itself (`vite build` and the Worker
-bundle) runs on any Node that satisfies those ranges, and the unit tests, the browser
-suites and every command in this guide were run on 22.22.3.
-
-## Reading the Cloudflare check
-
-GitHub shows Cloudflare's result for a commit as a check run named
-`Workers Builds: auralis-client`. What the record of 7 to 14 November shows about it:
-
-* **Its duration is always 0 s**, for builds that succeeded as much as for those that
-  failed. It says nothing.
-* **A red check on a pull request says nothing about the code.** Six pull requests merged on
-  14 November (#14 to #19) each had a tip commit whose build failed and a merge commit on
-  `main`, with the identical tree (same tree hash), whose build succeeded within minutes. Branch builds of this Worker fail for a reason that is not in the repository.
-* **The build that counts is the one on `main`.** It succeeded for seven commits (PR #14
-  to PR #19) and failed for `9cf3f78`, for `c808292` (which restored that code) and for the
-  merge of PR #20.
-
-So after a merge, look at the check on the merge commit. If it is red there, the log is in
-the Cloudflare dashboard (Worker → Deployments → the failed build) and names the step.
-Reproduce that step locally with the commands in the table above; they are exactly what
-CI runs on a clean machine. If they pass there, check, in order:
-
-1. **Node.** The build reads `client/.nvmrc` (24). If the dashboard sets `NODE_VERSION`,
-   it must be 22.22.2 or later (see "Node").
-2. **The build settings.** Root directory `client`; the commands in the table; a Worker
-   name in the dashboard that is exactly `auralis-client` (the name in `wrangler.jsonc`; a
-   mismatch fails the deploy step).
-3. **The Git connection and the build token.** Worker → Settings → Build. A repository that
-   was disconnected, or a deleted or expired token, fails every build at once.
-4. **Plan limits** on build minutes and concurrent builds (Workers → Plans).
-
-If you would rather read the log next to the code, deploy from GitHub Actions instead.
-
-## Deploy from GitHub Actions
-
-`.github/workflows/deploy-cloudflare.yml` type-checks, tests, builds, dry-runs and deploys
-the Worker on every push to `main` that touches `client/`, then requests the live site (the
-shell, a deep link, the service worker, the manifest) and fails if any of them does not
-answer 200. It needs two repository secrets and does nothing, with a notice, until they
-exist:
-
-| Secret | Value |
-| --- | --- |
-| `CLOUDFLARE_API_TOKEN` | a token with the *Edit Cloudflare Workers* permission |
-| `CLOUDFLARE_ACCOUNT_ID` | dashboard → Workers & Pages → Account ID |
-
-Optional repository variables: `PUBLIC_SITE_URL`, `API_BASE_INTERNAL`, `PUBLIC_API_BASE`
-(see "Build variables"). Use this workflow or the dashboard build, not both: they deploy
-the same Worker and would only race each other.
-
-## What was run against Cloudflare's own runtime
-
-`wrangler dev --local` runs the Worker and the asset layer on `workerd`, the engine
-Cloudflare runs. Against it (built with `npm run build`):
-
-* `/library`, `/playlist/abc` and `/track/x/deeper/path` answer 200 with the app shell,
-  whether asked by `curl`, with `Accept: text/html` or as a browser navigation.
-* `/manifest.webmanifest` and `/sw.js` answer 200 with their own content types.
-* `/api/v1/healthz` is proxied through the Worker.
-* The shell carries the Content-Security-Policy with the hash of the one inline script,
-  `Cache-Control: public, max-age=0, must-revalidate`, the permissions policy and
-  `nosniff`. `_headers` parses with no warnings ("Parsed 8 valid header rules").
-* A `_redirects` file containing `/* /index.html 200` was reported as `Infinite loop detected
-  in this rule and has been ignored`, parsed as 0 valid rules, and the deep link still
-  answered 200 through `not_found_handling`.
-* **A missing file also answers 200 with the shell** (`/assets/gone.js` included). That is
-  how the single-page fallback works, and it is why a tab opened before a deploy can ask
-  for a script that no longer exists and be handed HTML. The app catches the failed module
-  load and reloads once to pick up the new build.
-
-The browser suites (`client/e2e`) can be pointed at this runtime with
-`BASE=http://127.0.0.1:8787`, which is the only way to exercise the Content-Security-Policy:
-`vite preview` does not apply `_headers`.
-
-## Keeping it to one
-
-A Worker per branch or experiment is how an account fills with dead scripts.
-`wrangler.jsonc` sets `preview_urls: false` and `workers_dev: true`; test locally with
-`wrangler dev --local`. `scripts/cloudflare_workers_cleanup.sh` removes copies an account
-already accumulated: it only deletes scripts named `auralis-…` other than the one kept.

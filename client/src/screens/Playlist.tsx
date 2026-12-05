@@ -104,7 +104,7 @@ function LocalPlaylist({ id }: { id: string }) {
             <button
               type="button"
               onClick={() => { if (coverInput.current) { coverInput.current.value = ''; coverInput.current.click(); } }}
-              className="absolute inset-x-2 bottom-2 flex min-h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/65 px-3 text-[12px] font-bold text-white opacity-100 shadow-2 backdrop-blur-md transition-[transform,background-color] hover:bg-black/80 active:scale-[0.98] sm:opacity-0 sm:group-hover/cover:opacity-100 sm:group-focus-within/cover:opacity-100"
+              className="absolute inset-x-2 bottom-2 flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/65 px-3 text-[12px] font-bold text-white opacity-100 shadow-2 backdrop-blur-md transition-[transform,background-color] hover:bg-black/80 active:scale-[0.98] sm:opacity-0 sm:group-hover/cover:opacity-100 sm:group-focus-within/cover:opacity-100"
             >
               <ImagePlus size={16} aria-hidden />
               {playlist.cover ? t("Change cover") : t("Add a cover")}

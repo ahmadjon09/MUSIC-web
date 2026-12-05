@@ -7,21 +7,19 @@ the music keeps playing while you move around the app.
 
 It is a single-page app that behaves like a native one on a phone: a bottom tab bar, a
 mini player that opens into a full-screen player with a swipe, sheets that close with
-the Back button, lock-screen controls, light and dark themes, and an offline shell.
+the Back button, lock-screen controls, light and dark themes, and locally saved library data.
 
 | Folder | What it is | Runs on |
 | --- | --- | --- |
-| `client/` | Vite + React single-page app, plus a small Worker that proxies `/api` | one Cloudflare Worker (static assets + Worker) |
+| `client/` | Next.js 16 static export with a React music player | Cloudflare Pages, no Workers |
 | `server/` | FastAPI: catalogue, playback, accounts, artwork, status | one Hugging Face Space |
 
 ```
-browser ──► Cloudflare ──► static app (HTML, JS, icons, service worker): no code runs
-              │
-              └─ /api/* ──► Worker ──► FastAPI (Space)
-                                        ├── primary source ─┐
-                                        ├── discovery        ├─► merged, ranked, cached
-                                        ├── SQLite: accounts, history, status
-                                        └── audio cache (direct files, bridged streams)
+browser ──► auralis.vebox.uz ──► Cloudflare Pages: static HTML, JS, icons
+        └─► base.vebox.uz ──► Cloudflare Tunnel ──► FastAPI (Space)
+                                                  ├── catalogue: merged, ranked, cached
+                                                  ├── SQLite: accounts, history, status
+                                                  └── audio cache: files and streams
 ```
 
 How the pieces fit: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The client in depth:
@@ -51,12 +49,13 @@ the real thing instead, `pip install -r requirements.txt` and `python app.py` (i
 `ffmpeg` on the path for streams that are not plain files).
 
 `client/.env.example` lists every variable the app reads. Leave `PUBLIC_API_BASE` empty:
-the browser then calls its own origin and the Worker (or the dev server) forwards `/api`.
+during development the browser calls its own origin and Next.js forwards `/api`.
+Production builds use `https://base.vebox.uz`; local E2E builds use `LOCAL_API_PROXY=1`.
 
 ## Checks before you push
 
 ```bash
-cd client && npm run typecheck && npm test && npm run build && npm run check:cf
+cd client && npm run typecheck && npm test && npm run build
 cd server && python -m pytest tests -q
 python3 scripts/check_anonymity.py --dist client/dist
 ```
@@ -67,7 +66,7 @@ accessibility audit, PWA and offline, the main flows, and what a session is show
 (it needs a Chrome, or uses the Chromium bundled in the package):
 
 ```bash
-cd client/e2e && npm ci && cd .. && npm run build
+cd client/e2e && npm ci && cd .. && LOCAL_API_PROXY=1 npm run build
 node e2e/run.mjs                 # every suite
 node e2e/run.mjs back-button     # one
 ```
@@ -77,8 +76,8 @@ CI runs all of the above on every pull request, one job per browser suite
 
 ## Deploy
 
-* The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). One Worker.
-* The API, on Hugging Face: [docs/DEPLOY-HF.md](docs/DEPLOY-HF.md). One Space.
+* The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). Static Pages, no Workers.
+* The API: [docs/DEPLOY-HF.md](docs/DEPLOY-HF.md). Read the networking warning first: a standard Space blocks the port required by an embedded Cloudflare Tunnel. A Worker-free custom API domain needs a permitted host/gateway or supported custom-domain setup.
 
 `.github/workflows/deploy-huggingface.yml` syncs `server/` to the Space on every push
 to `main`. The Space mirrors `server/`; it is not a second copy of the truth.
@@ -86,20 +85,21 @@ to `main`. The Space mirrors `server/`; it is not a second copy of the truth.
 `.github/workflows/deploy-cloudflare.yml` deploys the app from GitHub Actions once the two
 Cloudflare secrets are set, so a deploy's log and its live check are visible next to the
 code. It is the alternative to Cloudflare's dashboard build, not an addition: see
-[docs/DEPLOY-CF.md](docs/DEPLOY-CF.md#reading-the-cloudflare-check).
+[docs/DEPLOY-CF.md](docs/DEPLOY-CF.md).
 
 ## Layout
 
 ```
 client/src/app          shell, router, navigation, scroll restoration
 client/src/modals       modal-route system: URL codec, history structuring, shared shell, every sheet
-client/src/pages        one file per screen, each its own chunk
+client/src/screens        one file per screen, each its own chunk
 client/src/player       mini player, desktop bar, scrubber, transport controls
 client/src/audio        the one audio engine, listening meter, lock-screen bridge
 client/src/stores       player, library, account, toasts, preferences (zustand)
 client/src/data         cached reads, paging, what is kept for the next launch
 client/src/ui           buttons, cards, lists, fields, toasts, pull to refresh
-client/worker           the /api proxy and its cache policy
+client/app              pre-rendered routes and metadata
+client/src/next         Next.js metadata helpers and browser entry
 client/e2e              real-browser tests
 server/src/api          FastAPI routers
 server/src/services     catalogue merge, recommendations, accounts, artwork, audio, status, lyrics, recognition

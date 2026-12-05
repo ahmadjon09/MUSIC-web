@@ -40,7 +40,7 @@ NEEDLES = json.loads((Path(__file__).resolve().parent / "forbidden_terms.json").
 TERMS = [base64.b64decode(n).decode() for n in NEEDLES]
 PATTERN = re.compile("|".join(re.escape(t) for t in TERMS), re.IGNORECASE)
 
-SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache", ".wrangler", "dist", "dev-dist", "coverage", ".astro", ".cache", "gradio_cached_examples"}
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache", ".wrangler", "dist", "dev-dist", "coverage", ".astro", ".next", "out", ".cache", "gradio_cached_examples"}
 SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".mp3", ".wav", ".pdf", ".lock", ".pyc", ".db", ".sqlite", ".br", ".gz", ".zip"}
 SKIP_FILES = {"package-lock.json"}
 MAX_BYTES = 2_000_000

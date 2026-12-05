@@ -2,12 +2,13 @@
 
 ## Layout and commands
 
-* `client/` — a Vite + React 19 single-page app (React Router, TanStack Query and Virtual,
-  zustand, Tailwind 4). Cloudflare serves it as static files; a small Worker handles
-  `/api/*` and public page metadata. `npm ci`, `npm run dev`, `npm run typecheck`, `npm test`, `npm run build`,
-  `npm run build:cf`, `npm run check:cf`. How it is put together: `docs/CLIENT.md`.
+* `client/` — a Next.js 16 static export with a React 19 music player (React Router,
+  TanStack Query and Virtual, zustand, Tailwind 4). Cloudflare Pages serves static files;
+  the API uses `base.vebox.uz` through Cloudflare Tunnel, with no Workers or Functions.
+  `npm ci`, `npm run dev`, `npm run typecheck`, `npm test`, `npm run build`,
+  `npm run build:cf`. Details: `docs/CLIENT.md`.
 * `client/e2e/` — the real-browser suites, in their own package so a deploy never
-  downloads a browser: `cd client/e2e && npm ci && cd .. && npm run build && node e2e/run.mjs [suite]`.
+  downloads a browser: `cd client/e2e && npm ci && cd .. && LOCAL_API_PROXY=1 npm run build && node e2e/run.mjs [suite]`.
 * `server/` — FastAPI for a Hugging Face Space. `python -m pytest tests/ -q`.
   `python -m tests.demo_server` (needs `pip install lameenc`) is a populated, playable copy
   of the API for UI work and the browser suites.
@@ -28,12 +29,11 @@ run blind on files that contain tool names.
 
 ## Invariants worth not breaking
 
-1. **One Worker, one Space.** `client/wrangler.jsonc` sets `preview_urls: false`
-   and the local preview runs `--local`. Do not add per-branch workers.
-2. **Nothing session- or account-bound may be cached.** `client/worker/cache-policy.ts`
-   lists the paths the edge cache refuses (session, sign-in, `/me`, resolve, stream,
-   recognize, metrics, diagnostics), and a request carrying `X-Auth-Token` never reads or
-   fills the cache. The API marks a signed-in listener's recommendations `private, no-store`.
+1. **Zero Workers.** Build the Next.js static export to `client/dist/client` and deploy
+   it to Cloudflare Pages. The API domain connects through Cloudflare Tunnel.
+2. **Nothing session- or account-bound may be cached.** The API middleware marks private
+   endpoints and authenticated requests `no-store` for the CDN. Edge cache rules must
+   respect these headers and bypass streams, sessions, accounts and mutations.
 3. **A track change resets playback.** `client/src/audio/engine.ts` detaches the old
    source and its `loadedmetadata` handler before attaching a new one, and ignores media
    events until the new source reports metadata. Removing that is how a new track inherits
@@ -56,6 +56,6 @@ run blind on files that contain tool names.
    in `server/requirements*.txt` and `server/src/core/libraries.py`. Tests build any
    forbidden name at runtime from `scripts/forbidden_terms.json` (base64, so the file is not
    a mention itself); never type one into a test. `scripts/check_anonymity.py` runs in CI.
-7. **The single-page fallback is `not_found_handling`, not `_redirects`.** Cloudflare
-   reports `/* /index.html 200` as an infinite loop and ignores it.
-   `client/tests/deploy-config.test.ts` pins the setting.
+7. **Use the native Pages SPA fallback.** Do not ship top-level `404.html` or a wildcard
+   `_redirects` rewrite. `scripts/postbuild-export.mjs` prepares the exported assets and
+   per-page CSP hashes; keep each `_headers` line within 2,000 characters.

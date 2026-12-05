@@ -1,9 +1,16 @@
 # DEPLOY — Hugging Face Space (faqat server)
 
-Faqat `server/` deploy qilinadi. Ilova (`client/`) alohida, Cloudflare'da turadi va API'ga
-ikki yo'lning biri bilan ulanadi: Worker'ning `/api` proksisi (standart) yoki
-`PUBLIC_API_BASE=https://<space-host>` (brauzer to'g'ridan-to'g'ri Space'ga boradi).
-Ikkalasi ham [DEPLOY-CF.md](DEPLOY-CF.md) da yozilgan.
+Faqat `server/` deploy qilinadi. Frontend Cloudflare Pages'da Worker'larsiz turadi.
+Brauzer uchun API domeni `https://base.vebox.uz` qilib sozlangan, ammo domenni ishlaydigan
+origin bilan ulash alohida deploy bosqichidir.
+
+**Tarmoq cheklovi:** standart Spaces faqat 80, 443 va 8080 chiqish portlariga ruxsat beradi;
+Cloudflare Tunnel HTTP/2 bilan ham TCP 7844 talab qiladi. Shuning uchun Space ichidagi
+`cloudflared` orqali bepul custom-domain ulanishi ishlaydi deb bo'lmaydi. Tokenni qo'shish
+bu cheklovni bekor qilmaydi. Tunnel uchun ruxsatli boshqa host/gateway yoki hostingning
+custom-domain imkoniyati kerak. Variantlar va rasmiy manbalar [DEPLOY-CF.md](DEPLOY-CF.md) da.
+
+Tunnel va alohida gateway sozlash: [TUNNEL-UZ.md](TUNNEL-UZ.md).
 
 ## 1. Space yaratish (bir marta)
 
@@ -37,7 +44,9 @@ sozlamalarini kiriting:
 | Nom | Kerakmi | Ma'nosi |
 | --- | --- | --- |
 | `SESSION_SECRET` | **ha** | sessiya tokenlari va oqim havolalarini imzolash kaliti |
-| `ALLOWED_ORIGINS` | kerak bo'lsa | ilova domeni (vergul bilan, `https://*.workers.dev` kabi yulduzcha mumkin) |
+| `CLOUDFLARE_TUNNEL_TOKEN` | faqat ruxsatli hostda | outbound 7844 talab qiladigan tunnel tokeni; standart Spaces uchun yechim emas |
+| `PUBLIC_SITE_URL` | ixtiyoriy | frontend kanonik manzili (standart: `https://auralis.vebox.uz`) |
+| `ALLOWED_ORIGINS` | kerak bo'lsa | ilova domeni (vergul bilan, `https://*.auralis-client.pages.dev` kabi yulduzcha mumkin) |
 | `TURNSTILE_SECRET` | ixtiyoriy | sessiya berishda Cloudflare Turnstile tekshiruvi |
 | `DATA_DIR` | ixtiyoriy | ma'lumotlar papkasi (standart: `/data`, bo'lmasa foydalanuvchi papkasi) |
 | `DATABASE_PATH` | ixtiyoriy | bazaning to'liq yo'li; berilsa `DATA_DIR` e'tiborsiz qoladi |
@@ -139,9 +148,9 @@ trek yo'q"), shuning uchun birinchi qadam — qaysi biri ekanini aniqlash.
 Server ishlayapti, lekin so'rov yuborgan sayt `ALLOWED_ORIGINS` ro'yxatida yo'q.
 Kodda quyidagilar bor:
 
-- `ALLOWED_ORIGINS` bo'sh qolsa ham sukut qiymati repo'dagi ikki domenni
-  (`auralis-client.maxmudov8883.workers.dev` va `ahmadjon09-fd33d.hf.space`)
-  qamrab oladi (`src/core/config.py`: `DEFAULT_ALLOWED_ORIGINS`).
+- `ALLOWED_ORIGINS` bo'sh qolsa ham sukut qiymati `https://auralis.vebox.uz`,
+  `https://base.vebox.uz`, `https://*.vebox.uz` va `https://*.auralis-client.pages.dev`
+  domenlarini qamrab oladi (`src/core/config.py`: `DEFAULT_ALLOWED_ORIGINS`).
 - CORS va origin tekshiruvi **bitta** `OriginPolicy` dan o'qiydi, shuning uchun
   ikkalasi hech qachon bir-biriga zid chiqmaydi.
 - Har bir rad javobi `error.origin` va `error.hint` maydonlarini qaytaradi, logda
@@ -149,11 +158,11 @@ Kodda quyidagilar bor:
 - Startup logida `allowed_origins` ro'yxati ko'rinadi; faqat localhost bo'lsa
   alohida WARNING chiqadi.
 
-Domenni o'zgartirsangiz (yoki `*.workers.dev` preview'lar uchun) yulduzcha
+Domenni o'zgartirsangiz (yoki preview domenlar uchun) yulduzcha
 ishlatish mumkin:
 
 ```text
-ALLOWED_ORIGINS=https://*.workers.dev,https://ahmadjon09-fd33d.hf.space
+ALLOWED_ORIGINS=https://auralis.vebox.uz,https://base.vebox.uz,https://*.auralis-client.pages.dev
 ```
 
 `*` faqat subdomen uchun; `https://evil-workers.dev` kabi o'xshash domenlar

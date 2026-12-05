@@ -1,6 +1,6 @@
 # The client
 
-A Vite + React 19 single-page app (React Router 8, TanStack Query and Virtual, zustand,
+A Next.js 16 static export with a React 19 single-page player (React Router 8, TanStack Query and Virtual, zustand,
 Tailwind 4). TypeScript is strict. Every screen and every modal is its own chunk.
 
 ```bash
@@ -8,7 +8,7 @@ cd client
 npm ci
 npm run dev          # http://localhost:5173, /api forwarded to API_BASE_INTERNAL (default :7861)
 npm run typecheck && npm test
-npm run build        # dist/client (the app) and dist/server (the Worker and its Cloudflare config)
+npm run build        # dist/client: static Pages assets, no server bundle
 npm run build:cf     # the same command, under the name the Cloudflare notes use
 ```
 
@@ -16,17 +16,17 @@ npm run build:cf     # the same command, under the name the Cloudflare notes use
 
 | Path | Holds |
 | --- | --- |
-| `src/main.tsx` | everything that must be true before the first render, in order: palette, clean storage, saved library and account, last launch screen, history structuring |
+| `src/boot.tsx` | everything that must be true before the first render, in order: palette, clean storage, saved library and account, last launch screen, history structuring |
 | `src/app/` | `Shell` (navigation, the one scrolling area, player, layers), `routes.ts` (the route table and each route's chunk), `ScrollManager`, `ErrorBoundary` |
 | `src/modals/` | the modal-route system, see below |
-| `src/pages/` | one file per screen |
+| `src/screens/` | one file per screen |
 | `src/audio/` | `engine.ts` (the one `<audio>`), `meter.ts` (real listening time), `mediaSession.ts` (lock screen) |
 | `src/stores/` | `player`, `library`, `account`, `toast`, `prefs` |
 | `src/data/` | `queries.ts` (every read as a hook), `persist.ts` (what is kept for the next launch) |
 | `src/lib/` | the API client, events outbox, sanitising, formatting, install prompt, storage migration |
 | `src/ui/` | design-system components |
-| `worker/` | the `/api` proxy and its cache policy |
-| `scripts/` | build helpers (`build-worker.mjs`, `static-headers.ts`, `make-icons.mjs`) |
+| `app/`, `src/next/` | static routes, Metadata, JSON-LD and client entry |
+| `scripts/` | build helpers (`postbuild-export.mjs`, `preview-static.mjs`, `static-headers.ts`) |
 
 ## Modals are history
 
@@ -99,24 +99,24 @@ are dropped (`src/lib/sanitize.ts`), so no third-party host is ever contacted.
 
 ## PWA
 
-`vite-plugin-pwa` generates the service worker: the whole app is precached (so it opens
-with no network), covers are cache-first, public catalogue reads are
-stale-while-revalidate, and account data, tickets and streams are never cached. A new
-version waits until the listener accepts "Update": reloading under a playing song is
-worse than an old version for a few minutes. Deep links and refreshes on any route are
-served by Cloudflare's `not_found_handling = "single-page-application"`.
+The manifest and icons support installation. No service worker is generated or
+registered. Library state and selected public query snapshots persist in localStorage;
+this does not guarantee a cold offline launch or offline audio playback. Old chunk
+failures trigger a guarded reload so a deployment does not leave a blank screen.
+Cloudflare Pages serves dynamic SPA routes through its native fallback; the export
+has no top-level `404.html`, Functions or wildcard `_redirects` rule.
 
 ## Testing
 
 * **Unit and component** (`npm test`, Vitest + jsdom): codec and history, the modal
-  hook against a real router, stores, engine, outbox, API client, Worker, cache policy,
+  hook against a real router, stores, engine, outbox, API client, deployment policy,
   design tokens (WCAG AA contrast is computed from `tokens.css`), theme.
 * **Real browser** (`client/e2e`, Node's built-in runner + `puppeteer-core`). Kept in its
   own package so building and deploying never downloads a browser.
 
 ```bash
 cd client/e2e && npm ci && cd ..
-npm run build
+LOCAL_API_PROXY=1 npm run build
 node e2e/run.mjs                 # starts the demo API and the preview, runs every suite
 node e2e/run.mjs back-button     # one suite
 ```
@@ -127,7 +127,7 @@ It uses `CHROME_PATH`, a system Chrome, or the Chromium bundled in `@sparticuz/c
 refresh, tabs, scroll restoration, focus), `layout` (every screen and modal at 360, 390,
 412, 768, 1024 and 1440 px, both themes, phones on their side: no sideways scroll, no
 control under 44×44), `a11y` (axe-core on every screen and modal), `pwa` (manifest, icons,
-no theme flash, service worker, offline, lock screen, safe areas, keyboard), `flows`
+no theme flash, local persistence, lock screen, safe areas, keyboard), `flows`
 (playing, likes, playlists and their recommendations, endless lists, recognition with a
 fake microphone, accounts, status, failure handling), `anonymity` (a session contacts only
 its own origin and no name leaks into a page, header or bundle).

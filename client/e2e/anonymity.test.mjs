@@ -129,8 +129,12 @@ describe('a whole session in a browser', () => {
       await clickText(page, 'main button', 'Create account');
       await waitModals(page, 1);
       await modalReady(page, 'Account');
+      await page.type(`${dialog('Account')} input[autocomplete="name"]`, 'Anon Listener');
       await page.type(`${dialog('Account')} input[type=email]`, `anon.${Date.now()}@example.com`);
       await page.type(`${dialog('Account')} input[autocomplete$="password"]`, 'correct horse battery staple');
+      await clickText(page, `${dialog('Account')} button`, 'Continue');
+      await page.waitForSelector(`${dialog('Account')} input[type=checkbox]`);
+      await page.click(`${dialog('Account')} input[type=checkbox]`);
       await clickText(page, `${dialog('Account')} button`, 'Create account');
       await waitToast(page, 'Welcome', 10000);
       await waitModals(page, 0);

@@ -135,6 +135,14 @@ class TestClientIp:
         headers = {"x-forwarded-for": "1.2.3.4, 203.0.113.7"}
         assert client_ip(headers, "10.0.0.1") == "203.0.113.7"
 
+    def test_uses_cf_connecting_ip_when_cf_ray_present(self) -> None:
+        headers = {
+            "cf-connecting-ip": "198.51.100.42",
+            "cf-ray": "8c1234567890abcd-TAS",
+            "x-forwarded-for": "198.51.100.42, 127.0.0.1",
+        }
+        assert client_ip(headers, "127.0.0.1") == "198.51.100.42"
+
     def test_falls_back_to_peer(self) -> None:
         assert client_ip({}, "203.0.113.9") == "203.0.113.9"
 
@@ -666,7 +674,7 @@ class TestOriginPatterns:
         cfg = settings(allowed_origins=DEFAULT_ALLOWED_ORIGINS, environment="production")
         assert origin_allowed(cfg, "https://auralis-client.maxmudov8883.workers.dev", None) is True
         assert origin_allowed(cfg, "https://auralis.vebox.uz", None) is True
-        assert origin_allowed(cfg, "https://ahmadjon09-fd33d.hf.space", None) is True
+        assert origin_allowed(cfg, "https://base.vebox.uz", None) is True
         assert origin_allowed(cfg, "https://evil.example", None) is False
 
     def test_shipped_defaults_cover_the_web_apps_own_dev_and_preview_ports(self) -> None:

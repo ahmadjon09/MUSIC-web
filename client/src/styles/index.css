@@ -961,7 +961,7 @@ html.scroll-locked #main {
     position: absolute;
     z-index: -1;
     top: -3rem;
-    right: -4rem;
+    right: 0;
     width: min(64vw, 38rem);
     height: 12rem;
     border-radius: 999px;

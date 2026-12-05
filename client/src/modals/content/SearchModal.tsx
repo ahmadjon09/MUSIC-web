@@ -31,7 +31,7 @@ export default function SearchModal() {
   const [text, setText] = useState('');
   const [active, setActive] = useState(-1);
   const q = text.trim();
-  const settled = useDebounced(q, 200);
+  const settled = useDebounced(q, 120);
   const suggestions = useSuggestions(settled);
   const recent = useLibrary((s) => s.searches);
 
