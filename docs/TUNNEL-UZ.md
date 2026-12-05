@@ -1,5 +1,10 @@
 # base.vebox.uz uchun Cloudflare Tunnel: amaliy qo‘llanma
 
+> **Ixhtiyoriy bosqich.** Sukut bo‘yicha frontend API’ga to‘g‘ridan-to‘g‘ri
+> `https://ahmadjon09-jdsa8d.hf.space` orqali ulanadi. Bu qo‘llanma faqat API’ni
+> `base.vebox.uz` custom domeniga o‘tkazmoqchi bo‘lsangiz kerak (shunda build vaqtida
+> `PUBLIC_API_BASE=https://base.vebox.uz` ham beriladi).
+
 Maqsad: frontend `https://auralis.vebox.uz` da, API va audio esa
 `https://base.vebox.uz` da ishlasin. Cloudflare Worker kerak emas.
 Bu qo‘llanma infratuzilmani avtomatik yaratmaydi; quyidagi amallarni o‘z hisobingizda bajarasiz.

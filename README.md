@@ -16,10 +16,10 @@ the Back button, lock-screen controls, light and dark themes, and locally saved 
 
 ```
 browser ──► auralis.vebox.uz ──► Cloudflare Pages: static HTML, JS, icons
-        └─► base.vebox.uz ──► Cloudflare Tunnel ──► FastAPI (Space)
-                                                  ├── catalogue: merged, ranked, cached
-                                                  ├── SQLite: accounts, history, status
-                                                  └── audio cache: files and streams
+        └─► ahmadjon09-jdsa8d.hf.space ──► FastAPI (Space)
+                                           ├── catalogue: merged, ranked, cached
+                                           ├── PostgreSQL: accounts, history, status
+                                           └── audio cache: files and streams
 ```
 
 How the pieces fit: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The client in depth:
@@ -50,7 +50,8 @@ the real thing instead, `pip install -r requirements.txt` and `python app.py` (i
 
 `client/.env.example` lists every variable the app reads. Leave `PUBLIC_API_BASE` empty:
 during development the browser calls its own origin and Next.js forwards `/api`.
-Production builds use `https://base.vebox.uz`; local E2E builds use `LOCAL_API_PROXY=1`.
+Production builds default to `https://ahmadjon09-jdsa8d.hf.space` (override with
+`PUBLIC_API_BASE`); local E2E builds use `LOCAL_API_PROXY=1`.
 
 ## Checks before you push
 
@@ -76,8 +77,8 @@ CI runs all of the above on every pull request, one job per browser suite
 
 ## Deploy
 
-* The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). Static Pages, no Workers.
-* The API: [docs/DEPLOY-HF.md](docs/DEPLOY-HF.md). Read the networking warning first: a standard Space blocks the port required by an embedded Cloudflare Tunnel. A Worker-free custom API domain needs a permitted host/gateway or supported custom-domain setup.
+* The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). Static Pages, no Workers — build with `npm run build`, not `opennextjs-cloudflare`.
+* The API: [docs/DEPLOY-HF.md](docs/DEPLOY-HF.md). The browser calls the Space URL directly by default; a custom API domain through Cloudflare Tunnel is optional and needs a host that permits outbound port 7844.
 
 `.github/workflows/deploy-huggingface.yml` syncs `server/` to the Space on every push
 to `main`. The Space mirrors `server/`; it is not a second copy of the truth.

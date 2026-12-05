@@ -4,7 +4,8 @@
 
 * `client/` — a Next.js 16 static export with a React 19 music player (React Router,
   TanStack Query and Virtual, zustand, Tailwind 4). Cloudflare Pages serves static files;
-  the API uses `base.vebox.uz` through Cloudflare Tunnel, with no Workers or Functions.
+  the browser calls `ahmadjon09-jdsa8d.hf.space` directly by default, with no Workers
+  or Functions (and no `opennextjs-cloudflare` build).
   `npm ci`, `npm run dev`, `npm run typecheck`, `npm test`, `npm run build`,
   `npm run build:cf`. Details: `docs/CLIENT.md`.
 * `client/e2e/` — the real-browser suites, in their own package so a deploy never
