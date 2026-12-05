@@ -64,13 +64,23 @@ def main() -> int:
         )
 
     command = ((config.get("build") or {}).get("command") or "").strip()
-    if "client" not in command or "npm run build" not in command:
+    if "npm run build" not in command:
         problems.append(
             "`build.command` must build the export, e.g. "
-            f"`cd client && npm ci && npm run build` (found `{command or 'nothing'}`)."
+            f"`if [ -f client/package.json ]; then cd client; fi && npm ci && npm run build` "
+            f"(found `{command or 'nothing'}`)."
         )
     if "opennext" in command.lower():
         problems.append("`build.command` runs OpenNext; run `npm run build` instead.")
+    # A dashboard build whose root directory is `client` runs wrangler from there,
+    # and then a bare `cd client` fails with "can't cd to client". The command has
+    # to work from both directories.
+    if re.search(r"^\s*cd\s+client\b", command):
+        problems.append(
+            "`build.command` starts with a bare `cd client`, which fails when a "
+            "Cloudflare build starts inside `client`. Guard it: "
+            "`if [ -f client/package.json ]; then cd client; fi && npm ci && npm run build`."
+        )
 
     if problems:
         for problem in problems:
