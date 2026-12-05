@@ -20,6 +20,7 @@ from src.services.catalog.catalog import (  # noqa: E402
     blend,
     diversify,
     encode_search_cursor,
+    merge_source_page,
 )
 from src.services.catalog.directory import DirArtist, TrackDirectory  # noqa: E402
 from src.services.catalog.fetcher import SourceUnavailable  # noqa: E402
@@ -108,6 +109,49 @@ class TestSearchMerge:
         assert len(collected) == len(set(ids(collected))) == 31
         assert sum(track["title"] == "Song 8" for track in collected) == 1
         assert any(is_primary_track(track["id"]) and track["title"] == "Song 8" for track in collected)
+
+    async def test_an_exact_match_from_the_second_source_leads_the_page(self) -> None:
+        # The local listing answers loosely (its titles only share one word with the
+        # query); the discovery catalogue has the record itself. The page must open
+        # with that record instead of filling its first rows from the looser source.
+        catalog, primary, discovery, _ = make_catalog()
+        primary.set("abba dancing queen", [
+            row("Rayhon", "Dancing in the Dark", 1),
+            row("Lola", "Queen of the Night", 2),
+            row("Sherali", "Dancing All Night", 3),
+        ])
+        discovery.search_data["abba dancing queen"] = [
+            dtrack("9101", "Someone Else", "Unrelated Song"),
+            dtrack("9102", "ABBA", "Dancing Queen"),
+        ]
+
+        items, _cursor, _total = await catalog.search_tracks("abba dancing queen", limit=10)
+
+        assert items[0]["title"] == "Dancing Queen"
+        assert items[0]["artist"]["username"] == "ABBA"
+        # Whatever answers the words comes first; a track that answers none of them
+        # may still fill the page, but never above a match.
+        assert "Unrelated Song" not in {track["title"] for track in items[:4]}
+        assert len(set(ids(items))) == len(items)
+
+    async def test_ranked_merge_reports_where_each_source_stopped(self) -> None:
+        primary = [{"id": "p1", "title": "Other", "artist": {"username": "A"}}]
+        discovery = [
+            {"id": "9001", "title": "Nothing Alike", "artist": {"username": "B"}},
+            {"id": "9002", "title": "Exact Title", "artist": {"username": "C"}},
+        ]
+        items, p_used, d_used = merge_source_page(primary, discovery, 1, query="exact title")
+
+        assert [track["id"] for track in items] == ["9002"]
+        assert p_used == 0 and d_used == 2
+
+    async def test_without_a_query_the_first_source_still_leads(self) -> None:
+        primary = [{"id": "p1", "title": "One", "artist": {"username": "A"}}]
+        discovery = [{"id": "9001", "title": "Two", "artist": {"username": "B"}}]
+        items, p_used, d_used = merge_source_page(primary, discovery, 10)
+
+        assert [track["id"] for track in items] == ["p1", "9001"]
+        assert p_used == 1 and d_used == 1
 
     def test_cursor_round_trip_and_legacy_offsets(self) -> None:
         assert decode_search_cursor(encode_search_cursor(5, 12)) == (5, 12)

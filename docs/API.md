@@ -44,7 +44,7 @@ treat it as an expired session.
 
 | Route | |
 | --- | --- |
-| `GET /search?q&type=tracks\|artists\|playlists&limit&cursor` | primary results first, discovery tops up |
+| `GET /search?q&type=tracks\|artists\|playlists&limit&cursor` | both sources ranked together: a track that answers every typed word first (exact title runs above loose ones), then engagement; rows that match nothing only fill what is left |
 | `GET /search/suggest?q` | tracks and artists for the search overlay |
 | `GET /tracks/{id}` · `POST /tracks/lookup {ids ≤ 60}` | one track · many by id in one call |
 | `GET /tracks/{id}/related?limit&cursor` | a pool of up to ~240, paged until `next_cursor` is `null` |
