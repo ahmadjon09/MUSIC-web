@@ -11,13 +11,13 @@ import { IconButton } from './Button';
 import { LikeButton } from './LikeButton';
 
 /** Three bars that dance while the track plays and rest when it is paused. */
-export function Equalizer({ playing }: { playing: boolean }) {
+export function Equalizer({ playing, tone = 'ink' }: { playing: boolean; tone?: 'ink' | 'accent' }) {
   return (
     <span aria-hidden className="flex h-4 items-end gap-[3px]">
       {[0, 1, 2].map((i) => (
         <span
           key={i}
-          className="w-[3px] origin-bottom rounded-full bg-accent-ink"
+          className={cn('w-[3px] origin-bottom rounded-full', tone === 'accent' ? 'bg-accent-text' : 'bg-accent-ink')}
           style={{ height: '100%', transform: 'scaleY(0.35)', animation: playing ? `eq ${0.9 + i * 0.17}s ease-in-out ${i * 0.12}s infinite` : undefined }}
         />
       ))}

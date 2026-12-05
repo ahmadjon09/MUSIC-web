@@ -6,7 +6,7 @@ import { EmptyState } from '../ui/States';
 
 /** An address that is not a screen. Never a dead end: two ways out. */
 export default function NotFound() {
-  usePageTitle(t("Not found"));
+  usePageTitle(t("Not found"), { noindex: true });
   return (
     <div className="pt-[var(--sat)]">
       <EmptyState

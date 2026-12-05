@@ -2,7 +2,7 @@ import { t } from '../lib/i18n';
 import { useAccount } from '../stores/account';
 import { CONSENT_KEY, guestAccepted } from '../lib/consent';
 import { useLocale } from '../lib/i18n';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { MiniPlayer } from '../player/MiniPlayer';
 import { PlayerBar } from '../player/PlayerBar';
@@ -80,6 +80,22 @@ function ShellContent() {
   const modals = useModals();
   const modalOpen = modals.stack.length > 0;
   const user = useAccount((s) => s.user);
+  const openRef = useRef(modals.open);
+  openRef.current = modals.open;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || modalOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      const command = (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k';
+      const slash = event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey;
+      if (!command && !slash) return;
+      event.preventDefault();
+      openRef.current('search');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modalOpen]);
   const sidebarPref = usePrefs((s) => s.sidebarOpen);
   const sidebarState = sidebarPref === null ? 'auto' : sidebarPref ? 'open' : 'closed';
   useEffect(() => {

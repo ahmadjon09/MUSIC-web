@@ -17,6 +17,7 @@ import { Artwork } from '../ui/Artwork';
 import { buttonClasses, IconButton } from '../ui/Button';
 import { DetailBar } from '../ui/DetailBar';
 import { usePageTitle } from '../ui/Page';
+import { usePlaylistMetadata } from '../lib/seo';
 import { PlayControls } from '../ui/PlayControls';
 import { PlaylistCover } from '../ui/PlaylistCover';
 import { PullToRefresh } from '../ui/PullToRefresh';
@@ -33,7 +34,7 @@ function LocalPlaylist({ id }: { id: string }) {
   const hydrated = useLibrary((s) => s.hydrated);
   const { open, close } = useModals();
   const tracks = useMemo(() => playlistTracks(playlist, known), [playlist, known]);
-  usePageTitle(playlist?.name ?? t("Playlist"));
+  usePageTitle(playlist?.name ?? t("Playlist"), { noindex: true, description: t("A playlist on this device, in your Auralis library.") });
 
   // A handful of the playlist's own tracks (newest first) steer what is suggested for it.
   const seeds = useMemo(() => tracks.slice(-6).reverse().map((t) => t.id), [tracks]);
@@ -206,7 +207,7 @@ function CataloguePlaylist({ id }: { id: string }) {
   const playlist = query.data;
   const { open } = useModals();
   const members = useMemo<Track[]>(() => playlist?.tracks ?? [], [playlist]);
-  usePageTitle(playlist?.title ?? t("Playlist"));
+  usePlaylistMetadata(playlist);
 
   if (query.isError && !playlist) {
     return (

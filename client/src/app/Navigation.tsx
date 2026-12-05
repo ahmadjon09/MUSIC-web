@@ -133,7 +133,7 @@ export function SideNav() {
   return (
     <nav aria-label={t("Main")} className="scroller hidden min-h-0 flex-col overflow-y-auto border-r border-line bg-surface-1 px-2 pb-2 pt-[calc(var(--sat)+12px)] [grid-area:nav] md:flex">
       <div className={cn('mb-3 flex min-h-12 items-center gap-2 px-1', expanded ? 'justify-between' : 'flex-col justify-center')}>
-        <Link to="/" className={cn('flex items-center gap-3 px-1', expanded ? 'min-w-0 justify-start' : 'justify-center')} aria-label={t("Auralis home")}>
+        <Link to="/" className={cn('flex min-h-11 items-center gap-3 px-1', expanded ? 'min-w-0 justify-start' : 'justify-center')} aria-label={t("Auralis home")}>
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-ink">
             <svg viewBox="0 0 32 32" className="size-6" aria-hidden>
               <g fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
@@ -149,7 +149,7 @@ export function SideNav() {
           title={expanded ? t("Close sidebar") : t("Open sidebar")}
           aria-label={expanded ? t("Close sidebar") : t("Open sidebar")}
           aria-expanded={expanded}
-          className="grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink-0"
+          className="grid size-11 shrink-0 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink-0"
         >
           {expanded ? <PanelLeftClose size={19} aria-hidden /> : <PanelLeftOpen size={19} aria-hidden />}
         </button>

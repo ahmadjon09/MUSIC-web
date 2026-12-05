@@ -22,14 +22,17 @@ log = logging.getLogger("auralis.stream")
 router = APIRouter()
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
-_MIN_BLOCK_BYTES = 384 * 1024
-_DEFAULT_BLOCK_BYTES = 600 * 1024  # ~30 s at 160 kbps MP3
+_MIN_BLOCK_BYTES = 96 * 1024
+_DEFAULT_BLOCK_BYTES = 128 * 1024  # ~5 s at 160 kbps MP3
 _MAX_BLOCK_BYTES = 1024 * 1024
-_CHUNK_SECONDS = 30
+# Short blocks: playback starts sooner and a dropped connection costs less to resume.
+# The proxy only waits for the bytes it already has, so five seconds costs the same
+# CPU per byte as thirty; it is a few more Range requests, not more transcoding.
+_CHUNK_SECONDS = 5
 
 
 def _stream_block_bytes(entry: Any, total: int) -> int:
-    """Target byte window for ~30 seconds of audio so playback starts fast and seeks smoothly."""
+    """Target byte window for ~5 seconds of audio so playback starts fast and seeks smoothly."""
     duration_ms = int(getattr(entry, "duration_ms", 0) or 0)
     if duration_ms >= 5_000 and total > 0:
         bytes_per_sec = total / (duration_ms / 1000.0)
@@ -143,7 +146,7 @@ async def stream(
         }
 
         if is_ready:
-            # Complete file: serve ~30s chunks on open-ended Range requests for fast start.
+            # Complete file: serve ~5s chunks on open-ended Range requests for fast start.
             if range_header:
                 parsed = parse_range(range_header, total)
                 if parsed is None:
@@ -166,7 +169,7 @@ async def stream(
             headers["Cache-Control"] = "private, max-age=300"
             body = services.audio.stream_range(track_id, start, end if end < total - 1 else None)
         else:
-            # Still downloading / transcoding. Stream 30-second blocks so playback starts at once.
+            # Still downloading / transcoding. Stream 5-second blocks so playback starts at once.
             known_total = entry.total_bytes if entry.total_bytes > 0 else 0
             if range_header:
                 parsed = parse_range(range_header, known_total or None)

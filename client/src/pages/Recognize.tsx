@@ -124,7 +124,10 @@ const MESSAGES = {
 } as const;
 
 export default function Recognize() {
-  usePageTitle(t("Listen"));
+  usePageTitle(t('Listen'), {
+    description: t('Hold your phone up to a song and Auralis names it, then plays it. Free, fast and private.'),
+    keywords: ['identify song', 'song recognition', 'what song is this', 'name this tune', 'music recognition'],
+  });
   const recognizer = useMemo(() => new Recognizer({ identify: (clip) => api.recognize(clip), meter: audioLevelMeter }), []);
   const state = useSyncExternalStore(recognizer.subscribe.bind(recognizer), () => recognizer.current);
   // Leaving the screen ends the attempt and gives the microphone back.

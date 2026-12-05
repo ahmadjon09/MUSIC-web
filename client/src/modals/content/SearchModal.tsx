@@ -1,6 +1,6 @@
 import { t } from '../../lib/i18n';
-import { ArrowLeft, Clock, Search, X } from 'lucide-react';
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { ArrowLeft, Clock, Compass, Library, Mic, Palette, Search, TrendingUp, X, type LucideIcon } from 'lucide-react';
+import { Fragment, useMemo, useState, type KeyboardEvent } from 'react';
 import { useSuggestions } from '../../data/queries';
 import { artistPath, trackPath } from '../../lib/nav';
 import { useLibrary } from '../../stores/library';
@@ -14,7 +14,8 @@ interface Item {
   id: string;
   label: string;
   hint?: string;
-  icon: 'search' | 'recent' | 'track' | 'artist';
+  icon: 'search' | 'recent' | 'track' | 'artist' | 'nav';
+  navIcon?: LucideIcon;
   go: () => void;
   track?: Parameters<typeof Artwork>[0]['art'];
   seed?: string;
@@ -26,7 +27,7 @@ interface Item {
  * for the keyboard: arrows move through the list, Enter picks, Escape (or Back) closes.
  */
 export default function SearchModal() {
-  const { goTo, close } = useModals();
+  const { goTo, close, replaceTop } = useModals();
   const [text, setText] = useState('');
   const [active, setActive] = useState(-1);
   const q = text.trim();
@@ -41,8 +42,16 @@ export default function SearchModal() {
     goTo(`/search?q=${encodeURIComponent(clean)}`);
   };
 
+  const jumps: Item[] = [
+    { id: 'n:charts', label: t('Charts'), icon: 'nav', navIcon: TrendingUp, go: () => goTo('/charts') },
+    { id: 'n:genres', label: t('Genres'), icon: 'nav', navIcon: Compass, go: () => goTo('/genres') },
+    { id: 'n:library', label: t('Library'), icon: 'nav', navIcon: Library, go: () => goTo('/library') },
+    { id: 'n:recognize', label: t('Identify a song'), icon: 'nav', navIcon: Mic, go: () => goTo('/recognize') },
+    { id: 'n:theme', label: t('Appearance'), icon: 'nav', navIcon: Palette, go: () => replaceTop('theme') },
+  ];
+
   const items = useMemo<Item[]>(() => {
-    if (!q) return recent.slice(0, 8).map((term) => ({ id: `r:${term}`, label: term, icon: 'recent' as const, go: () => search(term) }));
+    if (!q) return [...recent.slice(0, 8).map((term) => ({ id: `r:${term}`, label: term, icon: 'recent' as const, go: () => search(term) })), ...jumps];
     const out: Item[] = [{ id: 'q', label: t("Search for “{v0}”", { v0: q }), icon: 'search', go: () => search(q) }];
     for (const artist of suggestions.data?.artists.slice(0, 3) ?? []) {
       out.push({ id: `a:${artist.id}`, label: artist.username, hint: t("Artist"), icon: 'artist', go: () => goTo(artistPath(artist)), seed: artist.id, track: { medium: artist.avatar_url, small: artist.avatar_url } });
@@ -52,7 +61,7 @@ export default function SearchModal() {
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, recent, suggestions.data]);
+  }, [q, recent, suggestions.data, goTo, replaceTop]);
 
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'ArrowDown') {
@@ -117,7 +126,13 @@ export default function SearchModal() {
         {!q && recent.length === 0 && <p className="px-4 py-10 text-center text-[15px] leading-relaxed text-ink-2">{t("Search for a song, an artist or a mood.")}</p>}
         <ul id="quick-results" role="listbox" aria-label={t("Suggestions")}>
           {items.map((item, i) => (
-            <li key={item.id} role="presentation">
+            <Fragment key={item.id}>
+            {!q && i === items.length - jumps.length && (
+              <li role="presentation" className="px-3 pb-1 pt-3">
+                <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-ink-2">{t('Jump to')}</span>
+              </li>
+            )}
+            <li role="presentation">
               <button
                 id={`qs-${item.id}`}
                 role="option"
@@ -129,6 +144,10 @@ export default function SearchModal() {
               >
                 {item.icon === 'track' || item.icon === 'artist' ? (
                   <Artwork art={item.track} seed={item.seed ?? item.id} round={item.icon === 'artist'} sizes="44px" className="size-11 shrink-0" />
+                ) : item.icon === 'nav' && item.navIcon ? (
+                  <span className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-2 text-ink-1">
+                    <item.navIcon size={20} aria-hidden />
+                  </span>
                 ) : (
                   <span className="grid size-11 shrink-0 place-items-center text-ink-2">{item.icon === 'recent' ? <Clock size={20} aria-hidden /> : <Search size={20} aria-hidden />}</span>
                 )}
@@ -138,6 +157,7 @@ export default function SearchModal() {
                 </span>
               </button>
             </li>
+            </Fragment>
           ))}
         </ul>
         {q && suggestions.isFetching && (

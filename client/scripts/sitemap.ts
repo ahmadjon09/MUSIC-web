@@ -8,9 +8,10 @@ const STATIC_ROUTES: Array<[string, string, string]> = [
   ['/genres', 'weekly', '0.8'],
   ['/search', 'daily', '0.8'],
   ['/recognize', 'weekly', '0.7'],
-  ['/legal/privacy', 'monthly', '0.3'],
-  ['/legal/terms', 'monthly', '0.3'],
-  ['/legal/dmca', 'monthly', '0.3'],
+  ['/about', 'monthly', '0.5'],
+  ['/privacy', 'monthly', '0.3'],
+  ['/terms', 'monthly', '0.3'],
+  ['/dmca', 'monthly', '0.3'],
 ];
 
 const GENRES = [
@@ -57,7 +58,17 @@ export function staticSitemap(options: { siteOrigin: string; apiOrigin: string }
           if (res.ok) {
             const body = await res.text();
             if (body.includes('<urlset')) {
-              xml = body.replaceAll('https://auralis.vebox.uz', options.siteOrigin.replace(/\/$/, ''));
+              // Older API builds emit `/legal/<page>`; the app answers `/<page>`. A
+              // sitemap full of redirects (or 404s) is worse than no entry at all.
+              xml = body
+                .replaceAll('https://auralis.vebox.uz', options.siteOrigin.replace(/\/$/, ''))
+                .replaceAll('/legal/privacy', '/privacy')
+                .replaceAll('/legal/terms', '/terms')
+                .replaceAll('/legal/dmca', '/dmca');
+              const about = `${options.siteOrigin.replace(/\/$/, '')}/about`;
+              if (!xml.includes(`<loc>${about}</loc>`)) {
+                xml = xml.replace('</urlset>', `  <url><loc>${about}</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>\n</urlset>`);
+              }
             }
           }
         } catch {

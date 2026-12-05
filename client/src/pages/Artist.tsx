@@ -7,7 +7,7 @@ import { formatCount } from '../lib/format';
 import { artistPath, idFromParam } from '../lib/nav';
 import { Artwork } from '../ui/Artwork';
 import { DetailBar } from '../ui/DetailBar';
-import { usePageTitle } from '../ui/Page';
+import { useArtistMetadata } from '../lib/seo';
 import { PlayControls } from '../ui/PlayControls';
 import { PullToRefresh } from '../ui/PullToRefresh';
 import { ErrorState } from '../ui/States';
@@ -21,7 +21,7 @@ export default function ArtistPage() {
   const artist = artistQuery.data;
   const tracks = useMemo(() => flattenTracks(tracksQuery.data), [tracksQuery.data]);
   const popular = useMemo(() => [...tracks].sort((a, b) => b.playback_count - a.playback_count).slice(0, 5), [tracks]);
-  usePageTitle(artist?.username ?? t("Artist"));
+  useArtistMetadata(artist);
 
   if (artistQuery.isError && !artist) {
     return (

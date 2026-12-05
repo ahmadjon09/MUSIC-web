@@ -52,7 +52,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 export default function Profile() {
   const locale = useLocale();
-  usePageTitle(t("Profile"));
+  usePageTitle(t("Profile"), { noindex: true, description: t("Your Auralis account and listening stats.") });
   const { open } = useModals();
   const user = useAccount((s) => s.user);
   const stats = useAccount((s) => s.stats);

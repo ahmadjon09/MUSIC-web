@@ -1,7 +1,9 @@
 User-agent: *
 Allow: /
+Allow: /og/
 Disallow: /api/
 Disallow: /admin
+Disallow: /admin-setup
 Disallow: /profile
 Disallow: /library
 

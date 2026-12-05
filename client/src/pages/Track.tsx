@@ -11,15 +11,17 @@ import { artistPath, idFromParam, trackPath } from '../lib/nav';
 import { ownImage } from '../lib/sanitize';
 import { useModals } from '../modals/useModals';
 import { usePlayer } from '../stores/player';
+import { Aura } from '../ui/Aura';
 import { Artwork } from '../ui/Artwork';
+import { useArtworkAura } from '../ui/aura';
 import { Button, IconButton } from '../ui/Button';
 import { DetailBar } from '../ui/DetailBar';
 import { LikeButton } from '../ui/LikeButton';
-import { usePageTitle } from '../ui/Page';
 import { PullToRefresh } from '../ui/PullToRefresh';
 import { ErrorState } from '../ui/States';
 import { Skeleton } from '../ui/Spinner';
 import { TrackQueryList } from '../ui/TrackList';
+import { Equalizer } from '../ui/TrackRow';
 import { Ellipsis, Pause, Play } from 'lucide-react';
 
 export default function TrackPage() {
@@ -32,7 +34,7 @@ export default function TrackPage() {
   const isCurrent = usePlayer((s) => s.queue[s.index]?.id === id);
   const isPlaying = usePlayer((s) => s.isPlaying);
   const relatedTracks = useMemo(() => flattenTracks(related.data), [related.data]);
-  usePageTitle(track ? `${track.title} — ${track.artist.username}` : t("Track"));
+  const aura = useArtworkAura(track?.artwork, id ?? '');
 
   if (trackQuery.isError && !track) {
     return (
@@ -75,13 +77,27 @@ export default function TrackPage() {
       <PullToRefresh onRefresh={() => Promise.all([trackQuery.refetch(), related.refetch()])} />
       <div className="relative overflow-hidden">
         <img src={backdrop} alt="" aria-hidden className="pointer-events-none absolute inset-0 size-full scale-150 object-cover opacity-40 blur-3xl" />
+        <Aura color={aura} seed={track.id} intensity={0.55} />
         <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent via-bg/50 to-bg" />
+        <div aria-hidden className="pointer-events-none absolute inset-0 hero-atmosphere opacity-70" />
         <div className="relative">
           <DetailBar title={track.title} />
           <div className="px-4 pb-2 pt-1 md:flex md:items-end md:gap-6 md:px-6">
-            <Artwork art={track.artwork} seed={track.id} priority alt={t("Cover: {title}", { title: track.title })} sizes="(min-width: 768px) 240px, 280px" className="mx-auto w-full max-w-[280px] shrink-0 shadow-3 md:mx-0 md:max-w-[240px]" />
+            <div className="relative mx-auto w-full max-w-[280px] shrink-0 md:mx-0 md:max-w-[248px]">
+              <div aria-hidden className="absolute -inset-3 rounded-[28px] bg-accent/15 blur-2xl" />
+              <span
+                aria-hidden
+                className="vinyl left-[17%] top-[-3%] w-[88%]"
+                data-spinning={isCurrent && isPlaying ? 'true' : 'false'}
+                style={{ animationDelay: '-7s' }}
+              />
+              <Artwork art={track.artwork} seed={track.id} priority alt={t("Cover: {title}", { title: track.title })} sizes="(min-width: 768px) 248px, 280px" className="relative z-10 w-full rounded-2xl shadow-3 ring-1 ring-white/10" />
+            </div>
             <div className="mt-5 min-w-0 md:mt-0">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">{t("Song")}</p>
+              <p className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-1">
+                {t("Song")}
+                {isCurrent && isPlaying && <Equalizer playing tone="accent" />}
+              </p>
               <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-tight md:text-[40px]">{track.title}</h1>
               <Link to={artistPath(track.artist)} className="mt-1 inline-flex min-h-11 items-center gap-2 text-[16px] font-semibold hover:underline">
                 <Artwork art={{ small: track.artist.avatar_url, medium: track.artist.avatar_url }} seed={`artist-${track.artist.id}`} round sizes="28px" className="size-7" />
@@ -104,25 +120,29 @@ export default function TrackPage() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 px-4 pb-1 pt-3 md:px-6">
-        <Button variant="primary" disabled={!track.playable} onClick={play} icon={isCurrent && isPlaying ? <Pause size={20} fill="currentColor" aria-hidden /> : <Play size={20} fill="currentColor" aria-hidden />}>
-          {isCurrent && isPlaying ? t("Pause") : isCurrent ? t("Resume") : t("Play")}
-        </Button>
-        <LikeButton track={track} size={26} />
-        <IconButton label={t("Add to a playlist")} onClick={() => open('add', track.id)}>
-          <ListPlus size={24} aria-hidden />
-        </IconButton>
-        {isCurrent && (
-          <IconButton label={t("Lyrics")} onClick={() => open('lyrics')}>
-            <Mic2 size={24} aria-hidden />
+      <div className="px-4 pb-1 pt-3 md:px-6">
+        <div className="flex items-center gap-2">
+          <Button variant="primary" disabled={!track.playable} onClick={play} className="h-12 flex-1 px-6 sm:flex-none" icon={isCurrent && isPlaying ? <Pause size={20} fill="currentColor" aria-hidden /> : <Play size={20} fill="currentColor" aria-hidden />}>
+            {isCurrent && isPlaying ? t("Pause") : isCurrent ? t("Resume") : t("Play")}
+          </Button>
+          <LikeButton track={track} size={26} />
+          <IconButton label={t("More options")} onClick={() => open('track', track.id)} tone="solid">
+            <Ellipsis size={24} aria-hidden />
           </IconButton>
-        )}
-        <IconButton label={t("Share")} onClick={() => open('share', track.id)}>
-          <Share2 size={24} aria-hidden />
-        </IconButton>
-        <IconButton label={t("More options")} onClick={() => open('track', track.id)}>
-          <Ellipsis size={24} aria-hidden />
-        </IconButton>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <button type="button" onClick={() => open('add', track.id)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-surface-2 px-3 text-[12.5px] font-semibold text-ink-1 transition-colors hover:bg-surface-3 hover:text-ink-0">
+            <ListPlus size={16} aria-hidden /> {t('Add to playlist')}
+          </button>
+          {isCurrent && (
+            <button type="button" onClick={() => open('lyrics')} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-surface-2 px-3 text-[12.5px] font-semibold text-ink-1 transition-colors hover:bg-surface-3 hover:text-ink-0">
+              <Mic2 size={16} aria-hidden /> {t('Lyrics')}
+            </button>
+          )}
+          <button type="button" onClick={() => open('share', track.id)} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-surface-2 px-3 text-[12.5px] font-semibold text-ink-1 transition-colors hover:bg-surface-3 hover:text-ink-0">
+            <Share2 size={16} aria-hidden /> {t('Share')}
+          </button>
+        </div>
       </div>
 
       {(track.description.trim() || track.tags.length > 0) && (
@@ -142,11 +162,11 @@ export default function TrackPage() {
         </section>
       )}
 
-      <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 px-4 sm:grid-cols-4 md:px-6">
+      <dl className="mx-4 mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4 md:mx-6">
         {facts.map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-[12px] font-semibold uppercase tracking-[0.08em] text-ink-2">{label}</dt>
-            <dd className="truncate text-[15px]">{value}</dd>
+          <div key={label} className="min-w-0 rounded-xl border border-line bg-surface-1 px-3.5 py-2.5">
+            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-2">{label}</dt>
+            <dd className="truncate text-[14px] font-medium">{value}</dd>
           </div>
         ))}
       </dl>

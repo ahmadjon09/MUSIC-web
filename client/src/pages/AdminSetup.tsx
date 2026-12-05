@@ -10,7 +10,7 @@ export default function AdminSetup() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
-  usePageTitle(t('Initial admin setup'));
+  usePageTitle(t('Initial admin setup'), { noindex: true });
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

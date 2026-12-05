@@ -579,3 +579,370 @@ html.scroll-locked #main {
 .page-enter {
   animation: page-in 0.22s var(--ease-out);
 }
+
+/* ---------------------------------------------------------------------------
+   Surfaces and motion for the player.
+
+   Spotify's lesson is not a colour: it is that the artwork is the only loud thing
+   on the screen, the chrome recedes, and every surface lifts by one step on
+   hover. These classes keep that rule in one place instead of in every card.
+   --------------------------------------------------------------------------- */
+@layer components {
+  .media-card {
+    position: relative;
+    border-radius: var(--radius-md);
+    background: var(--c-s1);
+    transition:
+      background-color 0.18s var(--ease-out),
+      transform 0.18s var(--ease-out),
+      box-shadow 0.18s var(--ease-out);
+  }
+  @media (hover: hover) {
+    .media-card:hover {
+      transform: translate3d(0, -3px, 0);
+      background: var(--c-s2);
+      box-shadow: var(--sh2);
+    }
+  }
+
+  /* The bottom of a cover: a quiet gradient so a white play button always reads. */
+  .cover-shade::after {
+    content: '';
+    position: absolute;
+    inset: 55% 0 0;
+    background: linear-gradient(to bottom, transparent, rgb(0 0 0 / 0.35));
+    opacity: 0;
+    transition: opacity 0.2s var(--ease-out);
+    pointer-events: none;
+  }
+  @media (hover: hover) {
+    .media-card:hover .cover-shade::after,
+    .media-card:focus-within .cover-shade::after {
+      opacity: 1;
+    }
+  }
+
+  .hero-atmosphere {
+    background:
+      radial-gradient(120% 160% at 100% 0%, var(--c-accent-soft) 0%, transparent 55%),
+      radial-gradient(90% 120% at 0% 100%, rgb(126 101 255 / 0.12) 0%, transparent 60%);
+  }
+
+  .glass-strong {
+    background: color-mix(in srgb, var(--c-s1) 78%, transparent);
+    -webkit-backdrop-filter: saturate(1.5) blur(24px);
+    backdrop-filter: saturate(1.5) blur(24px);
+  }
+
+  /* Below-the-fold sections skip layout and paint until they approach the screen.
+     contain-intrinsic-size keeps the scrollbar honest while they are skipped. */
+  .section-lazy {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 360px;
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .line-glow {
+    box-shadow: 0 0 0 1px var(--c-line), 0 18px 50px -30px var(--c-accent);
+  }
+}
+
+@keyframes equalize {
+  0%, 100% { transform: scaleY(0.32); }
+  30% { transform: scaleY(1); }
+  60% { transform: scaleY(0.55); }
+}
+@keyframes float-slow {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(0, -10px, 0) scale(1.02); }
+}
+@keyframes marquee {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+
+/* ---------------------------------------------------------------------------
+   Mobile sheets, tightened.
+
+   A phone can be 568px tall in landscape and 320px wide in portrait: the sheet
+   has to fit the keyboard, the safe areas and a long form without the actions
+   falling below the fold. These rules are the difference between "works" and
+   "the Save button is behind the home indicator".
+   --------------------------------------------------------------------------- */
+@layer components {
+  .modal[data-presentation='sheet'] .modal-panel {
+    max-height: min(92dvh, calc(100dvh - var(--sat) - 8px));
+    overscroll-behavior: contain;
+  }
+  .modal[data-presentation='dialog'] .modal-panel {
+    overscroll-behavior: contain;
+  }
+  .modal-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .modal-actions {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem calc(0.75rem + var(--sab));
+    background: color-mix(in srgb, var(--c-s1) 92%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--c-line);
+  }
+  .modal [data-fit] {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-height: 560px) and (orientation: landscape) {
+    .modal[data-presentation='sheet'] {
+      align-items: stretch;
+      padding: 0;
+    }
+    .modal[data-presentation='sheet'] .modal-panel {
+      width: 100%;
+      height: 100dvh;
+      max-height: 100dvh;
+      border-radius: 0;
+    }
+    .modal[data-presentation='sheet'] .grabber {
+      display: none;
+    }
+  }
+  @media (max-width: 360px) {
+    .modal[data-presentation='dialog'] {
+      padding-left: 8px;
+      padding-right: 8px;
+    }
+    .modal[data-presentation='dialog'] .modal-panel {
+      border-radius: 16px;
+    }
+  }
+}
+
+/* A dialog on a phone held sideways: there is no room to sit in the middle of a
+   360px-tall screen, so it uses the whole screen like a sheet and scrolls. */
+@media (max-height: 540px) and (orientation: landscape) {
+  .modal[data-presentation='dialog'] {
+    align-items: stretch;
+    justify-items: stretch;
+    padding: 0;
+  }
+  .modal[data-presentation='dialog'] .modal-panel {
+    width: 100%;
+    max-height: 100dvh;
+    height: 100dvh;
+    border-radius: 0;
+  }
+}
+
+/* The played fraction of the now-playing bar: a gradient line along its top edge,
+   drawn without an extra element so the bar keeps its three-column grid. */
+.playerbar::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(
+    to right,
+    var(--c-accent) calc(var(--played, 0) * 100%),
+    var(--c-s4) calc(var(--played, 0) * 100%)
+  );
+}
+
+/* ---------------------------------------------------------------------------
+   The cover, in the room.
+
+   Every cover has a colour; these layers spill it behind the artwork instead of
+   showing the same neutral card everywhere. They are opacity/transform only and
+   contain no content, so the compositor can skip them wholesale on a slow phone.
+   --------------------------------------------------------------------------- */
+@layer components {
+  .aura {
+    contain: strict;
+  }
+  .aura-blob {
+    position: absolute;
+    display: block;
+    border-radius: 999px;
+    filter: blur(48px);
+    opacity: 0.55;
+    will-change: transform;
+    animation: aura-drift 22s ease-in-out infinite alternate;
+    animation-delay: var(--aura-delay, 0s);
+  }
+  .aura-blob-a {
+    width: 64%;
+    aspect-ratio: 1;
+    right: -12%;
+    top: -22%;
+    background: rgb(var(--aura, 232 163 61) / var(--aura-strength, 0.5));
+  }
+  .aura-blob-b {
+    width: 48%;
+    aspect-ratio: 1;
+    left: -10%;
+    bottom: -26%;
+    background: rgb(var(--aura, 232 163 61) / calc(var(--aura-strength, 0.5) * 0.55));
+    animation-duration: 28s;
+    animation-direction: alternate-reverse;
+  }
+  /* Just enough tooth to keep the gradient from looking like a plastic sheet. */
+  .aura-grain {
+    position: absolute;
+    inset: 0;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    mix-blend-mode: overlay;
+  }
+
+  /* A record peeking out from behind the sleeve. Only the grooves and a warm label
+     show, which is exactly enough to read as vinyl at 30px of visible edge. */
+  .vinyl {
+    position: absolute;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 50% 50%, #d6a24a 0 17%, #231d14 17.6% 19%, transparent 19.4%),
+      repeating-radial-gradient(circle at 50% 50%, #17140f 0 1.2px, #221e17 1.2px 2.4px, #12100c 2.4px 3.6px),
+      #14110d;
+    box-shadow:
+      0 24px 48px -22px rgb(0 0 0 / 0.8),
+      inset 0 0 0 1px rgb(255 255 255 / 0.06);
+    animation: spin 16s linear infinite;
+    animation-play-state: paused;
+  }
+  .vinyl[data-spinning='true'] {
+    animation-play-state: running;
+  }
+  .vinyl::after {
+    content: '';
+    position: absolute;
+    inset: 46%;
+    border-radius: 50%;
+    background: #0c0a07;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08);
+  }
+
+  /* The volume control: a native input so every keyboard and screen reader already
+     knows how to use it, drawn as a thin saffron line with a solid thumb. */
+  .slider {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+  .slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      var(--c-accent) calc(var(--fill, 0) * 100%),
+      var(--c-s4) calc(var(--fill, 0) * 100%)
+    );
+  }
+  .slider::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--c-s4);
+  }
+  .slider::-moz-range-progress {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--c-accent);
+  }
+  .slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--c-ink0);
+    box-shadow: 0 0 0 3px rgb(var(--aura, 232 163 61) / 0.22);
+    transition: transform 0.15s var(--ease-out);
+  }
+  .slider:hover::-webkit-slider-thumb,
+  .slider:focus-visible::-webkit-slider-thumb {
+    transform: scale(1.2);
+  }
+  .slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--c-ink0);
+  }
+
+  /* A row of bars that suggests sound without pretending to be a waveform analyser. */
+  .soundbars {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 28px;
+  }
+  .soundbars > span {
+    width: 3px;
+    border-radius: 999px;
+    background: currentColor;
+    transform-origin: bottom;
+    animation: equalize 1.4s ease-in-out infinite;
+    opacity: 0.8;
+  }
+}
+
+@keyframes aura-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-6%, 4%, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(4%, -3%, 0) scale(0.96);
+  }
+}
+
+@layer components {
+  /* A cover lifts on its own colour, not a generic grey shadow. */
+  .art-glow {
+    box-shadow: 0 16px 38px -28px rgb(var(--aura, 232 163 61) / 0.7), var(--sh2);
+    transition: box-shadow 0.25s var(--ease-out);
+  }
+  @media (hover: hover) {
+    .art-glow:hover,
+    .group\/art:hover .art-glow {
+      box-shadow: 0 22px 50px -24px rgb(var(--aura, 232 163 61) / 0.55), var(--sh3);
+    }
+  }
+}
+
+@layer components {
+  .playerbar {
+    background-image: radial-gradient(70% 180% at 2% 30%, rgb(var(--aura, 232 163 61) / 0.14), transparent 62%);
+  }
+}
+
+/* In the light palette a black record behind the sleeve reads as a hole rather than
+   as depth: keep the sleeve, drop the vinyl. */
+:root[data-theme='light'] .vinyl {
+  display: none;
+}
+
+/* A cover dark enough to look right on paper still carries a lot of grey; on the
+   light palette the aura stays a tint, not a fog. */
+:root[data-theme='light'] .aura {
+  opacity: 0.4;
+}
