@@ -3,11 +3,15 @@
 ## Layout and commands
 
 * `client/` — a Next.js 16 static export with a React 19 music player (React Router,
-  TanStack Query and Virtual, zustand, Tailwind 4). Cloudflare Pages serves static files;
-  the browser calls `ahmadjon09-jdsa8d.hf.space` directly by default, with no Workers
-  or Functions (and no `opennextjs-cloudflare` build).
+  TanStack Query and Virtual, zustand, Tailwind 4). Cloudflare serves static files;
+  the browser calls `ahmadjon09-jdsa8d.hf.space` directly by default, with no Worker
+  script, no Functions and no `opennextjs-cloudflare` build.
   `npm ci`, `npm run dev`, `npm run typecheck`, `npm test`, `npm run build`,
   `npm run build:cf`. Details: `docs/CLIENT.md`.
+* `wrangler.jsonc` (repo root) — the `auralis-client` project: static assets only,
+  `assets.directory` = `client/dist/client` with `not_found_handling` =
+  `single-page-application`, and a `build.command` that builds the export. It has no
+  `main`. `python3 scripts/check_wrangler_config.py` pins that (CI runs it).
 * `client/e2e/` — the real-browser suites, in their own package so a deploy never
   downloads a browser: `cd client/e2e && npm ci && cd .. && LOCAL_API_PROXY=1 npm run build && node e2e/run.mjs [suite]`.
 * `server/` — FastAPI for a Hugging Face Space. `python -m pytest tests/ -q`.

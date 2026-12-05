@@ -81,7 +81,7 @@ In **Cloudflare Dashboard → `vebox.uz` → Caching → Cache Rules** (10 free 
 
 ---
 
-## 3. Frontend Build & Deploy (`client/` on Cloudflare Pages)
+## 3. Frontend Build & Deploy (`client/` on Cloudflare)
 
 | Setting | Value |
 | --- | --- |
@@ -103,10 +103,48 @@ a Next.js server build in `.next` and a Worker entry point. This app sets
 OpenNext fails while bundling a Worker that does not exist. Set Framework preset to
 `None` and remove any custom deploy command (`wrangler deploy` / `opennextjs-cloudflare deploy`).
 
-If you deploy through **Workers & Pages → Create → Import a repository** as a Worker
-project rather than a Pages project, remove the project and create it under **Pages**,
-or deploy with `.github/workflows/deploy-cloudflare.yml`. Do not connect both GitHub
-Actions and Cloudflare's Git integration to the same `auralis-client` project.
+### If the project is a Worker (`auralis-client` under Workers & Pages)
+
+Cloudflare's Git integration turns the connection into a **Workers Build** whenever the
+project is a Worker rather than a Pages project. Its autoconfig runs
+`npx opennextjs-cloudflare migrate`, and the build then dies in the bundler:
+
+```text
+Error: ENOENT: no such file or directory,
+  open '.../.next/standalone/.next/server/pages-manifest.json'
+```
+
+That is expected here: `output: 'export'` writes `client/dist/client` and never produces
+the `.next` server bundle OpenNext wants. The fix is to describe the project as what it
+actually is, a static-assets-only Worker, in the root `wrangler.jsonc`:
+
+```jsonc
+{
+  "name": "auralis-client",
+  "compatibility_date": "2026-12-05",
+  "assets": {
+    "directory": "./client/dist/client",
+    "not_found_handling": "single-page-application"
+  },
+  "build": { "command": "cd client && npm ci && npm run build" }
+}
+```
+
+There is no `main` script, no `functions/`, no OpenNext and no request-time proxy.
+`not_found_handling: single-page-application` is the Workers equivalent of the Pages
+fallback: `/track/:id`, `/artist/:id` and `/playlist/:id` answer `200` with `index.html`.
+`build.command` runs inside `wrangler deploy`, so the dashboard's build command can stay
+empty and a fresh checkout still produces `client/dist/client`.
+
+Directory URLs answer `307` to the trailing-slash form (`/about` -> `/about/`), which is
+what `trailingSlash: true` already produces in every internal link. `_headers` is read
+from the assets directory, so the generated CSP, cache and security headers apply
+unchanged.
+
+Keep only one deploy authority: either this Worker project's Git integration or
+`.github/workflows/deploy-cloudflare.yml`, never both on the same project. The workflow
+uses `npx wrangler pages deploy` and expects `CLOUDFLARE_API_TOKEN` /
+`CLOUDFLARE_ACCOUNT_ID` secrets; leave them unset while the Git integration deploys.
 
 ### How Zero-Worker SPA Fallback & SEO Work
 

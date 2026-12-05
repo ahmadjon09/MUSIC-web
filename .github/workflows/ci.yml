@@ -49,6 +49,9 @@ jobs:
       - name: No service names in the repository or the shipped bundle
         working-directory: .
         run: python3 scripts/check_anonymity.py --dist client/dist
+      - name: Cloudflare Worker config still matches the static export
+        working-directory: .
+        run: python3 scripts/check_wrangler_config.py
 
   browser:
     name: Browser (${{ matrix.suite }})

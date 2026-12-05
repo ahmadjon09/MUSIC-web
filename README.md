@@ -77,7 +77,7 @@ CI runs all of the above on every pull request, one job per browser suite
 
 ## Deploy
 
-* The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). Static Pages, no Workers — build with `npm run build`, not `opennextjs-cloudflare`.
+* The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). Static assets, no Worker script — build with `npm run build`, not `opennextjs-cloudflare`. The root `wrangler.jsonc` says the same thing to Cloudflare's own builds.
 * The API: [docs/DEPLOY-HF.md](docs/DEPLOY-HF.md). The browser calls the Space URL directly by default; a custom API domain through Cloudflare Tunnel is optional and needs a host that permits outbound port 7844.
 
 `.github/workflows/deploy-huggingface.yml` syncs `server/` to the Space on every push
