@@ -1,0 +1,19 @@
+// Cloudflare Workers Builds (the `auralis-client` project) reads this file.
+// It is a static-assets-only Worker: no `main` script, no functions, no proxy.
+// `client/` is a Next.js static export (`output: 'export'` -> `client/dist/client`)
+// and Cloudflare serves those files as-is, exactly like Pages does.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "auralis-client",
+  "compatibility_date": "2026-12-05",
+  "assets": {
+    "directory": "./client/dist/client",
+    // Pages' built-in SPA fallback, now the Workers equivalent: unknown paths
+    // (`/track/:id`, `/artist/:id`, `/playlist/:id`) answer 200 with index.html.
+    "not_found_handling": "single-page-application"
+  },
+  // Runs inside `wrangler deploy`, so the dashboard build command can stay empty.
+  "build": {
+    "command": "cd client && npm ci && npm run build"
+  }
+}
