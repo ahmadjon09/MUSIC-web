@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { A as Link } from "@/components/A";
 import { useState } from "react";
 import { Heart, ListPlus, MoreHorizontal, Play } from "lucide-react";
 import type { Track } from "@/lib/types";

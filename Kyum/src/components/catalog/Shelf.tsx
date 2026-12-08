@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { A as Link } from "@/components/A";
 import { Play } from "lucide-react";
 import type { Track } from "@/lib/types";
 import { usePlayer } from "@/stores/player";

@@ -2,7 +2,7 @@
 
 /** 253 → "4:13"; seconds may be fractional. */
 export function mmss(seconds: number | null | undefined): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "0:00";
   const total = Math.floor(seconds);
   const m = Math.floor(total / 60);
   const s = total % 60;
@@ -38,7 +38,7 @@ export function ago(unixSeconds: number): string {
 }
 
 /** A display name for a user, falling back the way the API does. */
-export function displayName(user: { display_name?: string; email?: string } | null | undefined): string {
+export function displayName(user: { display_name?: string | null; email?: string | null } | null | undefined): string {
   if (!user) return "Mehmon";
   return user.display_name?.trim() || user.email?.split("@")[0] || "Foydalanuvchi";
 }

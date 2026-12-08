@@ -86,10 +86,13 @@ export function buildDiscoveries(pool: Track[], history: HistoryEntry[], now = D
   const heard = new Set(history.map((entry) => entry.id));
   const tracks = pool
     .filter((track) => !heard.has(track.id))
-    .map((track) => ({
-      track,
-      score: (track.created_at ?? 0) * 0.001 - Math.log10(1 + (track.plays ?? 0)) * 2,
-    }))
+    .map((track) => {
+      const fresh = track.created_at && now - track.created_at < 30 * 24 * 3600 ? 4 : 0;
+      return {
+        track,
+        score: (track.created_at ?? 0) * 0.001 - Math.log10(1 + (track.plays ?? 0)) * 2 + fresh,
+      };
+    })
     .sort((a, b) => b.score - a.score)
     .slice(0, 24)
     .map((entry) => entry.track);

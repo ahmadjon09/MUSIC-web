@@ -17,7 +17,7 @@ interface AuthState {
 
   boot: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, displayName: string, acceptedTerms: boolean) => Promise<void>;
+  register: (email: string, password: string, displayName: string | undefined, acceptedTerms: boolean) => Promise<void>;
   logout: () => Promise<void>;
   updateProfile: (patch: { display_name?: string }) => Promise<void>;
   clearError: () => void;
@@ -72,7 +72,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       setAuthToken(response.token);
       writeToken(response.token);
       set({ user: response.user });
-      await useLibraryAdopt();
+      await adoptLibraryForAccount();
     } catch (error) {
       set({ error: (error as Error).message });
       throw error;
@@ -86,7 +86,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       setAuthToken(response.token);
       writeToken(response.token);
       set({ user: response.user });
-      await useLibraryAdopt();
+      await adoptLibraryForAccount();
     } catch (error) {
       set({ error: (error as Error).message });
       throw error;
@@ -98,7 +98,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     setAuthToken(null);
     writeToken(null);
     set({ user: null });
-    useLibraryReset();
+    resetLibraryForGuest();
   },
 
   async updateProfile(patch) {
@@ -113,11 +113,11 @@ export const useAuth = create<AuthState>((set, get) => ({
 }));
 
 /* Imported lazily to keep the module graph acyclic (library imports auth). */
-async function useLibraryAdopt(): Promise<void> {
+async function adoptLibraryForAccount(): Promise<void> {
   const { useLibrary } = await import("./library");
   await useLibrary.getState().adoptAccount();
 }
-function useLibraryReset(): void {
+function resetLibraryForGuest(): void {
   void import("./library").then(({ useLibrary }) => useLibrary.getState().resetForGuest());
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { A as Link } from "@/components/A";
 import { Sparkles } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Track } from "@/lib/types";
@@ -147,7 +147,7 @@ export default function HomePage() {
             <div className="mb-2 flex items-end justify-between px-4 sm:px-6">
               <div>
                 <h2 className="text-lg font-black tracking-tight sm:text-xl">Hozir trendy</h2>
-                <p className="text-xs text-ink-3">Eng ko'p eshitilayotganlar</p>
+                <p className="text-xs text-ink-3">Eng ko&apos;p eshitilayotganlar</p>
               </div>
               <Link href="/charts" className="text-xs font-semibold text-ink-3 hover:text-ink">
                 Barchasi →

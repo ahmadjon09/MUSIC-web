@@ -84,7 +84,15 @@ def resolve(base: str, token: str, track: str, stream_base: str) -> str:
 
 def probe_size(stream_url: str) -> int:
     """One open-ended request: the file size from Content-Range or Content-Length."""
-    _, headers, _ = call("GET", stream_url, headers={"Range": "bytes=0-"}, timeout=60.0)
+    try:
+        _, headers, _ = call("GET", stream_url, headers={"Range": "bytes=0-"}, timeout=60.0)
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode(errors="replace")[:300]
+        except Exception:  # noqa: BLE001
+            pass
+        raise SystemExit(f"size probe failed: HTTP {exc.code} from {stream_url} — {body}") from None
     content_range = headers.get("content-range", "")
     if "/" in content_range:
         size = int(content_range.rsplit("/", 1)[1])

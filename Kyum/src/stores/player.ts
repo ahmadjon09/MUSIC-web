@@ -252,7 +252,7 @@ function wire(): void {
     const track = state.queue[state.index];
     // A natural end is a play: the API hears about it (account) or the local
     // history does (guest) — same event, two destinations, handled by library.
-    void import("@/stores/library").then(({ recordPlay }) => recordPlay(track));
+    void import("@/stores/library").then(({ useLibrary }) => useLibrary.getState().recordPlay(track));
     void state.next(true);
   });
   onAudio("error", () => {

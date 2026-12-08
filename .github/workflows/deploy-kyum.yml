@@ -1,0 +1,99 @@
+name: Deploy Kyum to Cloudflare Pages
+
+# Builds Kyum/ as a static export (no Worker, no server runtime) and publishes
+# it to Cloudflare Pages. Browsers talk directly to the API Space origin set in
+# NEXT_PUBLIC_API_URL; audio goes to the streamer URL the API hands out.
+#
+# Required (Settings -> Secrets and variables -> Actions):
+#   Secret   CLOUDFLARE_API_TOKEN    token with Cloudflare Pages edit permission
+#   Secret   CLOUDFLARE_ACCOUNT_ID   dashboard -> Account ID
+# Optional variables:
+#   KYUM_SITE_URL   public origin (defaults to https://kyum.uz)
+#   KYUM_API_URL    catalogue API origin (defaults to the API Space)
+#
+# The daily schedule re-runs the build so /sitemap.xml picks up tracks that
+# appeared in the catalogue since yesterday (see Kyum/src/app/sitemap.ts).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Kyum/**"
+      - ".github/workflows/deploy-kyum.yml"
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-kyum
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  credentials:
+    name: Are the Cloudflare credentials set?
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - id: check
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Kyum deploy skipped::Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to deploy from GitHub Actions."
+          fi
+
+  deploy:
+    name: Build and deploy Kyum
+    needs: credentials
+    if: needs.credentials.outputs.present == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Kyum
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.KYUM_SITE_URL || 'https://kyum.uz' }}
+      NEXT_PUBLIC_API_URL: ${{ vars.KYUM_API_URL || 'https://ahmadjon09-jdsa8d.hf.space' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: Kyum/.nvmrc
+          cache: npm
+          cache-dependency-path: Kyum/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Deploy static assets
+        run: npx wrangler@4 pages deploy out --project-name=kyum
+      - name: Check the live site
+        run: |
+          site="${NEXT_PUBLIC_SITE_URL}"
+          check() {
+            for attempt in 1 2 3 4 5 6; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$site$1" || true)
+              [ "$code" = "$2" ] && { echo "ok   $1 -> $code"; return 0; }
+              echo "wait $1 -> $code (want $2), attempt $attempt"; sleep 5
+            done
+            echo "::error::$site$1 answered $code, expected $2"; return 1
+          }
+          check "/" 200
+          check "/search" 200
+          check "/charts" 200
+          check "/terms" 200
+          check "/track/123" 200
+          check "/playlist/anything-at-all" 200
+          check "/sitemap.xml" 200
+          check "/robots.txt" 200

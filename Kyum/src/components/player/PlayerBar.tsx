@@ -133,8 +133,8 @@ export function PlayerBar() {
 /** Artwork with the API's gradient fallback when a track has no image. */
 export function Artwork({ track, size = 48, className = "" }: { track: { title: string; artwork_url?: string | null }; size?: number; className?: string }) {
   if (track.artwork_url) {
-    // eslint-disable-next-line @next/next/no-img-element
     return (
+      // eslint-disable-next-line @next/next/no-img-element -- remote artwork, no optimizer on static export
       <img
         src={track.artwork_url}
         alt=""

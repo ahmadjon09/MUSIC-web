@@ -3,7 +3,6 @@
 import { create } from "zustand";
 
 const THEME_KEY = "kyum.theme.v1";
-const SIDEBAR_KEY = "kyum.sidebar.v1";
 
 export type Theme = "dark" | "light";
 export interface Toast {

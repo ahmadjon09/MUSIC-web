@@ -89,3 +89,26 @@ jobs:
         working-directory: client/e2e
       - run: node e2e/run.mjs ${{ matrix.suite }}
         working-directory: client
+
+  kyum:
+    name: Kyum (Next.js)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Kyum
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: Kyum/.nvmrc
+          cache: npm
+          cache-dependency-path: Kyum/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      # The sitemap fetches the API at build time; offline it ships static paths.
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL: https://example.invalid
+          NEXT_PUBLIC_SITE_URL: https://kyum.uz

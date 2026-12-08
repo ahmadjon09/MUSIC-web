@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import {
   ArrowLeft,
@@ -22,6 +22,11 @@ import { useAuth } from "@/stores/auth";
 import { PlayerBar } from "@/components/player/PlayerBar";
 import { Toasts } from "@/components/ui/Toasts";
 import { displayName } from "@/lib/format";
+import { entityOf, useRouterPath } from "@/lib/router";
+import { TrackView } from "@/views/TrackView";
+import { PlaylistView } from "@/views/PlaylistView";
+import { ArtistView } from "@/views/ArtistView";
+import { AlbumView } from "@/views/AlbumView";
 
 const NAV = [
   { href: "/", label: "Asosiy", icon: Home },
@@ -44,17 +49,27 @@ const SIDEBAR_LINKS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const nextRouter = useRouter();
   const theme = useUi((state) => state.theme);
   const toggleTheme = useUi((state) => state.toggleTheme);
   const sidebarOpen = useUi((state) => state.sidebarOpen);
   const setSidebarOpen = useUi((state) => state.setSidebarOpen);
   const user = useAuth((state) => state.user);
   const boot = useAuth((state) => state.boot);
+  const customPath = useRouterPath((state) => state.path);
+  const mountRouter = useRouterPath((state) => state.mount);
 
   useEffect(() => {
     void boot();
+    mountRouter();
     void import("@/stores/library").then(({ useLibrary }) => useLibrary.getState().hydrate());
-  }, [boot]);
+  }, [boot, mountRouter]);
+
+  // Which view owns the content area: an entity route (no static page) wins
+  // while it matches the real URL; otherwise the prerendered Next page shows.
+  const entity = entityOf(
+    typeof window !== "undefined" && customPath === window.location.pathname ? customPath : pathname,
+  );
 
   useEffect(() => {
     setSidebarOpen(false);
@@ -70,14 +85,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }
       if (event.key === "/" && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
-        window.location.href = "/search";
+        nextRouter.push("/search");
       }
       if (event.key === "ArrowLeft" && event.altKey) window.history.back();
       if (event.key === "ArrowRight" && event.altKey) window.history.forward();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [nextRouter]);
 
   return (
     <div className="flex min-h-dvh">
@@ -204,7 +219,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <main className="flex-1 pb-36 sm:pb-32">{children}</main>
+        <main className="flex-1 pb-36 sm:pb-32">
+          {entity
+            ? entity.kind === "track" ? (
+                <TrackView key={entity.id} id={entity.id} />
+              ) : entity.kind === "playlist" ? (
+                <PlaylistView key={entity.id} id={entity.id} />
+              ) : entity.kind === "artist" ? (
+                <ArtistView key={entity.id} id={entity.id} />
+              ) : (
+                <AlbumView key={entity.id} id={entity.id} />
+              )
+            : children}
+        </main>
 
         {pathname !== "/player" && <PlayerBar />}
         <Toasts />
