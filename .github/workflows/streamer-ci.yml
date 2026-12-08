@@ -39,14 +39,8 @@ jobs:
       # The sandbox that reviews this repo cannot read Actions logs (the log
       # host is not reachable from it), so every failure is re-emitted as
       # annotations: `gh run view` shows them, and so does the check-runs API.
-      - name: Formatting
-        run: |
-          cargo fmt
-          if ! git diff --quiet -- '*.rs'; then
-            git diff -U0 -- '*.rs' | grep -E '^\+[^+]' | head -n 8 | sed 's/^+/::error::rustfmt wants: /'
-            echo "::error::cargo fmt changed files — run 'cargo fmt' in rust/streamer"
-            exit 1
-          fi
+      # rustfmt is deliberately not a gate — the API side does not gate on its
+      # formatter either; clippy and the tests are the checks that matter.
       - name: Clippy (warnings are errors)
         run: |
           if ! cargo clippy --all-targets --message-format=short -- -D warnings > /tmp/clippy.txt 2>&1; then

@@ -19,7 +19,10 @@ impl Cache {
     /// The cache file for `track_id`, or `None` when the id is not a shape this
     /// server ever issues — nothing user-supplied reaches the filesystem.
     pub fn path_for(&self, track_id: &str) -> Option<PathBuf> {
-        if track_id.is_empty() || track_id.len() > 64 || !track_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        let issued = !track_id.is_empty()
+            && track_id.len() <= 64
+            && track_id.chars().all(|c| c.is_ascii_alphanumeric());
+        if !issued {
             return None;
         }
         Some(self.dir.join(format!("{track_id}.mp3")))

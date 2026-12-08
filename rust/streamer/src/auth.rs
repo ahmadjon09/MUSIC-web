@@ -25,12 +25,20 @@ impl LinkError {
 
 pub fn signature(secret: &str, track_id: &str, sid: &str, expires: i64) -> String {
     let message = format!("stream:{track_id}:{sid}:{expires}");
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
     mac.update(message.as_bytes());
     URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
 }
 
-pub fn verify(secret: &str, track_id: &str, sid: &str, expires: &str, sig: &str, now: i64) -> Result<(), LinkError> {
+pub fn verify(
+    secret: &str,
+    track_id: &str,
+    sid: &str,
+    expires: &str,
+    sig: &str,
+    now: i64,
+) -> Result<(), LinkError> {
     let exp: i64 = expires.parse().map_err(|_| LinkError::Malformed)?;
     if exp <= now {
         return Err(LinkError::Expired);

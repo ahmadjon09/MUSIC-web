@@ -77,7 +77,11 @@ async fn stream(
         return error_response(StatusCode::NOT_FOUND, "not_found", "Track not found.");
     };
     let (Some(sid), Some(exp), Some(sig)) = (query.s, query.exp, query.sig) else {
-        return error_response(StatusCode::FORBIDDEN, "stream_link_invalid", auth::LinkError::Malformed.message());
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "stream_link_invalid",
+            auth::LinkError::Malformed.message(),
+        );
     };
     if let Err(err) = auth::verify(&state.cfg.session_secret, &track_id, &sid, &exp, &sig, now()) {
         return error_response(StatusCode::FORBIDDEN, "stream_link_invalid", err.message());
@@ -107,7 +111,11 @@ async fn serve_file(path: &Path, size: u64, range_header: Option<&str>) -> Respo
                 .header(header::ACCEPT_RANGES, "bytes")
                 .body(Body::empty())
                 .unwrap_or_else(|_| {
-                    error_response(StatusCode::RANGE_NOT_SATISFIABLE, "range_not_satisfiable", "Requested range is outside the file.")
+                    error_response(
+                        StatusCode::RANGE_NOT_SATISFIABLE,
+                        "range_not_satisfiable",
+                        "Requested range is outside the file.",
+                    )
                 });
         }
     };
@@ -122,12 +130,20 @@ async fn serve_file(path: &Path, size: u64, range_header: Option<&str>) -> Respo
             // Evicted between the size check and this open: fail this one
             // request so the next one refills, never serve a short body.
             tracing::warn!(path = %path.display(), error = %err, "cache file vanished");
-            return error_response(StatusCode::BAD_GATEWAY, "upstream_error", "Audio is not available right now.");
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                "upstream_error",
+                "Audio is not available right now.",
+            );
         }
     };
     if let Err(err) = file.seek(std::io::SeekFrom::Start(start)).await {
         tracing::warn!(error = %err, "seek failed");
-        return error_response(StatusCode::BAD_GATEWAY, "upstream_error", "Audio is not available right now.");
+        return error_response(
+            StatusCode::BAD_GATEWAY,
+            "upstream_error",
+            "Audio is not available right now.",
+        );
     }
     Cache::touch(path);
 
@@ -139,7 +155,13 @@ async fn serve_file(path: &Path, size: u64, range_header: Option<&str>) -> Respo
     }
     builder
         .body(Body::from_stream(stream))
-        .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Could not serve this file."))
+        .unwrap_or_else(|_| {
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "Could not serve this file.",
+            )
+        })
 }
 
 async fn shutdown_signal() {
@@ -201,7 +223,10 @@ async fn main() {
         });
     }
 
-    let app = Router::new().route("/healthz", get(healthz)).route("/stream/{track_id}", get(stream)).with_state(state);
+    let app = Router::new()
+        .route("/healthz", get(healthz))
+        .route("/stream/{track_id}", get(stream))
+        .with_state(state);
 
     let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
         Ok(listener) => listener,

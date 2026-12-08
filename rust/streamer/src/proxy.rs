@@ -30,7 +30,12 @@ const PASS_THROUGH: [&str; 7] = [
 ];
 
 /// Proxy the client's Range request to the origin and stream the answer back.
-pub async fn forward(state: &AppState, track_id: &str, query: &str, range: Option<&str>) -> Response {
+pub async fn forward(
+    state: &AppState,
+    track_id: &str,
+    query: &str,
+    range: Option<&str>,
+) -> Response {
     let url = origin_url(state, track_id, query);
     let mut request = state.client.get(&url);
     if let Some(value) = range {
@@ -38,7 +43,8 @@ pub async fn forward(state: &AppState, track_id: &str, query: &str, range: Optio
     }
     match request.send().await {
         Ok(origin) => {
-            let status = StatusCode::from_u16(origin.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+            let status =
+                StatusCode::from_u16(origin.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
             let mut builder = Response::builder().status(status);
             for name in PASS_THROUGH {
                 if let Some(value) = origin.headers().get(name) {
@@ -48,11 +54,21 @@ pub async fn forward(state: &AppState, track_id: &str, query: &str, range: Optio
             builder
                 .header("x-streamer", "miss")
                 .body(Body::from_stream(origin.bytes_stream()))
-                .unwrap_or_else(|_| crate::error_response(StatusCode::BAD_GATEWAY, "upstream_error", "Audio is not available right now."))
+                .unwrap_or_else(|_| {
+                    crate::error_response(
+                        StatusCode::BAD_GATEWAY,
+                        "upstream_error",
+                        "Audio is not available right now.",
+                    )
+                })
         }
         Err(err) => {
             tracing::warn!(track = %track_id, error = %err, "origin unreachable");
-            crate::error_response(StatusCode::BAD_GATEWAY, "upstream_error", "Audio is not available right now.")
+            crate::error_response(
+                StatusCode::BAD_GATEWAY,
+                "upstream_error",
+                "Audio is not available right now.",
+            )
         }
     }
 }
@@ -86,7 +102,9 @@ pub fn start_fill(state: &AppState, track_id: &str, query: String) {
 /// Pull the whole file from the origin in blocks (the origin caps open-ended
 /// ranges, so one request is never the whole file) and commit it locally.
 async fn fill(state: &AppState, track_id: &str, query: &str) -> Result<(), String> {
-    let Some(final_path) = state.cache.path_for(track_id) else { return Err("bad track id".into()) };
+    let Some(final_path) = state.cache.path_for(track_id) else {
+        return Err("bad track id".into());
+    };
     if Cache::size_of(&final_path).is_some() {
         return Ok(());
     }
@@ -187,12 +205,18 @@ pub fn file_headers(size: u64, window: Option<(u64, u64)>) -> Vec<(&'static str,
     let mut headers = vec![
         (header::CONTENT_TYPE.as_str(), HeaderValue::from_static("audio/mpeg")),
         (header::ACCEPT_RANGES.as_str(), HeaderValue::from_static("bytes")),
-        (header::CONTENT_LENGTH.as_str(), HeaderValue::from_str(&length.to_string()).expect("length is valid")),
+        (
+            header::CONTENT_LENGTH.as_str(),
+            HeaderValue::from_str(&length.to_string()).expect("length is valid"),
+        ),
         ("cache-control", HeaderValue::from_static("public, max-age=3600")),
         ("x-streamer", HeaderValue::from_static("hit")),
     ];
     if let Some(value) = content_range {
-        headers.push((header::CONTENT_RANGE.as_str(), HeaderValue::from_str(&value).expect("range is valid")));
+        headers.push((
+            header::CONTENT_RANGE.as_str(),
+            HeaderValue::from_str(&value).expect("range is valid"),
+        ));
     }
     headers
 }

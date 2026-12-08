@@ -25,7 +25,11 @@ pub struct Config {
 }
 
 fn env_str(name: &str, default: &str) -> String {
-    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn env_u64(name: &str, default: u64) -> u64 {
@@ -43,7 +47,9 @@ impl Config {
         Ok(Self {
             port: env_u64("PORT", 7860) as u16,
             session_secret,
-            origin_base: env_str("ORIGIN_BASE", "http://127.0.0.1:7860").trim_end_matches('/').to_string(),
+            origin_base: env_str("ORIGIN_BASE", "http://127.0.0.1:7860")
+                .trim_end_matches('/')
+                .to_string(),
             cache_dir: PathBuf::from(env_str("STREAMER_CACHE_DIR", "./stream-cache")),
             cache_max_bytes: env_u64("STREAMER_CACHE_BYTES", 2_000_000_000),
             cache_ttl_seconds: env_u64("STREAMER_CACHE_TTL_SECONDS", 7 * 86400),
