@@ -78,7 +78,11 @@ def resolve(base: str, token: str, track: str, stream_base: str) -> str:
     if stream_base:
         parts = urlsplit(stream_url)
         target = urlsplit(stream_base if "://" in stream_base else f"http://{stream_base}")
-        stream_url = urlunsplit((target.scheme, target.netloc, parts.path, parts.query, ""))
+        # The streamer's own route is /stream/{id}; the origin's is /api/v1/stream/{id}.
+        path = parts.path
+        if path.startswith("/api/v1/stream/"):
+            path = "/stream/" + path[len("/api/v1/stream/") :]
+        stream_url = urlunsplit((target.scheme, target.netloc, path, parts.query, ""))
     return stream_url
 
 

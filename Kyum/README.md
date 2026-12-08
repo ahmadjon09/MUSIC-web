@@ -1,36 +1,66 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Kyum
 
-## Getting Started
+A music client built from scratch for the Kyum platform: static export
+(Cloudflare Pages, zero workers), route-based player, dark/light aurora design,
+Uzbek-first UI.
 
-First, run the development server:
-
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```
+npm ci
+NEXT_PUBLIC_API_URL=http://127.0.0.1:7861 npm run dev   # against the local demo API
+npm run build                                            # → out/ (static export)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Environment
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `NEXT_PUBLIC_API_URL` | yes (build) | Catalogue API origin the browser calls directly (CORS must list this site's origin: `kyum.vebox.uz`, `kyum.uz`) |
+| `NEXT_PUBLIC_SITE_URL` | yes (build) | Canonical origin for metadata and the sitemap (default `https://kyum.uz`) |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+No secrets ship in the bundle: visitors get an anonymous session token from
+`POST /api/v1/session`, and the account token (`X-Auth-Token`) only exists in
+the browser after sign-in.
 
-## Learn More
+## Architecture
 
-To learn more about Next.js, take a look at the following resources:
+* **Static export, no server runtime.** Every page in `src/app` is prerendered;
+  data comes from the API at run time.
+* **Two routers on purpose.** Fixed routes (home, search, library, player…)
+  use Next's router — soft navigation, so the single `<audio>` element and all
+  JS state survive page changes. Entity routes (`/track/:id`, `/playlist/:id`,
+  `/artist/:id`, `/album/:id`) cannot be prerendered for every id, so
+  Cloudflare's SPA fallback serves `index.html`, `src/lib/router.ts` reads the
+  real path, and `AppShell` mounts the matching view. Links into those routes
+  go through `src/components/A.tsx`, which pushes state instead of reloading —
+  a reload would restart the music.
+* **One audio engine** (`src/audio/element.ts`): a single `Audio` element,
+  re-resolving the signed stream URL when a ticket expires, retrying with
+  backoff on stalls, prefetching the next queue item.
+* **Stores** (`src/stores`): `player` (queue/position persisted),
+  `library` (likes, playlists, history, searches, requests — localStorage for
+  guests, `/me/state` for accounts, debounced push), `auth`, `ui` (theme).
+* **Auto-mixes** (`src/lib/mixes.ts`): `Kunlik mix`, `Yangi kashfiyotlar`,
+  `Takrorlashda` — pure functions over history/likes, unit-tested in
+  `mixes.test.ts`, recomputed on every home visit.
+* **SEO**: `src/app/sitemap.ts` merges the API's catalogue index
+  (`/api/v1/seo/sitemap`) with fixed pages at build time; the deploy workflow
+  rebuilds daily so new tracks appear within a day. `robots.txt` points at it;
+  per-track Open Graph images stay on the API (`/og.png`).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Scripts
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | dev server |
+| `npm run lint` | ESLint (config in `eslint.config.mjs`) |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm test` | Vitest (mix builders, pure logic) |
+| `npm run build` | static export → `out/` |
 
-## Deploy on Vercel
+## Deploy
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`.github/workflows/deploy-kyum.yml` builds and runs `wrangler pages deploy
+out --project-name=kyum`, then smoke-checks `/`, `/search`, `/track/123`
+(SPA fallback) and `/sitemap.xml`. Needs `CLOUDFLARE_API_TOKEN`,
+`CLOUDFLARE_ACCOUNT_ID`, and the optional `KYUM_SITE_URL` / `KYUM_API_URL`
+variables. A daily schedule refreshes the sitemap.
