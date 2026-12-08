@@ -42,10 +42,36 @@ the browser after sign-in.
 * **Auto-mixes** (`src/lib/mixes.ts`): `Kunlik mix`, `Yangi kashfiyotlar`,
   `Takrorlashda` — pure functions over history/likes, unit-tested in
   `mixes.test.ts`, recomputed on every home visit.
-* **SEO**: `src/app/sitemap.ts` merges the API's catalogue index
+## SEO
+
+Built for the 2026 checklist — static HTML first, JSON-LD everywhere, zero
+Workers:
+
+* **Per-route metadata** — every `page.tsx` exports `staticMeta(…)` from
+  `src/lib/seo.ts`: title, description, keywords, self-referencing canonical,
+  full OpenGraph + Twitter `summary_large_image` cards. The `not-found` page
+  and app-only shells (`/login`, `/settings`, `/queue`, …) are `noindex`.
+* **Entity routes** (`/track/:id`, …) render through the SPA shell, so their
+  views call `useTrackMetadata` / `useArtistMetadata` / `usePlaylistMetadata` /
+  `useAlbumMetadata` in `src/lib/seo-client.ts` — the same tags plus
+  Schema.org `MusicRecording`, `MusicGroup`, `MusicPlaylist`, `MusicAlbum`
+  and `BreadcrumbList` graphs (ISO 8601 durations, stable `@id`s) written into
+  `<head>` when the data arrives.
+* **Site graph** — the root layout emits `WebSite` + `SearchAction` +
+  `Organization` + `WebApplication` JSON-LD into the static HTML of every page;
+  `/charts`, `/genres` and `/genre/:slug` add `CollectionPage`.
+* **Open Graph images** — `scripts/generate-og.mjs` (the `prebuild` step)
+  bakes a 1200×630 card for every fixed route and genre, plus the PWA icons,
+  into `public/og/` and `public/icons/` with `@resvg/resvg-js` and the
+  bundled Inter font — no network, no Workers. Entity pages use the API's
+  `/api/v1/og.png`, which renders the real cover art server-side.
+* **`public/llms.txt`** (llmstxt.org) describes the site and its URL patterns
+  for AI crawlers; `robots.txt` explicitly allows GPTBot, PerplexityBot,
+  ClaudeBot, Google-Extended, Applebot-Extended, Amazonbot and cohere-ai.
+* **Sitemap** — `src/app/sitemap.ts` merges the API's catalogue index
   (`/api/v1/seo/sitemap`) with fixed pages at build time; the deploy workflow
-  rebuilds daily so new tracks appear within a day. `robots.txt` points at it;
-  per-track Open Graph images stay on the API (`/og.png`).
+  rebuilds daily so new tracks appear within a day.
+* **`src/app/manifest.ts`** makes the site installable (icons, theme).
 
 ## Scripts
 
@@ -54,12 +80,16 @@ the browser after sign-in.
 | `npm run dev` | dev server |
 | `npm run lint` | ESLint (config in `eslint.config.mjs`) |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | Vitest (mix builders, pure logic) |
+| `npm test` | Vitest (mix builders, SEO helpers, pure logic) |
+| `node scripts/generate-og.mjs` | bake OG cards + icons → `public/` (runs automatically as `prebuild`) |
 | `npm run build` | static export → `out/` |
 
 ## Deploy
 
-`.github/workflows/deploy-kyum.yml` builds and runs `wrangler pages deploy
+`wrangler.toml` pins the Pages project (`name = "kyum"`,
+`pages_build_output_dir = "out"`) — the file is the source of truth for the
+v2 build system; there are no Worker bindings. `.github/workflows/deploy-kyum.yml`
+builds (which also bakes the OG cards) and runs `wrangler pages deploy
 out --project-name=kyum`, then smoke-checks `/`, `/search`, `/track/123`
 (SPA fallback) and `/sitemap.xml`. Needs `CLOUDFLARE_API_TOKEN`,
 `CLOUDFLARE_ACCOUNT_ID`, and the optional `KYUM_SITE_URL` / `KYUM_API_URL`

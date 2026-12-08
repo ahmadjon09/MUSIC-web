@@ -9,6 +9,7 @@ import { PageSpinner } from "@/components/ui/Spinner";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { usePlayer } from "@/stores/player";
 import { useUi } from "@/stores/ui";
+import { useArtistMetadata } from "@/lib/seo-client";
 
 /** `/artist/:id` — profile header plus every track we have by them. */
 export function ArtistView({ id }: { id: string }) {
@@ -19,6 +20,7 @@ export function ArtistView({ id }: { id: string }) {
   const playAll = usePlayer((state) => state.playAll);
   const [followed, setFollowed] = useState(false);
   const toast = useUi((state) => state.toast);
+  useArtistMetadata(artist ?? undefined);
 
   useEffect(() => {
     let cancelled = false;

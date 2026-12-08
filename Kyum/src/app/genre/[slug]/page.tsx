@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { absoluteUrl, staticMeta } from "@/lib/seo";
+import { JsonLd } from "@/components/seo/JsonLd";
 import { GenreClient } from "./client";
 
 const GENRES: Record<string, string> = {
@@ -25,13 +27,31 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const label = GENRES[slug] ?? slug.replace(/-/g, " ");
-  return {
+  return staticMeta({
     title: `${label} — treklar`,
     description: `${label} janri bo'yicha treklar, reytinglar va mikslar — Kyumda onlayn tinglang.`,
-    openGraph: { title: `${label} · Kyum`, description: `${label} janridagi treklar` },
-  };
+    keywords: [label, `${label} musiqa`, `${label} treklari`, `${label} pleylist`],
+    path: `/genre/${slug}`,
+    image: `/og/genre-${slug}.png`,
+    imageAlt: `${label} — Kyum`,
+  });
 }
 
-export default function GenrePage({ params }: { params: Promise<{ slug: string }> }) {
-  return <GenreClient params={params} />;
+export default async function GenrePage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const label = GENRES[slug] ?? slug.replace(/-/g, " ");
+  return (
+    <>
+      <JsonLd
+        data={{
+          "@type": "CollectionPage",
+          "@id": `${absoluteUrl(`/genre/${slug}`)}#page`,
+          name: `${label} · Kyum`,
+          url: absoluteUrl(`/genre/${slug}`),
+          isPartOf: { "@id": `${absoluteUrl("/")}/#website` },
+        }}
+      />
+      <GenreClient params={params} />
+    </>
+  );
 }

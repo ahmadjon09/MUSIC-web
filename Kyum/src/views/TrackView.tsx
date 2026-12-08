@@ -13,6 +13,7 @@ import { useLibrary } from "@/stores/library";
 import { useUi } from "@/stores/ui";
 import { mmss } from "@/lib/format";
 import { A } from "@/components/A";
+import { useTrackMetadata } from "@/lib/seo-client";
 
 /** `/track/:id` — the per-song page: shareable, reloadable, playable. */
 export function TrackView({ id }: { id: string }) {
@@ -26,6 +27,7 @@ export function TrackView({ id }: { id: string }) {
   const liked = useLibrary((state) => Boolean(state.likes[id]));
   const toggleLike = useLibrary((state) => state.toggleLike);
   const toast = useUi((state) => state.toast);
+  useTrackMetadata(track ?? undefined);
 
   useEffect(() => {
     let cancelled = false;

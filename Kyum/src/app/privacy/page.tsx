@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
 import { LegalDoc, type Section } from "@/components/legal/LegalDoc";
+import { staticMeta } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticMeta({
   title: "Maxfiylik siyosati",
   description: "Kyum nima ma'lumot yig'adi, nima uchun va uni qanday boshqarish mumkin.",
-};
+  keywords: ["maxfiylik siyosati", "privacy policy", "shaxsiy ma'lumotlar"],
+  path: "/privacy",
+  image: "/og/route-privacy.png",
+});
 
 const SECTIONS: Section[] = [
   {

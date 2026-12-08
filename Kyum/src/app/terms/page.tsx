@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
 import { LegalDoc, type Section } from "@/components/legal/LegalDoc";
+import { staticMeta } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = staticMeta({
   title: "Foydalanish shartlari",
   description: "Kyum platformasidan foydalanish shartlari: hisob, litsenziya, cheklovlar va javobgarlik.",
-};
+  keywords: ["foydalanish shartlari", "terms of service", "kyum qoidalari"],
+  path: "/terms",
+  image: "/og/route-terms.png",
+});
 
 const SECTIONS: Section[] = [
   {

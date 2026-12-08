@@ -9,6 +9,7 @@ import { PageSpinner } from "@/components/ui/Spinner";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { usePlayer } from "@/stores/player";
 import { mmss } from "@/lib/format";
+import { useAlbumMetadata } from "@/lib/seo-client";
 
 /**
  * `/album/:id` — albums are a property of tracks in this catalogue, so the
@@ -20,6 +21,7 @@ export function AlbumView({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const playAll = usePlayer((state) => state.playAll);
+  useAlbumMetadata(album ? { id, name: album.name, artist: album.artist } : undefined, tracks);
 
   useEffect(() => {
     let cancelled = false;

@@ -11,6 +11,7 @@ import { usePlayer } from "@/stores/player";
 import { useLibrary } from "@/stores/library";
 import { useUi } from "@/stores/ui";
 import { buildMixes } from "@/lib/mixes";
+import { usePlaylistMetadata } from "@/lib/seo-client";
 
 /**
  * `/playlist/:id` — a real playlist (`pl-…` from the account) or an
@@ -26,6 +27,7 @@ export function PlaylistView({ id }: { id: string }) {
   const likes = useLibrary((state) => state.likes);
   const removeFromPlaylist = useLibrary((state) => state.removeFromPlaylist);
   const toast = useUi((state) => state.toast);
+  usePlaylistMetadata(playlist ?? undefined);
 
   const isMix = id.startsWith("mix:");
 
