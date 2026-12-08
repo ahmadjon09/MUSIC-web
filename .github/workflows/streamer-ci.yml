@@ -112,7 +112,7 @@ jobs:
             echo "$output" | tail -n 12 | sed 's/^/::error::origin-load: /'
             exit 1
           fi
-          echo "$output" | tail -n 6
+          echo "$output" | tail -n 6 | sed 's/^/::notice::origin-load: /'
       - name: Load test through the streamer
         run: |
           if ! output=$(python3 scripts/load_test.py --base http://127.0.0.1:7861 --stream-base http://127.0.0.1:7870 --concurrency 32 --requests 512 2>&1); then
@@ -121,7 +121,7 @@ jobs:
             tail -n 15 /tmp/origin.log 2>/dev/null | sed 's/^/::error::origin-log: /'
             exit 1
           fi
-          echo "$output" | tail -n 6
+          echo "$output" | tail -n 6 | sed 's/^/::notice::streamer-load: /'
       - name: Stop what we started
         if: always()
         run: |

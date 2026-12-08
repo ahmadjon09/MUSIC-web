@@ -5,11 +5,16 @@
 ```
 Browser: React player, one audio element, URL-backed overlays
   ├── auralis.vebox.uz → Cloudflare Pages (Next.js static export)
-  └── ahmadjon09-jdsa8d.hf.space → FastAPI on a Space
-                                    ├── catalogue adapters
-                                    ├── PostgreSQL (DB_URL)
-                                    └── disk audio cache
+  ├── ahmadjon09-jdsa8d.hf.space → FastAPI on a Space
+  │                                 ├── catalogue adapters
+  │                                 ├── PostgreSQL (DB_URL)
+  │                                 └── disk audio cache
+  └── streamer Space (Rust) → HMAC-verified Range serving from a byte cache;
+                              misses proxy back to the FastAPI Space
 ```
+
+The split between the two Spaces — where the line falls, how they fail, and
+how a deploy ships each side — is [ARCHITECTURE-SPLIT.md](ARCHITECTURE-SPLIT.md).
 
 ## The browser
 
