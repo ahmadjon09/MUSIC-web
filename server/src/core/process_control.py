@@ -28,7 +28,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import socket
+import time
 from typing import Any
 
 log = logging.getLogger("auralis.ports")
@@ -70,6 +72,44 @@ def pick_port(preferred: int) -> int:
             )
             return candidate
     raise RuntimeError(f"ports {preferred}-{preferred + 20} are all in use")
+
+
+def wait_for_port(port: int, timeout: float = 10.0) -> bool:
+    """True when ``port`` stops being busy within ``timeout`` seconds.
+
+    A predecessor that received SIGTERM may still be draining (closing streams,
+    waiting out its graceful-shutdown budget) when the replacement starts.
+    """
+    deadline = time.monotonic() + timeout
+    while _port_in_use(port):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)
+    return True
+
+
+def claim_port(preferred: int, *, hosted: bool | None = None, wait: float = 10.0) -> int:
+    """The port this process must own.
+
+    Locally a busy port is a leftover from an earlier run: move up one, as
+    ``pick_port`` always has. On a hosted deployment the platform routes to one
+    fixed port, so quietly serving on another would leave a stale process
+    answering the health checks forever — wait for the predecessor to finish
+    draining, and if it never does, exit loudly so a clean container replaces
+    this one.
+    """
+    if hosted is None:
+        hosted = bool(os.environ.get("SPACE_ID") or os.environ.get("HF_SPACE"))
+    if not hosted:
+        return pick_port(preferred)
+    if wait_for_port(preferred, timeout=wait):
+        return preferred
+    log.error(
+        "port %s is still held by a previous process; exiting so a clean one can take it",
+        preferred,
+        extra={"extra_fields": {"port": preferred}},
+    )
+    raise SystemExit(1)
 
 
 def verify_bound(port: int) -> bool:

@@ -96,6 +96,10 @@ class TrackDirectory:
             track.seen_at = now
             if old is not None and track.art_url is None:
                 track.art_url = old.art_url
+            # A re-parse that could not read a duration (drifted layout, a card
+            # without a time) must not erase one already known for this track.
+            if track.duration_ms <= 0 and old is not None and old.duration_ms > 0:
+                track.duration_ms = old.duration_ms
             changed = (
                 old is None
                 or old.title != track.title
@@ -153,7 +157,7 @@ class TrackDirectory:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title, artist = excluded.artist, artist_id = excluded.artist_id,
-                duration_ms = excluded.duration_ms,
+                duration_ms = CASE WHEN excluded.duration_ms > 0 THEN excluded.duration_ms ELSE tracks.duration_ms END,
                 genre = COALESCE(excluded.genre, tracks.genre),
                 art_url = COALESCE(excluded.art_url, tracks.art_url),
                 ref = excluded.ref, last_seen = excluded.last_seen
@@ -185,6 +189,23 @@ class TrackDirectory:
             entry.art_url = art_url
         if self.db is not None:
             await self.db.write(lambda c: c.execute("UPDATE tracks SET art_url = ? WHERE id = ?", (art_url, track_id)))
+
+    async def set_track_duration(self, track_id: str, duration_ms: int) -> None:
+        """Record a duration measured from the audio itself (never 0, never a downgrade)."""
+        if duration_ms <= 0:
+            return
+        entry = self._tracks.get(track_id)
+        if entry is not None:
+            if entry.duration_ms > 0:
+                return
+            entry.duration_ms = duration_ms
+        if self.db is not None:
+            await self.db.write(
+                lambda c: c.execute(
+                    "UPDATE tracks SET duration_ms = ? WHERE id = ? AND duration_ms <= 0",
+                    (duration_ms, track_id),
+                )
+            )
 
     # ------------------------------------------------------------------ reads
     async def track(self, track_id: str) -> DirTrack | None:

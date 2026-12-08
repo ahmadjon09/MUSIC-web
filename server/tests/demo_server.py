@@ -360,8 +360,10 @@ def build_app() -> FastAPI:
         lookup_url="http://lookup.example.test/search", lookup_alt_url="http://alt.example.test/search",
     )
     status = StatusStore(db, cfg)
+    audio = AudioCache(cfg)
+    catalog.audio = audio
     services = deps.Services(
-        settings=cfg, discovery=discovery, audio=AudioCache(cfg), lyrics=DemoLyrics(), recognizer=DemoRecognizer(),  # type: ignore[arg-type]
+        settings=cfg, discovery=discovery, audio=audio, lyrics=DemoLyrics(), recognizer=DemoRecognizer(),  # type: ignore[arg-type]
         sessions=deps.SessionStore(cfg), session_limiter=deps.TokenBucketLimiter(10000), ip_limiter=deps.TokenBucketLimiter(10000),
         search_limiter=deps.TokenBucketLimiter(10000), recognize_limiter=deps.TokenBucketLimiter(1000),
         stream_limiter=deps.TokenBucketLimiter(10000), byte_budget=deps.ByteBudget(10**9), stream_concurrency=deps.ConcurrencyGuard(8),

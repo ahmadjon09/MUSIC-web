@@ -39,8 +39,8 @@ from src.core.logging import configure_logging, safe_reason
 from src.core.middleware import RequestContextMiddleware
 from src.core.security import OriginPolicy
 from src.core.process_control import (
+    claim_port,
     normalize_advertised_port,
-    pick_port,
     quiesce_queue,
     verify_bound,
 )
@@ -233,8 +233,26 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        # Draining first: /healthz answers 503 from here on, so a supervisor stops
+        # sending traffic while the tasks below wind down.
+        services.draining = True
+        # Every background loop this lifespan started leaves with it. A task that
+        # is only cancelled but never awaited can still be mid-await when the
+        # loop closes, which is how "task was destroyed but it is pending"
+        # warnings — and half-finished child processes — appear on shutdown.
+        background = [
+            task
+            for task in (
+                getattr(application.state, name, None)
+                for name in ("warm_task", "parking_task", "housekeeping_task", "harvester_task")
+            )
+            if task is not None
+        ]
+        for task in background:
+            if not task.done():
+                task.cancel()
         admin_task.cancel()
-        await asyncio.gather(admin_task, return_exceptions=True)
+        await asyncio.gather(admin_task, *background, return_exceptions=True)
         if feed_task is not None:
             feed_task.cancel()
             await asyncio.gather(feed_task, return_exceptions=True)
@@ -242,9 +260,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await services.feeds.stop()
         if services.imgbb is not None:
             await services.imgbb.close()
-        application.state.housekeeping_task.cancel()
-        application.state.harvester_task.cancel()
-        await asyncio.gather(application.state.harvester_task, return_exceptions=True)
         if services.probes is not None:
             await services.probes.stop()
         await keeper.stop()
@@ -376,7 +391,7 @@ if __name__ == "__main__":
     # Take the port the Space asked for; if something already holds it (a
     # leftover process from an earlier run), move up rather than contending, and
     # point Gradio's config at the port actually bound.
-    port = pick_port(int(os.environ.get("PORT", settings.port)))
+    port = claim_port(int(os.environ.get("PORT", settings.port)))
     os.environ["PORT"] = str(port)  # the status probes call this port back
     if _GRADIO_BLOCKS is not None:
         normalize_advertised_port(_GRADIO_BLOCKS, port)
@@ -392,6 +407,9 @@ if __name__ == "__main__":
         "log_level": "info",
         "proxy_headers": True,
         "forwarded_allow_ips": "*",
+        # A stream that outlives SIGTERM must not hold the port open forever:
+        # after this many seconds the server closes what is left and exits.
+        "timeout_graceful_shutdown": 20,
     }
     try:
         import uvloop  # noqa: F401

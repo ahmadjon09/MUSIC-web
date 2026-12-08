@@ -55,6 +55,9 @@ class Services:
     byte_budget: ByteBudget
     stream_concurrency: ConcurrencyGuard
     started_at: float
+    #: Set by the lifespan as it shuts down: /healthz turns 503 so a supervisor
+    #: stops routing to this instance while it drains.
+    draining: bool = False
     blocklist: Blocklist = field(default_factory=Blocklist)
     # Storage and the catalogue stack. All optional so a test can build ``Services``
     # with just the pieces it exercises; routes that need one raise a clean error.
@@ -84,6 +87,10 @@ class Services:
         catalog = Catalog(settings, discovery=discovery, primary=primary, directory=directory)
         catalog.extended = ExtendedSource()
         catalog.uz = UzSourceAggregator()
+        audio = AudioCache(settings)
+        # The catalogue asks the cache for a file's real duration when a listing
+        # never printed one (see Catalog._known_duration).
+        catalog.audio = audio
         imgbb = ImgBBService(settings)
         accounts = AccountService(db, settings, imgbb=imgbb)
         status = StatusStore(db, settings)
@@ -93,7 +100,7 @@ class Services:
         return cls(
             settings=settings,
             discovery=discovery,
-            audio=AudioCache(settings),
+            audio=audio,
             lyrics=LyricsService(settings),
             recognizer=Recognizer(settings),
             sessions=SessionStore(settings),

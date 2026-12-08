@@ -255,6 +255,9 @@ class Catalog:
         self.uz: Any = None
         self.primary = primary
         self.directory = directory
+        #: Wired by the service factory: the audio cache whose finished files are
+        #: the authority for a duration the catalogue never learned.
+        self.audio: Any = None
         self._sign = sign or (lambda url: sign_remote(url, self.settings.session_secret))
         self._caches: dict[str, SwrCache] = {}
         self._bridge = SwrCache(1800, stale=1800, max_items=3000)
@@ -415,12 +418,40 @@ class Catalog:
             return [], None, 0
 
     # ------------------------------------------------------------------ publishing
+    async def _known_duration(self, track_id: str) -> int:
+        """A duration already learned for this track: the directory, then the cached file.
+
+        Listings do not always print a length. Rather than publishing 0:00, a track
+        keeps whatever was measured for it before — from its own audio bytes once
+        that file exists, from an earlier parse otherwise.
+        """
+        entry = self.directory.peek_track(track_id)
+        if entry is not None and entry.duration_ms > 0:
+            return entry.duration_ms
+        measurer = getattr(self.audio, "measured_duration", None)
+        if callable(measurer):
+            measured = await measurer(track_id)
+            if measured > 0:
+                await self.directory.set_track_duration(track_id, measured)
+                return measured
+        return 0
+
+    @staticmethod
+    def _apply_duration(payload: dict[str, Any], entry: DirTrack, duration_ms: int, max_duration_ms: int) -> None:
+        payload["duration_ms"] = duration_ms
+        entry.duration_ms = duration_ms
+        payload["playable"] = not (max_duration_ms and duration_ms > max_duration_ms)
+
     async def publish_rows(self, rows: list[Row]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         entries: list[DirTrack] = []
         artists = []
         for row in rows:
             payload, entry, artist_entry = primary_track(row, self.settings.max_track_duration_ms)
+            if payload["duration_ms"] <= 0:
+                known = await self._known_duration(payload["id"])
+                if known:
+                    self._apply_duration(payload, entry, known, self.settings.max_track_duration_ms)
             if not payload["playable"]:
                 continue
             out.append(payload)
@@ -438,6 +469,10 @@ class Catalog:
             if not item.get("id") or not item.get("playable", True):
                 continue
             payload, entry, artist_entry = publish_discovery(item)
+            if payload["duration_ms"] <= 0:
+                known = await self._known_duration(str(payload["id"]))
+                if known:
+                    self._apply_duration(payload, entry, known, self.settings.max_track_duration_ms)
             out.append(payload)
             entries.append(entry)
             if artist_entry is not None:
@@ -595,12 +630,22 @@ class Catalog:
                     refreshed = await self.directory.track(track_id)
                     if refreshed is not None:
                         entry = refreshed
+            if entry.duration_ms <= 0:
+                # The page never printed a length: take the one measured from the audio.
+                known = await self._known_duration(track_id)
+                if known:
+                    entry.duration_ms = known
             return from_directory(entry, self.settings.max_track_duration_ms)
 
         async def run() -> dict[str, Any]:
             raw = await self.discovery.get_track(track_id)
             payload, entry, artist_entry = publish_discovery(raw)
             await self.directory.put([entry], [artist_entry] if artist_entry else [])
+            if payload.get("duration_ms", 0) <= 0:
+                known = await self._known_duration(track_id)
+                if known:
+                    payload["duration_ms"] = known
+                    entry.duration_ms = known
             return payload
 
         return await self.cached("track", track_id, self.settings.track_cache_ttl_seconds, run, keep=24 * 3600)
@@ -619,6 +664,17 @@ class Catalog:
                 fetched = []
             for track in await self.publish_discovery_tracks(fetched):
                 out[track["id"]] = track
+        # A library row whose duration was never printed still knows its length
+        # once the file has been played: one cheap lookup per unknown id.
+        for track_id, payload in out.items():
+            if int(payload.get("duration_ms") or 0) > 0:
+                continue
+            measured = await self._known_duration(track_id)
+            if measured:
+                payload["duration_ms"] = measured
+                payload["playable"] = not (
+                    self.settings.max_track_duration_ms and measured > self.settings.max_track_duration_ms
+                )
         return [out[i] for i in ids if i in out]
 
     # ------------------------------------------------------------------ related
