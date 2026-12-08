@@ -9,8 +9,9 @@ Browser: React player, one audio element, URL-backed overlays
   │                                 ├── catalogue adapters
   │                                 ├── PostgreSQL (DB_URL)
   │                                 └── disk audio cache
-  └── streamer Space (Rust) → HMAC-verified Range serving from a byte cache;
-                              misses proxy back to the FastAPI Space
+  └── johny7d-auralis2rustedit.hf.space → streamer Space (Rust, own HF
+                              account): HMAC-verified Range serving from a
+                              byte cache; misses proxy back to the FastAPI Space
 ```
 
 The split between the two Spaces — where the line falls, how they fail, and

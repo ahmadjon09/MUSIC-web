@@ -21,6 +21,13 @@ def test_streamer_deploy_mirrors_its_directory_only() -> None:
     assert "rust/streamer/" in workflow
     assert "HF_STREAMER_SPACE_ID" in workflow
     assert "rsync -a --delete" in workflow
+    # The streamer Space sits on a *different* HF account than the API Space:
+    # the deploy must use the dedicated token and must never fall back to the
+    # API account's HF_TOKEN.
+    assert "secrets.HF_TOKEN_STREAMER" in workflow
+    assert "secrets.HF_TOKEN }" not in workflow
+    # The provisioned space (host: https://johny7d-auralis2rustedit.hf.space).
+    assert "johny7d/auralis2rustedit" in workflow
 
 
 def test_streamer_is_a_docker_space_with_a_healthcheck_route() -> None:

@@ -61,9 +61,13 @@ process, graceful-shutdown budget) and one tokio runtime (no children at all).
 * API Space: unchanged — `.github/workflows/deploy-huggingface.yml` mirrors
   `server/`.
 * Streamer Space: `.github/workflows/deploy-streamer.yml` mirrors
-  `rust/streamer/` (Docker Space, `app_port` 7860). It needs `HF_TOKEN`,
-  the `HF_STREAMER_SPACE_ID` variable, and Space variables `SESSION_SECRET`
-  (same value as the API) and `ORIGIN_BASE` (the API's address).
+  `rust/streamer/` (Docker Space, `app_port` 7860) into **a different Hugging
+  Face account than the API Space**: space `johny7d/auralis2rustedit`
+  (`https://johny7d-auralis2rustedit.hf.space`), deployed with its own
+  `HF_TOKEN_STREAMER` secret — the API's `HF_TOKEN` cannot write there, by
+  design. Optional `HF_STREAMER_SPACE_ID` overrides the default space. The
+  Space needs variables `SESSION_SECRET` (same value as the API) and
+  `ORIGIN_BASE` (the API's address).
 * CI: `.github/workflows/streamer-ci.yml` builds, lints, tests, and runs the
   load test (`scripts/load_test.py`) against both the origin and the streamer.
 
@@ -71,8 +75,8 @@ process, graceful-shutdown budget) and one tokio runtime (no children at all).
 
 | Where | Variable | Meaning |
 | --- | --- | --- |
-| API Space | `STREAMER_BASE_URL` | streamer address for health checks (empty = disabled, API serves audio itself) |
-| API Space | `STREAMER_PUBLIC_URL` | what browsers get in `stream_url` (defaults to the base) |
+| API Space | `STREAMER_BASE_URL` | streamer address for health checks — production: `https://johny7d-auralis2rustedit.hf.space` (empty = disabled, API serves audio itself) |
+| API Space | `STREAMER_PUBLIC_URL` | what browsers get in `stream_url` (defaults to the base; same production URL when it differs) |
 | streamer Space | `SESSION_SECRET` | shared with the API |
 | streamer Space | `ORIGIN_BASE` | the API's `/api/v1/stream` origin |
 
