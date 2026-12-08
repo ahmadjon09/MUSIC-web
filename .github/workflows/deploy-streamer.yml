@@ -1,0 +1,66 @@
+name: Deploy streamer to Hugging Face Space
+
+# Same force-sync idea as deploy-huggingface.yml, for the Rust streamer:
+# every commit on main replaces the streamer Space repo with rust/streamer/.
+# The Space runs the shipped Dockerfile; build status lives on the Space page.
+#
+# Required (Settings → Secrets and variables → Actions):
+#   Secret   HF_TOKEN          — HF token with *write* role
+#   Variable HF_STREAMER_SPACE_ID — e.g. "your-name/auralis-streamer"
+#
+# The Space also needs the same SESSION_SECRET as the API Space and
+# ORIGIN_BASE pointed at the API Space's address (Space settings → Variables).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rust/**"
+      - ".github/workflows/deploy-streamer.yml"
+  workflow_dispatch:
+    inputs:
+      space_id:
+        description: "HF Space id (user/name). Blank = use HF_STREAMER_SPACE_ID variable"
+        required: false
+        type: string
+
+concurrency:
+  group: deploy-streamer
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  HF_SPACE_ID: ${{ inputs.space_id || vars.HF_STREAMER_SPACE_ID }}
+
+jobs:
+  deploy:
+    name: Force-push rust/streamer/ → HF Space
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Force-sync rust/streamer/ to the Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "${HF_TOKEN:-}" ]   || { echo "::error::Secret HF_TOKEN missing (write-role HF token)."; exit 1; }
+          [ -n "${HF_SPACE_ID:-}" ] || { echo "::error::Variable HF_STREAMER_SPACE_ID missing (e.g. your-name/auralis-streamer)."; exit 1; }
+
+          git clone --depth 1 "https://oauth2:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE_ID}" space
+          git -C space config user.name "github-actions[bot]"
+          git -C space config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Full replace: the Space is a mirror of rust/streamer/, nothing else.
+          rsync -a --delete \
+            --exclude '.git/' --exclude 'target/' --exclude 'stream-cache/' \
+            rust/streamer/ space/
+
+          cd space
+          git add -A
+          # --allow-empty so every main commit redeploys, even API-only ones.
+          git commit --allow-empty -m "deploy: ${GITHUB_SHA} (${GITHUB_REF_NAME})"
+          git push --force origin HEAD:main
+          echo "✅ Force-pushed to https://huggingface.co/spaces/${HF_SPACE_ID} — build status lives there."

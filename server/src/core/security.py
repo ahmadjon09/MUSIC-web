@@ -183,8 +183,8 @@ def stream_signature(secret: str, track_id: str, sid: str, expires: int) -> str:
     return _sign(secret, f"stream:{track_id}:{sid}:{expires}")
 
 
-def make_stream_url(settings: Settings, track_id: str, sid: str) -> str:
-    expires = int(time.time()) + settings.stream_token_ttl_seconds
+def make_stream_url(settings: Settings, track_id: str, sid: str, expires: int | None = None) -> str:
+    expires = expires if expires is not None else int(time.time()) + settings.stream_token_ttl_seconds
     sig = stream_signature(settings.session_secret, track_id, sid, expires)
     return f"/api/v1/stream/{track_id}?s={sid}&exp={expires}&sig={sig}"
 

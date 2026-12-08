@@ -33,6 +33,7 @@ from ..services.lyrics import LyricsService
 from ..services.recognize import Recognizer
 from ..services.social import SocialService
 from ..services.status_store import ProbeRunner, StatusStore
+from ..services.streamer import StreamerClient
 
 log = logging.getLogger("auralis.origin")
 
@@ -75,6 +76,9 @@ class Services:
     status: StatusStore | None = None
     probes: ProbeRunner | None = None
     imgbb: ImgBBService | None = None
+    #: Present only when STREAMER_BASE_URL is set: the chooser between the Rust
+    #: streamer's address and this process's own /stream.
+    streamer: StreamerClient | None = None
     # Fire-and-forget tasks (prefetch warm-ups), held so they are not collected mid-flight.
     background: set = field(default_factory=set)
 
@@ -127,6 +131,7 @@ class Services:
             auth_limiter=TokenBucketLimiter(settings.rate_auth),
             status=status,
             imgbb=imgbb,
+            streamer=StreamerClient(settings) if settings.streamer_base_url else None,
         )
 
 

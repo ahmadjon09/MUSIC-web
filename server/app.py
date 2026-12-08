@@ -260,6 +260,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await services.feeds.stop()
         if services.imgbb is not None:
             await services.imgbb.close()
+        if services.streamer is not None:
+            await services.streamer.close()
         if services.probes is not None:
             await services.probes.stop()
         await keeper.stop()

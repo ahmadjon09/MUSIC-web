@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import replace
 from typing import Any, AsyncIterator
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -406,6 +408,42 @@ class TestCatalog:
         body = client.get("/api/v1/lyrics/111", headers=auth).json()
         assert body["type"] == "synced"
         assert body["lines"][0]["text"] == "hello"
+
+
+class TestStreamerTickets:
+    """A healthy streamer gets the audio; a sick one must not stop playback."""
+
+    @staticmethod
+    def _attach(client: TestClient, handler) -> None:
+        from src.services.streamer import StreamerClient
+
+        services = client.app.state.services
+        settings = replace(
+            services.settings,
+            streamer_base_url="http://streamer.internal:7861",
+            streamer_public_url="https://stream.example",
+        )
+        services.streamer = StreamerClient(settings, http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    def test_resolve_points_at_a_healthy_streamer(self, client: TestClient, auth: dict[str, str]) -> None:
+        self._attach(client, lambda request: httpx.Response(200, json={"status": "ok"}))
+        try:
+            body = client.get("/api/v1/resolve/111", headers=auth).json()
+            assert body["stream_url"].startswith("https://stream.example/stream/111?")
+            assert "sig=" in body["stream_url"] and "exp=" in body["stream_url"]
+        finally:
+            client.app.state.services.streamer = None
+
+    def test_resolve_falls_back_when_the_streamer_is_down(self, client: TestClient, auth: dict[str, str]) -> None:
+        def refuse(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("refused", request=request)
+
+        self._attach(client, refuse)
+        try:
+            body = client.get("/api/v1/resolve/111", headers=auth).json()
+            assert "/api/v1/stream/111" in body["stream_url"]
+        finally:
+            client.app.state.services.streamer = None
 
 
 class TestStreaming:
