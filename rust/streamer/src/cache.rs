@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+#[derive(Clone)]
 pub struct Cache {
     dir: PathBuf,
     max_bytes: u64,

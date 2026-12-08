@@ -10,6 +10,7 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::cache::Cache;
 use crate::config::Config;
 
+#[derive(Clone)]
 pub struct AppState {
     pub cfg: Config,
     pub client: reqwest::Client,
