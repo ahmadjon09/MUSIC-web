@@ -66,6 +66,26 @@ def looks_like_mp3(head: bytes) -> bool:
     return head[:3] == b"ID3" or _MP3_SYNC.search(head[:2048]) is not None
 
 
+def probe_duration_ms(path: str) -> int:
+    """Real length of a finished audio file in milliseconds, or 0 when unreadable.
+
+    The catalogue's own duration comes from whatever a listing page happened to
+    print. When that was missing (a drifted layout, a card with no time) the
+    file itself is the authority: mutagen reads the header, costs one small
+    read, and never touches the network. Run in a thread — it parses bytes.
+    """
+    try:
+        from mutagen import File as MutagenFile
+
+        audio = MutagenFile(path)
+        length = float(getattr(getattr(audio, "info", None), "length", 0) or 0)
+        if length > 0:
+            return int(round(length * 1000))
+    except Exception:  # noqa: BLE001 - a duration we cannot read stays unknown
+        return 0
+    return 0
+
+
 @dataclass
 class AudioEntry:
     track_id: str
@@ -190,6 +210,23 @@ class AudioCache:
     def peek(self, track_id: str) -> AudioEntry | None:
         """Non-touching lookup (used by prefetch and health checks)."""
         return self._entries.get(track_id)
+
+    async def measured_duration(self, track_id: str) -> int:
+        """The file's own duration for a ready entry: known value, else one probe.
+
+        Cheap when the answer is already known (one dict lookup) and when the
+        track is not cached (no file, no parse), so callers can run it over a
+        whole page of ids without waiting on the network.
+        """
+        entry = self.stat(track_id)
+        if entry is None or not entry.ready:
+            return 0
+        if entry.duration_ms > 0:
+            return entry.duration_ms
+        duration = await asyncio.to_thread(probe_duration_ms, entry.final_path)
+        if duration > 0:
+            entry.duration_ms = duration
+        return entry.duration_ms
 
     def _estimated_total(self, entry: AudioEntry) -> int:
         """Predicted final size from duration and bitrate — used while transcoding."""
@@ -321,6 +358,9 @@ class AudioCache:
             os.replace(entry.part_path, entry.final_path)
             entry.total_bytes = written
             entry.state = "ready"
+            if entry.duration_ms <= 0:
+                # The listing never said how long this track is: ask the file.
+                entry.duration_ms = await asyncio.to_thread(probe_duration_ms, entry.final_path)
             log.info(
                 "audio ready",
                 extra={"extra_fields": {
@@ -422,6 +462,8 @@ class AudioCache:
                 os.replace(entry.part_path, entry.final_path)
                 entry.total_bytes = size
                 entry.state = "ready"
+                if entry.duration_ms <= 0:
+                    entry.duration_ms = await asyncio.to_thread(probe_duration_ms, entry.final_path)
                 log.info(
                     "audio ready",
                     extra={"extra_fields": {

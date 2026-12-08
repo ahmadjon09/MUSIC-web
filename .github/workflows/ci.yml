@@ -26,7 +26,13 @@ jobs:
             server/requirements-dev.txt
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: python -m pytest tests/ -q
+      - name: pytest
+        run: |
+          if ! output=$(python -m pytest tests/ -q 2>&1); then
+            echo "$output" | tail -n 25 | sed 's/^/::error::pytest: /'
+            exit 1
+          fi
+          echo "$output" | tail -n 2
 
   client:
     name: Client (typecheck, unit tests, build, anonymity)
@@ -87,5 +93,34 @@ jobs:
           LOCAL_API_PROXY: "1"
       - run: npm ci
         working-directory: client/e2e
-      - run: node e2e/run.mjs ${{ matrix.suite }}
+      - name: e2e ${{ matrix.suite }}
+        run: |
+          if ! output=$(node e2e/run.mjs ${{ matrix.suite }} 2>&1); then
+            echo "$output" | tail -n 30 | sed 's/^/::error::e2e-${{ matrix.suite }}: /'
+            exit 1
+          fi
+          echo "$output" | tail -n 3
         working-directory: client
+
+  kyum:
+    name: Kyum (Next.js)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Kyum
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: client/.nvmrc
+          cache: npm
+          cache-dependency-path: Kyum/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      # The sitemap fetches the API at build time; offline it ships static paths.
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL: https://example.invalid
+          NEXT_PUBLIC_SITE_URL: https://kyum.uz

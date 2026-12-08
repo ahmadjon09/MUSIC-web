@@ -319,8 +319,13 @@ async def recommendations(
 async def resolve_ticket(
     services: ServicesDep, client: ClientDep, catalog: CatalogDep, track_id: str,
 ) -> StreamTicket:
-    """Turn a track id into a short-lived, session-bound playback URL."""
-    from ..core.security import make_stream_url
+    """Turn a track id into a short-lived, session-bound playback URL.
+
+    With a healthy streamer configured the ticket points at it (same signature,
+    different address); otherwise — or whenever the streamer cannot be reached —
+    it points at this process, which serves the bytes either way.
+    """
+    from ..core.security import make_stream_url, stream_signature
 
     track_id = validate_track_id(track_id)
     services.stream_limiter.check(client.session.sid, cost=0.5)
@@ -331,10 +336,15 @@ async def resolve_ticket(
         raise NotFound("Track not found.")
     if not track.get("playable", True):
         raise InvalidRequest("This track cannot be streamed.")
+    sid = client.session.sid
     expires = int(time.time()) + services.settings.stream_token_ttl_seconds
+    stream_url = make_stream_url(services.settings, track_id, sid, expires)
+    if services.streamer is not None and await services.streamer.available():
+        sig = stream_signature(services.settings.session_secret, track_id, sid, expires)
+        stream_url = services.streamer.stream_url(track_id, sid, expires, sig) or stream_url
     return StreamTicket(
         track_id=track_id,
-        stream_url=make_stream_url(services.settings, track_id, client.session.sid),
+        stream_url=stream_url,
         expires_at=expires,
         duration_ms=int(track.get("duration_ms") or 0),
         prefetch_url=f"/api/v1/prefetch/{track_id}",

@@ -104,3 +104,54 @@ describe('documentation references', () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe('the Kyum static export (SEO + Cloudflare Pages)', () => {
+  it('pins the Pages project to the built output, with no Worker bindings', () => {
+    const toml = read('Kyum/wrangler.toml');
+    expect(toml).toMatch(/^name = "kyum"$/m);
+    expect(toml).toMatch(/^pages_build_output_dir = "out"$/m);
+    expect(toml).not.toContain('[['); // zero Workers, zero Functions, zero bindings
+    const deploy = read('.github/workflows/deploy-kyum.yml');
+    expect(deploy).toContain('wrangler@4 pages deploy out --project-name=kyum');
+  });
+
+  it('bakes every OG card and icon at build time', () => {
+    const pkg = JSON.parse(read('Kyum/package.json')) as { scripts: Record<string, string> };
+    expect(pkg.scripts.prebuild).toBe('node scripts/generate-og.mjs');
+    expect(read('Kyum/scripts/generate-og.mjs')).toContain('public/og');
+    expect(read('Kyum/.gitignore')).toContain('/public/og/');
+    expect(read('Kyum/.gitignore')).toContain('/public/icons/');
+    expect(read('Kyum/public/llms.txt')).toContain('# Kyum');
+  });
+
+  it('lets the AI crawlers in and keeps app-only screens out', () => {
+    const robots = read('Kyum/src/app/robots.ts');
+    for (const bot of ['GPTBot', 'PerplexityBot', 'ClaudeBot', 'Google-Extended', 'cohere-ai']) {
+      expect(robots, bot).toContain(bot);
+    }
+    for (const hidden of ['/settings', '/queue', '/login', '/register', '/library']) {
+      expect(robots, hidden).toContain(`"${hidden}"`);
+    }
+    expect(robots).toContain('/sitemap.xml');
+  });
+
+  it('gives every static route canonical metadata through staticMeta', () => {
+    const root = fileURLToPath(new URL('Kyum/src/app/', repo));
+    const pages: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (entry.name === 'page.tsx') pages.push(path);
+      }
+    };
+    walk(root);
+    expect(pages.length).toBeGreaterThanOrEqual(15);
+    for (const page of pages) {
+      const source = readFileSync(page, 'utf8');
+      expect(source, `${relative(root, page)} needs staticMeta or generateMetadata`).toMatch(
+        /staticMeta|generateMetadata/,
+      );
+    }
+  });
+});

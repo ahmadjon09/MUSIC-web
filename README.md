@@ -75,6 +75,30 @@ node e2e/run.mjs back-button     # one
 CI runs all of the above on every pull request, one job per browser suite
 (`.github/workflows/ci.yml`). More in [docs/CLIENT.md](docs/CLIENT.md#testing).
 
+## Services
+
+Three deployables, two of them Hugging Face Spaces, one of them static:
+
+```
+browser ──► Cloudflare Pages          client/ (Auralis) · Kyum/ (new client)
+   │
+   ├─ JSON ──► catalogue API Space    server/  (FastAPI: search, accounts,
+   │             │                    recognition, lyrics, artwork, SEO, resolve)
+   │             │  signed stream URL
+   ├─ audio ─► streamer Space         rust/streamer (Rust: HMAC check, Range,
+   │                                     byte cache, background fill, proxy)
+   │             │  cache miss only
+   │             └──────────────► catalogue API
+   └─ bot ────► bot (runs beside the API)
+```
+
+* The split boundary and the failure matrix: [docs/ARCHITECTURE-SPLIT.md](docs/ARCHITECTURE-SPLIT.md).
+* `resolve` hands the listener a streamer URL only when the streamer's health
+  check has just passed, and falls back to the API itself otherwise — a dead
+  streamer never stops playback.
+* Both services share `SESSION_SECRET`; signatures are the API's existing
+  HMAC scheme, verified in Rust byte-for-byte.
+
 ## Deploy
 
 * The app, on Cloudflare: [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md). Static assets, no Worker script — build with `npm run build`, not `opennextjs-cloudflare`. The root `wrangler.jsonc` says the same thing to Cloudflare's own builds.
@@ -87,6 +111,16 @@ to `main`. The Space mirrors `server/`; it is not a second copy of the truth.
 Cloudflare secrets are set, so a deploy's log and its live check are visible next to the
 code. It is the alternative to Cloudflare's dashboard build, not an addition: see
 [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md).
+
+* The streamer: `.github/workflows/deploy-streamer.yml` force-pushes `rust/streamer/`
+  to a Docker Space (`HF_TOKEN` secret + `HF_STREAMER_SPACE_ID` variable; the Space
+  needs `SESSION_SECRET` and `ORIGIN_BASE` variables). CI for it lives in
+  `.github/workflows/streamer-ci.yml` — fmt-free clippy/tests plus an origin-vs-streamer
+  load test (`scripts/load_test.py`).
+* Kyum: `.github/workflows/deploy-kyum.yml` builds the static export and runs
+  `wrangler pages deploy out` with a daily schedule (the sitemap picks up new tracks).
+  Same two Cloudflare secrets, optional `KYUM_SITE_URL` / `KYUM_API_URL` variables.
+  See [Kyum/README.md](Kyum/README.md).
 
 ## Layout
 
@@ -104,8 +138,10 @@ client/src/next         Next.js metadata helpers and browser entry
 client/e2e              real-browser tests
 server/src/api          FastAPI routers
 server/src/services     catalogue merge, recommendations, accounts, artwork, audio, status, lyrics, recognition
+rust/streamer           the Rust audio streamer: axum routes, HMAC verify, byte cache
+Kyum/                   the new client: static Next.js export, app router for entity routes
 docs/                   architecture, API, decisions, design, deploy guides
-scripts/                anonymity check and its shared word list, Cloudflare clean-up
+scripts/                anonymity check and its shared word list, load test, Cloudflare clean-up
 ```
 
 ## Writing conventions

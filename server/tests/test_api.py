@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import replace
 from typing import Any, AsyncIterator
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -408,6 +410,42 @@ class TestCatalog:
         assert body["lines"][0]["text"] == "hello"
 
 
+class TestStreamerTickets:
+    """A healthy streamer gets the audio; a sick one must not stop playback."""
+
+    @staticmethod
+    def _attach(client: TestClient, handler) -> None:
+        from src.services.streamer import StreamerClient
+
+        services = client.app.state.services
+        settings = replace(
+            services.settings,
+            streamer_base_url="http://streamer.internal:7861",
+            streamer_public_url="https://stream.example",
+        )
+        services.streamer = StreamerClient(settings, http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    def test_resolve_points_at_a_healthy_streamer(self, client: TestClient, auth: dict[str, str]) -> None:
+        self._attach(client, lambda request: httpx.Response(200, json={"status": "ok"}))
+        try:
+            body = client.get("/api/v1/resolve/111", headers=auth).json()
+            assert body["stream_url"].startswith("https://stream.example/stream/111?")
+            assert "sig=" in body["stream_url"] and "exp=" in body["stream_url"]
+        finally:
+            client.app.state.services.streamer = None
+
+    def test_resolve_falls_back_when_the_streamer_is_down(self, client: TestClient, auth: dict[str, str]) -> None:
+        def refuse(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("refused", request=request)
+
+        self._attach(client, refuse)
+        try:
+            body = client.get("/api/v1/resolve/111", headers=auth).json()
+            assert "/api/v1/stream/111" in body["stream_url"]
+        finally:
+            client.app.state.services.streamer = None
+
+
 class TestStreaming:
     def _signed(self, client: TestClient, auth: dict[str, str], track: str = "111") -> str:
         return client.get(f"/api/v1/resolve/{track}", headers=auth).json()["stream_url"]
@@ -427,7 +465,7 @@ class TestStreaming:
         assert response.headers["content-range"] == "bytes 0-1023/102400"
         assert len(response.content) == 1024
 
-    def test_open_ended_range_caps_at_30_second_block_for_large_tracks(self, client: TestClient, auth: dict[str, str]) -> None:
+    def test_open_ended_range_caps_at_five_second_block_for_large_tracks(self, client: TestClient, auth: dict[str, str]) -> None:
         audio = client.app.state.services.audio
         orig_payload = audio.payload
         orig_total = audio.entry.total_bytes
@@ -435,12 +473,12 @@ class TestStreaming:
         try:
             audio.payload = b"m" * (2 * 1024 * 1024)
             audio.entry.total_bytes = len(audio.payload)
-            audio.entry.duration_ms = 100_000  # 100s track -> ~629 KB per 30s block
+            audio.entry.duration_ms = 100_000  # 100s track -> ~105 KB per 5s block
             url = self._signed(client, auth)
             first = client.get(url, headers={"Range": "bytes=0-"})
             assert first.status_code == 206
-            assert first.headers["x-auralis-chunk-seconds"] == "30"
-            assert 384 * 1024 <= len(first.content) <= 1024 * 1024
+            assert first.headers["x-auralis-chunk-seconds"] == "5"
+            assert 96 * 1024 <= len(first.content) <= 256 * 1024
             assert len(first.content) < len(audio.payload)
             second = client.get(url, headers={"Range": f"bytes={len(first.content)}-"})
             assert second.status_code == 206

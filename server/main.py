@@ -19,12 +19,14 @@ import uvicorn
 
 from app import app
 from src.core.config import get_settings
-from src.core.process_control import pick_port
+from src.core.process_control import claim_port
 
 log = logging.getLogger("auralis.main")
 
-# The Space's `app_port`; overridable for a forwarded local session.
-PORT = pick_port(int(os.environ.get("PORT", get_settings().port)))
+# The Space's `app_port`; overridable for a forwarded local session. Hosted, this
+# waits for a draining predecessor and exits if the port never frees — see
+# ``claim_port``.
+PORT = claim_port(int(os.environ.get("PORT", get_settings().port)))
 
 
 def main() -> None:
@@ -54,6 +56,7 @@ def main() -> None:
         proxy_headers=True,
         forwarded_allow_ips="*",
         timeout_keep_alive=30,
+        timeout_graceful_shutdown=20,  # a live stream must not hold the port open
         access_log=False,  # request logging is handled by RequestContextMiddleware
     )
 

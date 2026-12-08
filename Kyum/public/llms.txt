@@ -1,0 +1,37 @@
+# Kyum
+
+> Kyum — o'zbek va jahon musiqasini bepul onlayn tinglash uchun platforma.
+> Qidiruv, pleylistlar, avtomatik mikslar, reytinglar va "Talab" (song request)
+> funksiyalari bilan ishlaydi. Static export (Cloudflare Pages) — kontent HTML,
+> va JSON-LD ko'rinishida beriladi.
+
+Kyum is a free music streaming web app for Uzbek and world music: search,
+playlists, auto-generated mixes, live charts and a song-request feature.
+The site is a static export; every page carries semantic HTML and JSON-LD
+structured data (MusicRecording, MusicAlbum, MusicGroup, MusicPlaylist,
+WebSite with SearchAction).
+
+## Main pages
+
+- [Home](https://kyum.uz/)
+- [Charts (Reytinglar)](https://kyum.uz/charts)
+- [Genres (Janrlar)](https://kyum.uz/genres)
+- [Search (Qidiruv)](https://kyum.uz/search)
+- [Song request (Talab)](https://kyum.uz/request)
+- [Terms of service](https://kyum.uz/terms)
+- [Privacy policy](https://kyum.uz/privacy)
+
+## Data for machines
+
+- [XML sitemap](https://kyum.uz/sitemap.xml) — every indexable page (tracks,
+  artists, genres), regenerated on each deploy.
+- [robots.txt](https://kyum.uz/robots.txt) — allows all crawlers including
+  GPTBot, PerplexityBot, ClaudeBot, Google-Extended and Applebot-Extended.
+- Track pages follow the pattern `https://kyum.uz/track/{id}`,
+  artists `https://kyum.uz/artist/{id}`, genres `https://kyum.uz/genre/{slug}`.
+
+## Notes
+
+- No account is required to browse or listen; sessions are anonymous by default.
+- Pricing: free (no paid plans).
+- Contact: via the repository at https://github.com/ahmadjon09/MUSIC-web

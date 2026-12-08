@@ -122,14 +122,23 @@ def _catalogue_health(services: Any) -> dict[str, object]:
 
 
 @router.get("/healthz", response_model=HealthResponse)
-async def healthz(services: ServicesDep) -> HealthResponse:
+async def healthz(services: ServicesDep) -> HealthResponse | Response:
     """Cheap liveness probe: never starts a transcode or a scrape.
 
     It does report the *last observed* source outcome, so an operator can tell
     "the process is fine but the catalogue is refusing our key" (empty lists
     everywhere) from "the process is healthy and serving". The fields are written
     by whatever request touched a source last, so filling them costs nothing.
+
+    While the lifespan is shutting down the answer is 503: the process is alive
+    but draining, and a supervisor must stop sending it traffic.
     """
+    if services.draining:
+        return Response(
+            status_code=503,
+            content='{"status":"draining"}',
+            media_type="application/json",
+        )
     uptime = time.time() - services.started_at
     cache = services.audio.stats()
     catalogue = _catalogue_health(services)
@@ -153,6 +162,8 @@ async def healthz(services: ServicesDep) -> HealthResponse:
 @router.get("/status")
 async def public_status(services: ServicesDep) -> dict[str, Any]:
     """Public health summary without infrastructure details."""
+    if services.draining:
+        return {"status": "draining", "uptime_seconds": 0, "checked_at": time.time()}
     health = await healthz(services)
     return {"status": health.status, "uptime_seconds": health.uptime_seconds,
             "checked_at": time.time()}

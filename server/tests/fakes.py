@@ -74,10 +74,37 @@ def dtrack(track_id: str, artist: str, title: str, *, artist_id: str | None = No
     return base
 
 
+# One MPEG-1 layer III frame header + padding, repeated: enough to look like
+# audio to the cache's early verdict without pulling in an encoder.
+_FAKE_FRAME = b"\xff\xfb\x90\x00" + b"\x00" * 413
+FAKE_MP3 = b"ID3\x03\x00\x00\x00\x00\x00\x00" + _FAKE_FRAME * 60  # ~25 KB
+
+
+class _FakeAudio:
+    """The slice of an httpx response the audio cache reads."""
+
+    status_code = 200
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+        self.headers = {"content-type": "audio/mpeg", "content-length": str(len(body))}
+
+    async def aiter_bytes(self, chunk: int = 65536) -> AsyncIterator[bytes]:
+        for start in range(0, len(self._body), chunk):
+            yield self._body[start : start + chunk]
+            await asyncio.sleep(0)
+
+
 class FakePrimary:
     """Stands in for ``PrimarySource``."""
 
     enabled = True
+    # ``row()`` writes mp3_url on this host, and the catalogue only routes the
+    # download through ``open_audio`` when the stored address is on the
+    # primary's own origin — anything else goes to the network, which does not
+    # exist for a fake. Without this, every primary track in the demo fails to
+    # play (the browser suite caught it as the autoplay timeout).
+    origin = "https://media.example.test"
 
     def __init__(self) -> None:
         self.rows: dict[str, list[Row]] = {}
@@ -111,7 +138,7 @@ class FakePrimary:
     async def open_audio(self, url: str, start: int = 0) -> AsyncIterator[Any]:
         if self.audio_error is not None:
             raise self.audio_error
-        yield object()
+        yield _FakeAudio(FAKE_MP3)
 
     async def probe(self) -> tuple[str, float, str]:
         return ("down", 0.0, "fake") if self.error else ("ok", 1.0, "")

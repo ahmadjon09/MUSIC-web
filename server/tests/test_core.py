@@ -355,6 +355,42 @@ class TestProcessControl:
         finally:
             holder.close()
 
+    def test_claim_port_locally_keeps_moving_off_a_taken_port(self) -> None:
+        from src.core.process_control import claim_port
+
+        holder = socket.socket()
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        holder.bind(("0.0.0.0", 0))
+        holder.listen(1)
+        taken = holder.getsockname()[1]
+        try:
+            assert claim_port(taken, hosted=False) != taken
+        finally:
+            holder.close()
+
+    def test_claim_port_hosted_takes_a_free_port_immediately(self) -> None:
+        from src.core.process_control import claim_port
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            free = probe.getsockname()[1]
+        probe.close()
+        assert claim_port(free, hosted=True, wait=0.2) == free
+
+    def test_claim_port_hosted_exits_when_the_port_never_frees(self) -> None:
+        from src.core.process_control import claim_port
+
+        holder = socket.socket()
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        holder.bind(("0.0.0.0", 0))
+        holder.listen(1)
+        taken = holder.getsockname()[1]
+        try:
+            with pytest.raises(SystemExit):
+                claim_port(taken, hosted=True, wait=0.2)
+        finally:
+            holder.close()
+
     def test_verify_bound_sees_a_real_listener(self) -> None:
         from src.core.process_control import verify_bound
 

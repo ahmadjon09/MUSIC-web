@@ -557,6 +557,28 @@ class TestEnsureAudio:
         await catalog.ensure_audio(audio, track_id)  # type: ignore[arg-type]
         assert audio.hls and audio.hls[0][0] == track_id  # cached under the track's own id
 
+    async def test_the_stored_primary_address_downloads_end_to_end(self, tmp_path: Any) -> None:
+        """The opener must hand the primary's own address to ``open_audio``.
+
+        The browser suite's autoplay test walks this path (search -> resolve ->
+        stream on a primary track). When the opener started routing only the
+        primary's own origin into ``open_audio``, the fake address went to the
+        network instead, failed, and every primary track answered 502 while
+        discovery tracks kept playing — a demo where half the catalogue is
+        silent. The fake now declares that origin, and this pins the chain:
+        stored address -> open_audio -> real bytes in the cache.
+        """
+        from src.core.config import Settings
+        from src.services.audio import AudioCache
+
+        catalog, primary, _discovery, _ = make_catalog()
+        primary.set("a b", [row("A", "B", 1)])
+        items, _c, _t = await catalog.search_tracks("a b", limit=5)
+        audio = AudioCache(Settings(session_secret="direct-test-secret", audio_cache_dir=str(tmp_path / "audio")))
+        entry = await catalog.ensure_audio(audio, items[0]["id"])  # type: ignore[arg-type]
+        assert entry.state == "ready"
+        assert entry.total_bytes > 2048
+
     async def test_no_route_left_is_a_clean_upstream_error(self) -> None:
         catalog, primary, _discovery, _ = make_catalog()
         audio = FakeAudioStore()
