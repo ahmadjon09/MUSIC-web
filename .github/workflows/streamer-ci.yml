@@ -36,12 +36,30 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust/streamer
+      # The sandbox that reviews this repo cannot read Actions logs (the log
+      # host is not reachable from it), so every failure is re-emitted as
+      # annotations: `gh run view` shows them, and so does the check-runs API.
       - name: Formatting
-        run: cargo fmt --check
+        run: |
+          cargo fmt
+          if ! git diff --quiet -- '*.rs'; then
+            git diff -U0 -- '*.rs' | grep -E '^\+[^+]' | head -n 8 | sed 's/^+/::error::rustfmt wants: /'
+            echo "::error::cargo fmt changed files — run 'cargo fmt' in rust/streamer"
+            exit 1
+          fi
       - name: Clippy (warnings are errors)
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          if ! cargo clippy --all-targets --message-format=short -- -D warnings > /tmp/clippy.txt 2>&1; then
+            head -n 8 /tmp/clippy.txt | sed 's/^/::error::clippy: /'
+            exit 1
+          fi
       - name: Tests
-        run: cargo test
+        run: |
+          if ! cargo test > /tmp/test.txt 2>&1; then
+            tail -n 8 /tmp/test.txt | sed 's/^/::error::test: /'
+            exit 1
+          fi
+          tail -n 3 /tmp/test.txt
 
   load:
     name: Load test (origin vs streamer)
