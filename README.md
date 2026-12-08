@@ -113,8 +113,12 @@ code. It is the alternative to Cloudflare's dashboard build, not an addition: se
 [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md).
 
 * The streamer: `.github/workflows/deploy-streamer.yml` force-pushes `rust/streamer/`
-  to a Docker Space (`HF_TOKEN` secret + `HF_STREAMER_SPACE_ID` variable; the Space
-  needs `SESSION_SECRET` and `ORIGIN_BASE` variables). CI for it lives in
+  to a Docker Space on **its own Hugging Face account** — `johny7d/auralis2rustedit`
+  (`https://johny7d-auralis2rustedit.hf.space`), deployed with the dedicated
+  `HF_TOKEN_STREAMER` secret (never the API account's `HF_TOKEN`; optional
+  `HF_STREAMER_SPACE_ID` variable overrides the space). The Space needs
+  `SESSION_SECRET` and `ORIGIN_BASE` variables; the API Space points back with
+  `STREAMER_BASE_URL` / `STREAMER_PUBLIC_URL`. CI for it lives in
   `.github/workflows/streamer-ci.yml` — fmt-free clippy/tests plus an origin-vs-streamer
   load test (`scripts/load_test.py`).
 * Kyum: `.github/workflows/deploy-kyum.yml` builds the static export and runs

@@ -29,12 +29,19 @@ only Python can do (scraping, accounts, recognition, lyrics).
 Every response carries `x-streamer: hit` (served from the local cache) or
 `x-streamer: miss` (proxied to the API while the cache fills).
 
+## Where it runs
+
+Production lives at `https://johny7d-auralis2rustedit.hf.space` — a Hugging
+Face Space (`johny7d/auralis2rustedit`) on **its own HF account**, separate
+from the API Space, so `.github/workflows/deploy-streamer.yml` authenticates
+with the dedicated `HF_TOKEN_STREAMER` secret.
+
 ## Environment
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SESSION_SECRET` | — (required) | shared with the API; stream links are HMAC'd with it |
-| `ORIGIN_BASE` | `http://127.0.0.1:7860` | the catalogue API's `/api/v1/stream` origin |
+| `ORIGIN_BASE` | `http://127.0.0.1:7860` | the catalogue API's `/api/v1/stream` origin (production: `https://ahmadjon09-jdsa8d.hf.space`) |
 | `PORT` | `7860` | port to bind |
 | `STREAMER_CACHE_DIR` | `./stream-cache` | byte cache (`<dir>/<track_id>.mp3`) |
 | `STREAMER_CACHE_BYTES` | `2000000000` | size ceiling; oldest access leaves first |
