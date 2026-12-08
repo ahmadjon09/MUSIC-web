@@ -76,10 +76,9 @@ impl Cache {
             let modified = meta.modified().unwrap_or(now);
             let age = now.duration_since(modified).unwrap_or_default();
             if path.extension().and_then(|e| e.to_str()) == Some("part") {
-                if age > Duration::from_secs(3600) {
-                    if std::fs::remove_file(&path).is_ok() {
-                        freed += meta.len();
-                    }
+                // A fill that died mid-write must not sit on the disk.
+                if age > Duration::from_secs(3600) && std::fs::remove_file(&path).is_ok() {
+                    freed += meta.len();
                 }
                 continue;
             }

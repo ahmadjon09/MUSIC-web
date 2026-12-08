@@ -1,69 +1,170 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Sparkles } from "lucide-react";
+import { api } from "@/lib/api";
+import type { Track } from "@/lib/types";
+import { useLibrary } from "@/stores/library";
+import { Shelf, TileCard } from "@/components/catalog/Shelf";
+import { TrackRow } from "@/components/catalog/TrackRow";
+import { PageSpinner } from "@/components/ui/Spinner";
+import { buildMixes, type Mix } from "@/lib/mixes";
+
+/**
+ * Home: the shelves a returning listener expects, in the order they need them —
+ * what they were playing, what was made for them, then the open catalogue.
+ * Everything is client-fetched so the static shell paints instantly.
+ */
+export default function HomePage() {
+  const history = useLibrary((state) => state.history);
+  const likes = useLibrary((state) => state.likes);
+  const hydrated = useLibrary((state) => state.hydrated);
+
+  const [charts, setCharts] = useState<Track[]>([]);
+  const [picks, setPicks] = useState<Track[]>([]);
+  const [recent, setRecent] = useState<Track[]>([]);
+  const [pool, setPool] = useState<Track[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [chartList, recommendList, recentFeed] = await Promise.all([
+          api.charts(50).catch(() => ({ items: [] as Track[] })),
+          api.recommendations({ limit: 30 }).catch(() => ({ items: [] as Track[] })),
+          api.feed().catch(() => ({ items: [] as Track[] })),
+        ]);
+        if (cancelled) return;
+        const chartTracks = chartList.items;
+        const recommendTracks = recommendList.items;
+        const recentTracks = recentFeed.items;
+        setCharts(chartTracks);
+        setPicks(recommendTracks);
+        setRecent(recentTracks);
+        // The mix builder needs a pool that contains what the history refers to.
+        const knownIds = [...new Set([...history.map((h) => h.id), ...Object.keys(likes)])].slice(0, 40);
+        const known = knownIds.length
+          ? (await api.lookup(knownIds).catch(() => ({ items: [] as Track[] }))).items
+          : [];
+        const merged = [...chartTracks, ...recommendTracks, ...recentTracks, ...known];
+        const seen = new Set<string>();
+        setPool(merged.filter((track) => !seen.has(track.id) && seen.add(track.id)));
+      } catch {
+        if (!cancelled) setError("Ma'lumotlarni yuklab bo'lmadi. Keyinroq urinib ko'ring.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // history/likes changes should recompute mixes without refetching charts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated]);
+
+  const mixes: Mix[] = useMemo(() => buildMixes(pool, history, likes), [pool, history, likes]);
+
+  const heroTrack = charts[0] ?? picks[0];
+
+  if (loading && charts.length === 0) return <PageSpinner />;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="pb-10">
+      {/* Hero: one bold statement, one play action. */}
+      <section className="relative overflow-hidden px-4 pt-6 sm:px-6">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -right-24 -top-24 size-80 rounded-full opacity-30 blur-3xl"
+          style={{ background: "radial-gradient(circle, var(--accent), transparent 70%)" }}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -left-16 top-24 size-64 rounded-full opacity-20 blur-3xl"
+          style={{ background: "radial-gradient(circle, var(--accent-2), transparent 70%)" }}
+        />
+        <div className="page-enter relative">
+          <p className="mb-1 flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-accent">
+            <Sparkles size={13} /> Bugun sen uchun
           </p>
+          <h1 className="max-w-2xl text-3xl font-black leading-tight tracking-tight sm:text-4xl">
+            {heroTrack ? heroTrack.title : "Musiqa shu yerda boshlanadi"}
+          </h1>
+          <p className="mt-1.5 max-w-xl text-sm text-ink-2">
+            {heroTrack
+              ? `${heroTrack.artist} va yana minglab treklar — pleylistlar, mikslar va reytinglar bilan.`
+              : "Qidiruv, pleylistlar va avtomatik mikslar — hammasi bir joyda."}
+          </p>
+          {heroTrack && (
+            <Link
+              href={`/track/${heroTrack.id}`}
+              className="mt-4 inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-accent/30 transition hover:brightness-110 active:scale-[0.98]"
+            >
+            Boshlash →
+            </Link>
+          )}
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+      </section>
+
+      {error && (
+        <p className="mx-4 mt-6 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-ink-2 sm:mx-6" role="alert">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-8 flex flex-col gap-8">
+        {recent.length > 0 && <Shelf title="Davom ettiring" subtitle="O'ynatganlaring" tracks={recent} href="/library" />}
+
+        {mixes.length > 0 && (
+          <section aria-label="Avtomatik mikslar" className="page-enter">
+            <div className="mb-3 px-4 sm:px-6">
+              <h2 className="text-lg font-black tracking-tight sm:text-xl">Siz uchun</h2>
+              <p className="text-xs text-ink-3">Tinglash tarixing asosida avtomatik yangilanadi</p>
+            </div>
+            <div className="flex gap-3 overflow-x-auto px-4 pb-1 sm:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {mixes.map((mix, i) => (
+                <TileCard
+                  key={mix.id}
+                  href={`/playlist/mix:${mix.id}`}
+                  title={mix.title}
+                  subtitle={mix.description}
+                  gradient={i + 1}
+                  onPlay={() => {
+                    void import("@/stores/player").then(({ usePlayer }) => usePlayer.getState().playAll(mix.tracks, 0));
+                  }}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {picks.length > 0 && <Shelf title="Tavsiyalar" subtitle="Tishingga mos keladiganlar" tracks={picks} />}
+
+        {charts.length > 0 && (
+          <section aria-label="Reytinglar" className="page-enter">
+            <div className="mb-2 flex items-end justify-between px-4 sm:px-6">
+              <div>
+                <h2 className="text-lg font-black tracking-tight sm:text-xl">Hozir trendy</h2>
+                <p className="text-xs text-ink-3">Eng ko'p eshitilayotganlar</p>
+              </div>
+              <Link href="/charts" className="text-xs font-semibold text-ink-3 hover:text-ink">
+                Barchasi →
+              </Link>
+            </div>
+            <div className="px-2 sm:px-4">
+              {charts.slice(0, 8).map((track, index) => (
+                <TrackRow key={track.id} track={track} context={charts} index={index} rank={index + 1} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {!loading && charts.length === 0 && !error && (
+          <p className="px-4 text-sm text-ink-3 sm:px-6">Katalog hozircha bo&apos;sh — serverni tekshiring.</p>
+        )}
+      </div>
     </div>
   );
 }
