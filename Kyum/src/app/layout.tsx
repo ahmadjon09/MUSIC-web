@@ -34,7 +34,7 @@ export const viewport: Viewport = {
 /** Runs before first paint: the stored theme wins, no flash of the wrong side. */
 const themeInit = `(function(){try{var t=localStorage.getItem("kyum.theme.v1");var d=t?t==="dark":true;document.documentElement.classList.toggle("dark",d);}catch(e){document.documentElement.classList.add("dark");}})();`;
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="uz" className="dark h-full antialiased" suppressHydrationWarning>
       <head>

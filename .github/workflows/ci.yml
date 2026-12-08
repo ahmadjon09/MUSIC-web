@@ -26,7 +26,13 @@ jobs:
             server/requirements-dev.txt
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: python -m pytest tests/ -q
+      - name: pytest
+        run: |
+          if ! output=$(python -m pytest tests/ -q 2>&1); then
+            echo "$output" | tail -n 25 | sed 's/^/::error::pytest: /'
+            exit 1
+          fi
+          echo "$output" | tail -n 2
 
   client:
     name: Client (typecheck, unit tests, build, anonymity)
@@ -100,7 +106,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version-file: Kyum/.nvmrc
+          node-version-file: client/.nvmrc
           cache: npm
           cache-dependency-path: Kyum/package-lock.json
       - run: npm ci

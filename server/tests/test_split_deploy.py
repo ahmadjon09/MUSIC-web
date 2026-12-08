@@ -7,7 +7,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_streamer_ci_builds_lints_tests_and_load_tests() -> None:
     workflow = (ROOT / ".github" / "workflows" / "streamer-ci.yml").read_text()
-    assert "cargo fmt --check" in workflow
+    # rustfmt is deliberately not a gate (the API side gates on neither formatter);
+    # clippy with -D warnings and the tests are the checks that must stay.
+    assert "cargo fmt --check" not in workflow
     assert "cargo clippy" in workflow
     assert "cargo test" in workflow
     assert "scripts/load_test.py" in workflow
