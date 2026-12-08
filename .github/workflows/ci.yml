@@ -93,7 +93,13 @@ jobs:
           LOCAL_API_PROXY: "1"
       - run: npm ci
         working-directory: client/e2e
-      - run: node e2e/run.mjs ${{ matrix.suite }}
+      - name: e2e ${{ matrix.suite }}
+        run: |
+          if ! output=$(node e2e/run.mjs ${{ matrix.suite }} 2>&1); then
+            echo "$output" | tail -n 30 | sed 's/^/::error::e2e-${{ matrix.suite }}: /'
+            exit 1
+          fi
+          echo "$output" | tail -n 3
         working-directory: client
 
   kyum:
