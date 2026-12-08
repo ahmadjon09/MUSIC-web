@@ -16,7 +16,7 @@ pub struct AppState {
     pub client: reqwest::Client,
     pub cache: Cache,
     /// Track ids with a fill in flight.
-    pub fills: Mutex<HashSet<String>>,
+    pub fills: Arc<Mutex<HashSet<String>>>,
     /// Upper bound on concurrent fills towards the origin.
     pub fill_slots: Arc<Semaphore>,
 }
@@ -36,7 +36,7 @@ impl AppState {
             .map_err(|err| format!("http client: {err}"))?;
         Ok(Arc::new(Self {
             fill_slots: Arc::new(Semaphore::new(cfg.fill_concurrency)),
-            fills: Mutex::new(HashSet::new()),
+            fills: Arc::new(Mutex::new(HashSet::new())),
             cfg,
             client,
             cache,
