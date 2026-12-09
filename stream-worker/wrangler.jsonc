@@ -1,0 +1,18 @@
+// This is a dedicated Worker route: only audio URLs execute it. The Pages app,
+// API and every non-stream request continue to use their existing origins.
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
+  "name": "auralis-audio-stream",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-09",
+  "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "dns.vebox.uz/stream/*",
+      "zone_name": "vebox.uz"
+    }
+  ],
+  "vars": {
+    "STREAMER_ORIGIN": "https://johny7d-auralis2rustedit.hf.space"
+  }
+}
