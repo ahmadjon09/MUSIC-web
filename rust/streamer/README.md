@@ -8,6 +8,13 @@ app_port: 7860
 pinned: false
 ---
 
+> **Reference implementation.** The Space that actually serves audio is
+> [`../streamer/`](../streamer/) — a Python port on the Gradio SDK (the free
+> tier allows no new Docker Spaces). This directory keeps the original
+> Rust/Docker implementation of the same contract: identical HMAC scheme,
+> Range semantics, cache and routes.
+
+
 # Streamer
 
 The audio half of the API, split out: one Rust process that verifies signed
@@ -64,5 +71,5 @@ cd rust/streamer
 SESSION_SECRET=dev-secret ORIGIN_BASE=http://127.0.0.1:7861 cargo run --release
 ```
 
-`cargo test` covers link verification, range parsing and id validation.
-`.github/workflows/streamer-ci.yml` builds, lints, tests and load-tests it.
+`cargo test` covers link verification, range parsing and id validation;
+`scripts/load_test.py` benchmarks it against the origin locally.

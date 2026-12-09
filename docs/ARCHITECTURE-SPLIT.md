@@ -12,7 +12,7 @@ browser ──► Cloudflare Pages (client, static)
    │               ├── lyrics / artwork / admin / SEO / status
    │               └── resolve → signed stream ticket
    │
-   └─ audio ──► streamer (Rust, one HF Space)
+   └─ audio ──► streamer (Python/Gradio, one HF Space)
                    ├── verifies the ticket's HMAC locally
                    ├── serves Range from its byte cache        ← steady state
                    └── cache miss → proxies the API, fills in background
@@ -31,6 +31,12 @@ The split follows what the code already separates, not an arbitrary cut:
 Rule of thumb the code follows: **if a request needs the database or a
 Python-only library, it stays; if it only needs bytes and a signature, it moves.**
 
+> **2026-12 note:** the deployed Space runs this design as a Python port
+> (`streamer/`, Gradio SDK), because Hugging Face's free tier allows no new
+> Docker Spaces. `rust/streamer/` is the original Rust/Docker implementation
+> of the same contract, kept as a reference; both verify the API's signatures
+> byte-for-byte.
+
 ## How the two talk
 
 * The browser never talks to both for one asset: `resolve` returns a
@@ -42,7 +48,8 @@ Python-only library, it stays; if it only needs bytes and a signature, it moves.
   needs no round trip to decide anything.
 * Signatures are the API's existing scheme
   (`base64url(HMAC-SHA256(secret, "stream:{id}:{sid}:{exp}"))`), implemented
-  byte-for-byte in Rust, so either side can verify what the other signed.
+  byte-for-byte on both sides (the Python Space and the Rust reference), so
+  either side can verify what the other signed.
 
 ## Failure matrix
 
@@ -53,23 +60,24 @@ Python-only library, it stays; if it only needs bytes and a signature, it moves.
 | streamer's origin fetch fails mid-fill | the proxied response the listener already has is unaffected; the fill retries on the next miss |
 | session ended | links die with their `exp` (≤ 10 min); the API additionally rejects ended sessions on its own `/stream` |
 
-Both processes are single, supervised, no-worker processes: uvicorn (one
-process, graceful-shutdown budget) and one tokio runtime (no children at all).
+Both processes are single, supervised, no-worker uvicorn servers (one process
+each, graceful-shutdown budget). The Rust reference in `rust/streamer/` runs
+the same contract on one tokio runtime with no children at all.
 
 ## Deploy
 
 * API Space: unchanged — `.github/workflows/deploy-huggingface.yml` mirrors
   `server/`.
 * Streamer Space: `.github/workflows/deploy-streamer.yml` mirrors
-  `rust/streamer/` (Docker Space, `app_port` 7860) into **a different Hugging
+  `streamer/` (Gradio SDK Space, Python) into **a different Hugging
   Face account than the API Space**: space `johny7d/auralis2rustedit`
   (`https://johny7d-auralis2rustedit.hf.space`), deployed with its own
   `HF_TOKEN_STREAMER` secret — the API's `HF_TOKEN` cannot write there, by
   design. Optional `HF_STREAMER_SPACE_ID` overrides the default space. The
   Space needs variables `SESSION_SECRET` (same value as the API) and
   `ORIGIN_BASE` (the API's address).
-* CI: `.github/workflows/streamer-ci.yml` builds, lints, tests, and runs the
-  load test (`scripts/load_test.py`) against both the origin and the streamer.
+* Tests: `server/tests/test_split_deploy.py` pins the deploy wiring;
+  `scripts/load_test.py` benchmarks origin vs streamer locally.
 
 ## Configuration
 
@@ -89,5 +97,5 @@ python3 scripts/load_test.py --base http://127.0.0.1:7861 \
 ```
 
 Every worker opens its own session and resolves its own ticket, so the numbers
-are per-listener, not per-shared-link. CI runs both variants on every change to
-`rust/`.
+are per-listener, not per-shared-link. Run both variants locally before and
+after a change to the streamer.

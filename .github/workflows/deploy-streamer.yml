@@ -1,8 +1,8 @@
 name: Deploy streamer to Hugging Face Space
 
-# Same force-sync idea as deploy-huggingface.yml, for the Rust streamer:
-# every commit on main replaces the streamer Space repo with rust/streamer/.
-# The Space runs the shipped Dockerfile; build status lives on the Space page.
+# Same force-sync idea as deploy-huggingface.yml, for the streamer:
+# every commit on main replaces the streamer Space repo with streamer/ (Gradio SDK).
+# The Space runs the Gradio SDK (app_file: app.py); build status lives on the Space page.
 #
 # The streamer Space lives on a *different Hugging Face account* than the API
 # Space, so it gets its own token — it can never reuse the API's HF_TOKEN.
@@ -22,7 +22,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "rust/**"
+      - "streamer/**"
       - ".github/workflows/deploy-streamer.yml"
   workflow_dispatch:
     inputs:
@@ -43,12 +43,12 @@ env:
 
 jobs:
   deploy:
-    name: Force-push rust/streamer/ → HF Space
+    name: Force-push streamer/ → HF Space
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Force-sync rust/streamer/ to the Space
+      - name: Force-sync streamer/ to the Space
         env:
           # The streamer's own account — deliberately NOT secrets.HF_TOKEN.
           HF_TOKEN: ${{ secrets.HF_TOKEN_STREAMER }}
@@ -61,10 +61,10 @@ jobs:
           git -C space config user.name "github-actions[bot]"
           git -C space config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Full replace: the Space is a mirror of rust/streamer/, nothing else.
+          # Full replace: the Space is a mirror of streamer/, nothing else.
           rsync -a --delete \
             --exclude '.git/' --exclude 'target/' --exclude 'stream-cache/' \
-            rust/streamer/ space/
+            streamer/ space/
 
           cd space
           git add -A

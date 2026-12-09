@@ -88,9 +88,8 @@ Workers:
 
 `wrangler.toml` pins the Pages project (`name = "kyum"`,
 `pages_build_output_dir = "out"`) — the file is the source of truth for the
-v2 build system; there are no Worker bindings. `.github/workflows/deploy-kyum.yml`
-builds (which also bakes the OG cards) and runs `wrangler pages deploy
-out --project-name=kyum`, then smoke-checks `/`, `/search`, `/track/123`
-(SPA fallback) and `/sitemap.xml`. Needs `CLOUDFLARE_API_TOKEN`,
-`CLOUDFLARE_ACCOUNT_ID`, and the optional `KYUM_SITE_URL` / `KYUM_API_URL`
-variables. A daily schedule refreshes the sitemap.
+v2 build system; there are no Worker bindings. Deploy from Cloudflare's
+dashboard build: root directory `Kyum`, build `npm ci && npm run build`
+(the `prebuild` step bakes the OG cards), output `out`, no deploy command.
+Set `NODE_VERSION=24`, `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_SITE_URL` as
+environment variables. Rebuild daily (cron) so the sitemap picks up new tracks.
