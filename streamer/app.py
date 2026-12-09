@@ -42,6 +42,58 @@ VERSION = "0.2.0"
 log = logging.getLogger("streamer.app")
 
 
+# ZeroGPU: `spaces` must be imported before gradio — its __init__ refuses to
+# load into a half-initialised gradio, and importing it installs the launch
+# patch + torch patching the Spaces runtime expects. The package only exists
+# inside the Spaces builder/runtime, hence the guard: everywhere else the
+# decorator degrades to identity. (`gradio` is imported later, inside
+# _mount_status_page(), so this import always precedes it.)
+try:
+    import spaces
+
+    _gpu = spaces.GPU(duration=10)
+except Exception:  # noqa: BLE001 - local/test environments have no spaces pkg
+    def _gpu(fn):  # type: ignore[no-redef]
+        return fn
+
+
+@_gpu
+def gpu_probe() -> str:
+    """The @spaces.GPU function ZeroGPU's startup check looks for.
+
+    Decorating registers it in ``spaces.zero.decorator.decorated_cache`` at
+    import time — the cache the startup report below is built from. The
+    streamer itself is CPU-only; the probe only reports readiness.
+    """
+    return "GPU: ZeroGPU ready"
+
+
+def report_zero_gpu_startup() -> bool:
+    """Send the ZeroGPU startup report if running on ZeroGPU hardware.
+
+    This app never calls ``Blocks.launch()`` — Gradio is mounted on FastAPI and
+    served by uvicorn — so the report the patched launch would normally send is
+    never sent, and ZeroGPU stops the Space with
+    "No @spaces.GPU function detected during startup". Send it explicitly,
+    once, right before uvicorn starts. Never raises; a strict no-op off
+    ZeroGPU (``SPACES_ZERO_GPU`` unset or the ``spaces`` package absent).
+    """
+    if os.environ.get("SPACES_ZERO_GPU", "").strip().lower() not in {"1", "t", "true"}:
+        return False
+    try:
+        from spaces import zero
+
+        startup = getattr(zero, "startup", None)
+        if startup is None:
+            raise AttributeError("spaces.zero.startup is unavailable")
+        startup()
+    except Exception as exc:  # noqa: BLE001 - a failed report must not kill the process
+        log.error("ZeroGPU startup report failed: %s", exc)
+        return False
+    log.info("ZeroGPU startup report sent")
+    return True
+
+
 def _log_level(raw: str) -> str:
     """A level name from the environment — case-insensitive, invalid → INFO.
 
@@ -713,8 +765,13 @@ app = build_app()
 if __name__ == "__main__":
     import uvicorn
 
+    # ZeroGPU: Blocks.launch() never runs in this process (uvicorn serves the
+    # mounted app), so the spaces startup report must be sent explicitly or
+    # ZeroGPU stops the Space. No-op off ZeroGPU.
+    report_zero_gpu_startup()
     uvicorn.run(
-        "app:app",
+        # The object itself: no second import of this module, one mount.
+        app,
         host="0.0.0.0",
         port=int(os.environ.get("PORT", "7860")),
         log_level="info",
