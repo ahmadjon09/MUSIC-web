@@ -11,7 +11,7 @@ the Back button, lock-screen controls, light and dark themes, and locally saved 
 
 | Folder | What it is | Runs on |
 | --- | --- | --- |
-| `client/` | Next.js 16 static export with a React music player | Cloudflare Pages, no Workers |
+| `client/` | Next.js 16 static export with a React music player | Cloudflare static assets; a separate Worker is routed only to `/stream/*` |
 | `server/` | FastAPI: catalogue, playback, accounts, artwork, status | one Hugging Face Space |
 
 ```

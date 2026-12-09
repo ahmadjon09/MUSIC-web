@@ -5,7 +5,7 @@ the connector below is optional and requires an environment that permits its egr
 
 O‘zbekcha bosqichma-bosqich qo‘llanma: [TUNNEL-UZ.md](TUNNEL-UZ.md).
 
-1. **Frontend (`https://auralis.vebox.uz`)** — pure **Next.js 16 static export** (`output: 'export'` -> `client/dist/client`) deployed to **Cloudflare Pages** with zero `functions/` and zero Workers.
+1. **Frontend (`https://auralis.vebox.uz`)** — **Next.js 16 static export** (`output: 'export'` -> `client/dist/client`) deployed as static assets. A separate, audio-only Cloudflare Worker route handles `/stream/*`; every other path bypasses that Worker.
 2. **Backend API & Audio Streams (`https://ahmadjon09-jdsa8d.hf.space`)** — called directly by the browser by default. Serving it from a custom domain (`https://base.vebox.uz`) through **Cloudflare DNS Proxy (Orange Cloud)** and an outbound **Cloudflare Tunnel (`cloudflared`)** is optional and covered below.
 
 ---
@@ -131,9 +131,11 @@ actually is, a static-assets-only Worker, in the root `wrangler.jsonc`:
 }
 ```
 
-There is no `main` script, no `functions/`, no OpenNext and no request-time proxy.
-`not_found_handling: single-page-application` is the Workers equivalent of the Pages
-fallback: `/track/:id`, `/artist/:id` and `/playlist/:id` answer `200` with `index.html`.
+The client assets project has no `main` script, no `functions/` and no request-time
+proxy. The separate Worker in `stream-worker/` is routed only to `/stream/*`; it does
+not intercept pages, search or API requests. `not_found_handling: single-page-application`
+provides the app fallback: `/track/:id`, `/artist/:id` and `/playlist/:id` answer `200`
+with `index.html`.
 `build.command` runs inside `wrangler deploy`, so the dashboard's build command can stay
 empty and a fresh checkout still produces `client/dist/client`.
 

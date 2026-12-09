@@ -34,8 +34,10 @@ run blind on files that contain tool names.
 
 ## Invariants worth not breaking
 
-1. **Zero Workers.** Build the Next.js static export to `client/dist/client` and deploy
-   it to Cloudflare Pages. The API domain connects through Cloudflare Tunnel.
+1. **Static client, stream-only Worker.** Build the Next.js export to `client/dist/client`
+   and serve it as static assets. The only custom Worker is `stream-worker/`, routed to
+   `https://dns.vebox.uz/stream/*`; search, metadata, accounts and every other API call
+   continue directly to the API. The API domain connects through Cloudflare Tunnel.
 2. **Nothing session- or account-bound may be cached.** The API middleware marks private
    endpoints and authenticated requests `no-store` for the CDN. Edge cache rules must
    respect these headers and bypass streams, sessions, accounts and mutations.

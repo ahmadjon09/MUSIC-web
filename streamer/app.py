@@ -153,7 +153,9 @@ class Config:
             ).rstrip("/"),
             cache_dir=Path(_env_str("STREAMER_CACHE_DIR", "./stream-cache")),
             cache_max_bytes=_env_int("STREAMER_CACHE_BYTES", 2_000_000_000),
-            cache_ttl_seconds=_env_int("STREAMER_CACHE_TTL_SECONDS", 7 * 86400),
+            # Keep completed tracks for at least a week; capacity trimming may
+            # evict cold entries earlier when the disk ceiling is reached.
+            cache_ttl_seconds=max(7 * 86400, _env_int("STREAMER_CACHE_TTL_SECONDS", 7 * 86400)),
             max_fill_bytes=_env_int("STREAMER_MAX_FILL_BYTES", 90 * 1024 * 1024),
             fill_concurrency=max(1, _env_int("STREAMER_FILL_CONCURRENCY", 4)),
             connect_timeout_ms=max(1_000, _env_int("STREAMER_CONNECT_TIMEOUT_MS", 5_000)),

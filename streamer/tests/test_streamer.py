@@ -186,6 +186,12 @@ def test_only_issued_id_shapes_reach_the_filesystem(tmp_path: Path) -> None:
     assert cache.path_for("dot.mp3") is None
 
 
+def test_config_enforces_seven_day_cache_ttl_even_if_env_is_lower(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setenv("STREAMER_CACHE_TTL_SECONDS", "3600")
+    monkeypatch.setenv("STREAMER_CACHE_DIR", str(tmp_path / "week-cache"))
+    assert Config.from_env().cache_ttl_seconds == 7 * 86400
+
+
 def test_cache_stats_count_finished_files_only(tmp_path: Path) -> None:
     cache = Cache(tmp_path / "cache", 1000, 60)
     (cache.dir / "a.mp3").write_bytes(b"12345")

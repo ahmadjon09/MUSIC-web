@@ -51,6 +51,9 @@ def test_api_defaults_to_the_configured_second_space() -> None:
     """Production resolves target the stream Space unless an operator overrides it."""
     config = (ROOT / "server" / "src" / "core" / "config.py").read_text()
     assert 'env_str("STREAMER_BASE_URL", "") or "https://johny7d-auralis2rustedit.hf.space"' in config
+    assert 'env_str("STREAMER_PUBLIC_URL", "") or "https://dns.vebox.uz"' in config
+    worker = (ROOT / "stream-worker" / "wrangler.jsonc").read_text()
+    assert '"pattern": "dns.vebox.uz/stream/*"' in worker
     # Kyum's origins are on the default allow-list even if the variable is forgotten.
     assert '"https://kyum.vebox.uz"' in config
     assert '"https://kyum.uz"' in config

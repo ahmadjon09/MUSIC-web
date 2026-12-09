@@ -244,9 +244,7 @@ def get_settings() -> Settings:
             env_str("STREAMER_BASE_URL", "") or "https://johny7d-auralis2rustedit.hf.space"
         ).rstrip("/"),
         streamer_public_url=(
-            env_str("STREAMER_PUBLIC_URL", "")
-            or env_str("STREAMER_BASE_URL", "")
-            or "https://johny7d-auralis2rustedit.hf.space"
+            env_str("STREAMER_PUBLIC_URL", "") or "https://dns.vebox.uz"
         ).rstrip("/"),
         streamer_timeout_seconds=env_float("STREAMER_TIMEOUT_SECONDS", 0.35),
         streamer_recheck_seconds=env_float("STREAMER_RECHECK_SECONDS", 30.0),
