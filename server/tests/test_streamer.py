@@ -1,4 +1,4 @@
-"""Choosing between the Rust streamer and this process for audio bytes.
+"""Choosing between the streamer and this process for audio bytes.
 
 The chooser must remember a healthy answer, retry a sick one quickly, and never
 let a configured-but-dead streamer stop a ticket from being issued.

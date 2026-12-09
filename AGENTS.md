@@ -11,7 +11,7 @@
 * `wrangler.jsonc` (repo root) — the `auralis-client` project: static assets only,
   `assets.directory` = `client/dist/client` with `not_found_handling` =
   `single-page-application`, and a `build.command` that builds the export. It has no
-  `main`. `python3 scripts/check_wrangler_config.py` pins that (CI runs it).
+  `main`. `python3 scripts/check_wrangler_config.py` pins that.
 * `client/e2e/` — the real-browser suites, in their own package so a deploy never
   downloads a browser: `cd client/e2e && npm ci && cd .. && LOCAL_API_PROXY=1 npm run build && node e2e/run.mjs [suite]`.
 * `server/` — FastAPI for a Hugging Face Space. `python -m pytest tests/ -q`.
@@ -60,7 +60,8 @@ run blind on files that contain tool names.
    API responses or logs. The two libraries the server cannot work without are named only
    in `server/requirements*.txt` and `server/src/core/libraries.py`. Tests build any
    forbidden name at runtime from `scripts/forbidden_terms.json` (base64, so the file is not
-   a mention itself); never type one into a test. `scripts/check_anonymity.py` runs in CI.
+   a mention itself); never type one into a test. `scripts/check_anonymity.py` scans the
+   repository and the shipped bundle for one.
 7. **Use the native Pages SPA fallback.** Do not ship top-level `404.html` or a wildcard
    `_redirects` rewrite. `scripts/postbuild-export.mjs` prepares the exported assets and
    per-page CSP hashes; keep each `_headers` line within 2,000 characters.

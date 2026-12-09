@@ -89,7 +89,7 @@ class Settings:
     enforce_origin: bool = True
     trust_proxy: bool = True
 
-    # Optional Rust streamer in front of the audio bytes (rust/streamer). When
+    # Optional streamer in front of the audio bytes (streamer/). When
     # set and healthy, ``resolve`` issues stream URLs on it; every failure falls
     # back to this process, which keeps serving /stream either way.
     streamer_base_url: str = ""

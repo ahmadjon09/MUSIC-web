@@ -72,8 +72,8 @@ node e2e/run.mjs                 # every suite
 node e2e/run.mjs back-button     # one
 ```
 
-CI runs all of the above on every pull request, one job per browser suite
-(`.github/workflows/ci.yml`). More in [docs/CLIENT.md](docs/CLIENT.md#testing).
+There is no CI — these are the checks to run before a push. More in
+[docs/CLIENT.md](docs/CLIENT.md#testing).
 
 ## Services
 
@@ -85,7 +85,7 @@ browser ──► Cloudflare Pages          client/ (Auralis) · Kyum/ (new clie
    ├─ JSON ──► catalogue API Space    server/  (FastAPI: search, accounts,
    │             │                    recognition, lyrics, artwork, SEO, resolve)
    │             │  signed stream URL
-   ├─ audio ─► streamer Space         rust/streamer (Rust: HMAC check, Range,
+   ├─ audio ─► streamer Space         streamer/ (Gradio SDK: HMAC check, Range,
    │                                     byte cache, background fill, proxy)
    │             │  cache miss only
    │             └──────────────► catalogue API
@@ -97,7 +97,7 @@ browser ──► Cloudflare Pages          client/ (Auralis) · Kyum/ (new clie
   check has just passed, and falls back to the API itself otherwise — a dead
   streamer never stops playback.
 * Both services share `SESSION_SECRET`; signatures are the API's existing
-  HMAC scheme, verified in Rust byte-for-byte.
+  HMAC scheme, verified the same way on both sides.
 
 ## Deploy
 
@@ -107,24 +107,18 @@ browser ──► Cloudflare Pages          client/ (Auralis) · Kyum/ (new clie
 `.github/workflows/deploy-huggingface.yml` syncs `server/` to the Space on every push
 to `main`. The Space mirrors `server/`; it is not a second copy of the truth.
 
-`.github/workflows/deploy-cloudflare.yml` deploys the app from GitHub Actions once the two
-Cloudflare secrets are set, so a deploy's log and its live check are visible next to the
-code. It is the alternative to Cloudflare's dashboard build, not an addition: see
-[docs/DEPLOY-CF.md](docs/DEPLOY-CF.md).
-
-* The streamer: `.github/workflows/deploy-streamer.yml` force-pushes `rust/streamer/`
-  to a Docker Space on **its own Hugging Face account** — `johny7d/auralis2rustedit`
+* The streamer: `.github/workflows/deploy-streamer.yml` force-pushes `streamer/`
+  to a Gradio SDK Space on **its own Hugging Face account** — `johny7d/auralis2rustedit`
   (`https://johny7d-auralis2rustedit.hf.space`), deployed with the dedicated
   `HF_TOKEN_STREAMER` secret (never the API account's `HF_TOKEN`; optional
-  `HF_STREAMER_SPACE_ID` variable overrides the space). The Space needs
-  `SESSION_SECRET` and `ORIGIN_BASE` variables; the API Space points back with
-  `STREAMER_BASE_URL` / `STREAMER_PUBLIC_URL`. CI for it lives in
-  `.github/workflows/streamer-ci.yml` — fmt-free clippy/tests plus an origin-vs-streamer
-  load test (`scripts/load_test.py`).
-* Kyum: `.github/workflows/deploy-kyum.yml` builds the static export and runs
-  `wrangler pages deploy out` with a daily schedule (the sitemap picks up new tracks).
-  Same two Cloudflare secrets, optional `KYUM_SITE_URL` / `KYUM_API_URL` variables.
-  See [Kyum/README.md](Kyum/README.md).
+  `HF_STREAMER_SPACE_ID` variable overrides the space). The Space needs a
+  `SESSION_SECRET` variable with the API's value; the API Space points back with
+  `STREAMER_BASE_URL` / `STREAMER_PUBLIC_URL`.
+
+Those two are the only workflows in `.github/workflows/`. The client and Kyum build
+with `npm run build` and publish through Cloudflare's own dashboard (or
+`npx wrangler pages deploy`) — see [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md) and
+[Kyum/README.md](Kyum/README.md).
 
 ## Layout
 
@@ -142,7 +136,7 @@ client/src/next         Next.js metadata helpers and browser entry
 client/e2e              real-browser tests
 server/src/api          FastAPI routers
 server/src/services     catalogue merge, recommendations, accounts, artwork, audio, status, lyrics, recognition
-rust/streamer           the Rust audio streamer: axum routes, HMAC verify, byte cache
+streamer/               the audio streamer (Gradio SDK): HMAC verify, Range, byte cache, background fill
 Kyum/                   the new client: static Next.js export, app router for entity routes
 docs/                   architecture, API, decisions, design, deploy guides
 scripts/                anonymity check and its shared word list, load test, Cloudflare clean-up
@@ -158,7 +152,7 @@ and when not to.
 
 The services behind the catalogue, artwork, lyrics and recognition are never named in
 the product: not in the UI, the page source, the API responses or headers, the logs, or
-these docs. `scripts/check_anonymity.py` enforces it in CI. The one place that may name
+these docs. `scripts/check_anonymity.py` enforces it. The one place that may name
 the two libraries the server depends on is `server/src/core/libraries.py`.
 
 ## Legal

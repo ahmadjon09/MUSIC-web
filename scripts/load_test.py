@@ -15,8 +15,8 @@ is how the same test targets the streamer while the API stays on the origin:
     python3 scripts/load_test.py --base http://127.0.0.1:7861 \
         --stream-base http://127.0.0.1:7870
 
-Standard library only, so it runs anywhere the server runs: locally, in CI,
-against this process or against the streamer.
+Standard library only, so it runs anywhere the server runs: locally, against this
+process or against the streamer.
 """
 
 from __future__ import annotations

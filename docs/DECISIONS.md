@@ -37,7 +37,7 @@ its title, and the demo has two different songs called "Blue Hour"; and a wait t
 text containing "offline" was satisfied by the "Ready to use offline" toast before the error
 screen existed. The runner starts a fresh demo API every time, and the demo plays both sources.
 
-**Two ways to deploy, and what the Cloudflare check can and cannot tell you.** GitHub shows
+**What the Cloudflare check can and cannot tell you.** GitHub shows
 Cloudflare's build as a check run. Its duration is 0 s whether it passed or not, and a red one
 on a pull request means nothing: six pull requests (#14 to #19) each had a tip commit that
 failed and a merge commit with the identical tree that passed. Only the build on `main` counts:
@@ -46,10 +46,8 @@ restored that code) and for the merge of #20. So `npm run build` now
 writes everything either documented deploy command reads (`dist/client` and `dist/server`),
 and `build:cf` is an alias that cannot drift, because the dashboard's settings cannot be read
 from here and a build that wrote only half would turn every production build red at its last
-step. `deploy-cloudflare.yml` is the other path: the same checks as CI, the deploy, and a
-request for the live shell, a deep link, the service worker and the manifest, all in a log
-anyone can read. It needs two secrets and does nothing, visibly, without them. Running both
-would only race.
+step. The GitHub Actions deploy that used to be the other path has been removed; the
+dashboard's Git integration is the only one, so there is nothing left to race.
 
 **One single-page app, not server-rendered pages.** The product is a player: the
 valuable state (what is playing, the queue, an open sheet, a scroll position) must

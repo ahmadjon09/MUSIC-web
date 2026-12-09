@@ -69,8 +69,8 @@ Workers:
   for AI crawlers; `robots.txt` explicitly allows GPTBot, PerplexityBot,
   ClaudeBot, Google-Extended, Applebot-Extended, Amazonbot and cohere-ai.
 * **Sitemap** — `src/app/sitemap.ts` merges the API's catalogue index
-  (`/api/v1/seo/sitemap`) with fixed pages at build time; the deploy workflow
-  rebuilds daily so new tracks appear within a day.
+  (`/api/v1/seo/sitemap`) with fixed pages at build time, so every rebuild
+  picks up the tracks that appeared since the last one.
 * **`src/app/manifest.ts`** makes the site installable (icons, theme).
 
 ## Scripts
@@ -88,9 +88,10 @@ Workers:
 
 `wrangler.toml` pins the Pages project (`name = "kyum"`,
 `pages_build_output_dir = "out"`) — the file is the source of truth for the
-v2 build system; there are no Worker bindings. `.github/workflows/deploy-kyum.yml`
-builds (which also bakes the OG cards) and runs `wrangler pages deploy
-out --project-name=kyum`, then smoke-checks `/`, `/search`, `/track/123`
-(SPA fallback) and `/sitemap.xml`. Needs `CLOUDFLARE_API_TOKEN`,
-`CLOUDFLARE_ACCOUNT_ID`, and the optional `KYUM_SITE_URL` / `KYUM_API_URL`
-variables. A daily schedule refreshes the sitemap.
+v2 build system; there are no Worker bindings. Build with `npm run build`
+(which also bakes the OG cards) and publish with `npx wrangler pages deploy
+out --project-name=kyum` — needs `CLOUDFLARE_API_TOKEN` /
+`CLOUDFLARE_ACCOUNT_ID` — or connect the repository to Cloudflare's Git
+integration and let it build on every push. The build reads the optional
+`KYUM_SITE_URL` / `KYUM_API_URL` variables (set them in the Pages settings
+for a dashboard build).
