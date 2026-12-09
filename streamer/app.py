@@ -135,6 +135,8 @@ class Config:
     max_fill_bytes: int
     fill_concurrency: int
     connect_timeout_ms: int
+    origin_read_timeout_ms: int = 20_000
+    fill_retries: int = 6
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -153,6 +155,14 @@ class Config:
             max_fill_bytes=_env_int("STREAMER_MAX_FILL_BYTES", 90 * 1024 * 1024),
             fill_concurrency=max(1, _env_int("STREAMER_FILL_CONCURRENCY", 4)),
             connect_timeout_ms=max(1_000, _env_int("STREAMER_CONNECT_TIMEOUT_MS", 5_000)),
+            # A cold origin answers in a second or two; one that has to transcode a
+            # track first can take longer. The read timeout only bounds the wait for
+            # the *next* byte, never the whole body, so a healthy stream is unaffected.
+            origin_read_timeout_ms=max(2_000, _env_int("STREAMER_ORIGIN_READ_TIMEOUT_MS", 20_000)),
+            # A cold miss hits the API while it is still preparing the audio and can
+            # answer 503 `overloaded` (Retry-After); the fill keeps trying instead of
+            # leaving the track uncached for everyone after that listener.
+            fill_retries=max(0, _env_int("STREAMER_FILL_RETRIES", 6)),
         )
 
 
@@ -169,6 +179,16 @@ class LinkError(Exception):
 MALFORMED = LinkError("stream_link_invalid", "Stream link is malformed.")
 EXPIRED = LinkError("stream_link_invalid", "Stream link expired. Re-request the track.")
 MISMATCH = LinkError("stream_link_invalid", "Stream link signature mismatch.")
+
+
+class Retryable(Exception):
+    """An origin answer worth asking again for: 429/503 (audio still being prepared,
+    the API at capacity) or an empty body while it says the file exists."""
+
+    def __init__(self, reason: str, retry_after: float = 1.0) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.retry_after = retry_after
 
 
 def signature(secret: str, track_id: str, sid: str, expires: int) -> str:
@@ -370,7 +390,9 @@ class AppState:
     def new(cls, cfg: Config) -> "AppState":
         cache = Cache(cfg.cache_dir, cfg.cache_max_bytes, cfg.cache_ttl_seconds)
         client = httpx.AsyncClient(
-            timeout=httpx.Timeout(None, connect=cfg.connect_timeout_ms / 1000),
+            timeout=httpx.Timeout(
+                None, connect=cfg.connect_timeout_ms / 1000, read=cfg.origin_read_timeout_ms / 1000
+            ),
             follow_redirects=False,
             headers={"User-Agent": "streamer/0.2"},
         )
@@ -412,18 +434,64 @@ PASS_THROUGH = (
 
 
 async def forward(
-    state: AppState, track_id: str, query: str, range_header: Optional[str]
+    state: AppState,
+    track_id: str,
+    query: str,
+    range_header: Optional[str],
+    *,
+    attempts: int = 4,
 ) -> Response:
-    """Proxy the client's Range request to the origin and stream the answer back."""
+    """Proxy the client's Range request to the origin and stream the answer back.
+
+    The origin answers 503 ``overloaded`` while it is still preparing a cold track,
+    and a media element treats any non-audio body as a permanent failure — the
+    listener sees "couldn't play" three seconds in and the fill never completes
+    either. So a busy origin is retried here (a few seconds at most) and the
+    listener is only told the truth when the origin really refuses.
+    """
     url = origin_url(state, track_id, query)
     headers = {"Range": range_header} if range_header else None
-    try:
-        request = state.client.build_request("GET", url, headers=headers)
-        origin = await state.client.send(request, stream=True)
-    except httpx.HTTPError as exc:
-        log.warning("origin unreachable track=%s error=%s", track_id, exc)
-        return error_response(502, "upstream_error", "Audio is not available right now.")
+    delay = 0.5
+    origin: Optional[httpx.Response] = None
+    for attempt in range(1, attempts + 1):
+        try:
+            request = state.client.build_request("GET", url, headers=headers)
+            candidate = await state.client.send(request, stream=True)
+        except httpx.TimeoutException as exc:
+            # A cold track can take longer than the read timeout to produce its first
+            # block; that is the same "still preparing" answer as a 503.
+            log.info("origin slow track=%s error=%s attempt=%s", track_id, exc, attempt)
+            if attempt >= attempts:
+                return error_response(504, "upstream_timeout", "Audio is taking too long to start.")
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 4.0)
+            continue
+        except httpx.HTTPError as exc:
+            log.warning("origin unreachable track=%s error=%s", track_id, exc)
+            return error_response(502, "upstream_error", "Audio is not available right now.")
 
+        status = candidate.status_code
+        content_type = candidate.headers.get("content-type", "")
+        if status in (429, 503) and not content_type.startswith("audio/"):
+            retry_after = _retry_after(candidate.headers.get("retry-after"), delay)
+            await candidate.aclose()
+            log.info(
+                "origin busy track=%s status=%s retry_in=%.1fs attempt=%s",
+                track_id, status, retry_after, attempt,
+            )
+            if attempt >= attempts:
+                return error_response(
+                    503 if status == 503 else 429,
+                    "overloaded",
+                    "The audio server is busy. Try again in a moment.",
+                )
+            await asyncio.sleep(retry_after)
+            delay = min(delay * 2, 4.0)
+            continue
+        origin = candidate
+        break
+
+    assert origin is not None
     response_headers = [
         (name, origin.headers[name])
         for name in PASS_THROUGH
@@ -442,6 +510,16 @@ async def forward(
     )
 
 
+def _retry_after(raw: Optional[str], fallback: float) -> float:
+    """Seconds an origin's ``Retry-After`` asks for, clamped to something a
+    listener will actually wait through."""
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return fallback
+    return min(max(value, 0.25), 8.0)
+
+
 def start_fill(state: AppState, track_id: str, query: str) -> None:
     """Start filling the cache for `track_id` unless a fill is already running."""
     if track_id in state.fills:
@@ -457,6 +535,16 @@ async def _run_fill(state: AppState, track_id: str, query: str) -> None:
     async with state.fill_slots:
         try:
             await fill(state, track_id, query)
+            # The ceiling and TTL in Config are only real if something enforces them;
+            # on a Space with a small disk, an unchecked cache fills the volume and
+            # then every write fails. Trim after each fill, off the event loop (it
+            # stats the whole directory).
+            await asyncio.to_thread(state.cache.trim)
+        except Retryable as exc:
+            # The origin said "not yet" — the track stays uncached this time, but the
+            # next listener's miss asks again. Logged at info: this is expected on a
+            # cold start, not an incident.
+            log.info("cache fill deferred track=%s reason=%s", track_id, exc.reason)
         except Exception as exc:  # noqa: BLE001 - a failed fill is logged, not fatal
             log.warning("cache fill failed track=%s error=%s", track_id, exc)
         finally:
@@ -464,8 +552,15 @@ async def _run_fill(state: AppState, track_id: str, query: str) -> None:
 
 
 async def fill(state: AppState, track_id: str, query: str) -> None:
-    """Pull the whole file from the origin in blocks (the origin caps open-ended
-    ranges, so one request is never the whole file) and commit it locally."""
+    """Pull the whole file from the origin in blocks and commit it locally.
+
+    A cold track is not ready on the origin yet: the API starts its download or
+    transcode on this very request and answers 503 ``overloaded`` (with
+    ``Retry-After``) until it has a block to give. The fill therefore *waits* for
+    the origin instead of giving up — a fill that walks away leaves every later
+    listener to hit the same cold path, which is exactly how the streamer's cache
+    used to stay empty while the API's own filled up.
+    """
     final_path = state.cache.path_for(track_id)
     if final_path is None:
         raise ValueError("bad track id")
@@ -477,6 +572,8 @@ async def fill(state: AppState, track_id: str, query: str) -> None:
 
     url = origin_url(state, track_id, query)
     offset = 0
+    attempts = 0
+    delay = 0.5
     tmp_path.unlink(missing_ok=True)
     try:
         with open(tmp_path, "wb") as out:
@@ -486,13 +583,29 @@ async def fill(state: AppState, track_id: str, query: str) -> None:
                         "GET", url, headers={"Range": f"bytes={offset}-"}
                     )
                     response = await state.client.send(request, stream=True)
+                except httpx.TimeoutException as exc:
+                    raise Retryable(f"origin slow before {offset}: {exc}", delay) from exc
                 except httpx.HTTPError as exc:
                     raise ValueError(f"origin: {exc}") from exc
                 status = response.status_code
                 content_type = response.headers.get("content-type", "")
                 if not content_type.startswith("audio/"):
+                    retry_after = _retry_after(response.headers.get("retry-after"), delay)
                     await response.aclose()
+                    if status in (429, 503):
+                        attempts += 1
+                        if attempts > state.cfg.fill_retries:
+                            raise Retryable(f"origin stayed busy ({status}) at {offset}", retry_after)
+                        log.info(
+                            "fill waiting on origin track=%s offset=%s status=%s retry_in=%.1fs",
+                            track_id, offset, status, retry_after,
+                        )
+                        await asyncio.sleep(retry_after)
+                        delay = min(delay * 2, 8.0)
+                        continue
                     raise ValueError(f"origin answered {status} with {content_type}")
+                attempts = 0
+                delay = 0.5
                 try:
                     if status == 200:
                         # The origin ignored the range: this body is the whole file.
@@ -516,8 +629,12 @@ async def fill(state: AppState, track_id: str, query: str) -> None:
                         break
                 finally:
                     await response.aclose()
+        if offset == 0:
+            raise ValueError("origin produced no bytes")
         Cache.commit(tmp_path, final_path)
-    except Exception:
+    except BaseException:
+        # A failed or cancelled fill leaves no partial behind: the next listener
+        # starts from zero instead of resuming into half a file.
         tmp_path.unlink(missing_ok=True)
         raise
     stored = Cache.size_of(final_path) or offset

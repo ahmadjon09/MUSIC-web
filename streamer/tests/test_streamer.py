@@ -28,6 +28,7 @@ from app import (  # noqa: E402
     MISMATCH,
     EXPIRED,
     RangeError,
+    Retryable,
     app,
     fill,
     forward_query,
@@ -395,6 +396,103 @@ def test_fill_rejects_a_file_larger_than_the_ceiling(tmp_path: Path) -> None:
     assert response.status_code == 206
     assert not (state.cache.dir / "p1.mp3").exists()
     assert not (state.cache.dir / "p1.part").exists()
+
+
+def test_a_cold_origin_is_waited_out_not_abandoned(tmp_path: Path) -> None:
+    """The failure that kept the deployed cache empty.
+
+    A cold track makes the API answer 503 ``overloaded`` with ``Retry-After`` until
+    it has encoded a first block. The fill used to give up on that one answer, so
+    every later listener hit the same cold path. It now waits, then fills.
+    """
+    calls: list[str] = []
+
+    def origin(request: httpx.Request) -> httpx.Response:
+        requested = request.headers.get("range", "")
+        calls.append(requested)
+        if len(calls) <= 2:
+            return origin_response(
+                503,
+                {"content-type": "application/json", "retry-after": "0"},
+                b'{"error":{"code":"overloaded"}}',
+            )
+        return origin_response(
+            206,
+            {"content-type": "audio/mpeg", "content-range": "bytes 0-9/10"},
+            b"0123456789",
+        )
+
+    state = make_state(tmp_path, origin, fill_retries=3)
+    sid, exp, sig = signed("p1")
+
+    async def go() -> None:
+        await fill(state, "p1", forward_query(sid, exp, sig))
+
+    run(go())
+    assert (state.cache.dir / "p1.mp3").read_bytes() == b"0123456789"
+    # The retries happen inside the fill, not by hammering the endpoint.
+    assert calls.count("bytes=0-") == 3
+
+
+def test_a_fill_gives_up_after_the_retry_budget_and_leaves_no_partial(
+    tmp_path: Path,
+) -> None:
+    def origin(request: httpx.Request) -> httpx.Response:
+        return origin_response(
+            503, {"content-type": "application/json", "retry-after": "0"}, b"{}"
+        )
+
+    state = make_state(tmp_path, origin, fill_retries=2)
+    sid, exp, sig = signed("p1")
+    with pytest.raises(Retryable):
+        run(fill(state, "p1", forward_query(sid, exp, sig)))
+    assert not (state.cache.dir / "p1.mp3").exists()
+    assert not (state.cache.dir / "p1.part").exists()
+
+
+def test_a_busy_origin_is_retried_for_the_listener_too(tmp_path: Path) -> None:
+    """A media element reads any non-audio body as a dead source: the proxy must
+    not hand it the origin's 503 while the origin is merely preparing the track."""
+    calls: list[str] = []
+
+    def origin(request: httpx.Request) -> httpx.Response:
+        calls.append(request.headers.get("range", ""))
+        if len(calls) == 1:
+            return origin_response(
+                503,
+                {"content-type": "application/json", "retry-after": "0"},
+                b'{"error":{"code":"overloaded"}}',
+            )
+        return origin_response(
+            206,
+            {"content-type": "audio/mpeg", "content-range": "bytes 0-4/10"},
+            b"01234",
+        )
+
+    state = make_state(tmp_path, origin)
+    sid, exp, sig = signed("p1")
+    response = get(
+        state,
+        f"/stream/p1?s={sid}&exp={exp}&sig={sig}",
+        headers={"Range": "bytes=0-4"},
+    )
+    assert response.status_code == 206
+    assert response.content == b"01234"
+
+
+def test_a_permanently_busy_origin_is_a_clean_503_not_a_json_body_under_audio(
+    tmp_path: Path,
+) -> None:
+    def origin(request: httpx.Request) -> httpx.Response:
+        return origin_response(
+            503, {"content-type": "application/json", "retry-after": "0"}, b"{}"
+        )
+
+    state = make_state(tmp_path, origin)
+    sid, exp, sig = signed("p1")
+    response = get(state, f"/stream/p1?s={sid}&exp={exp}&sig={sig}")
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "overloaded"
 
 
 def test_fill_is_skipped_when_the_file_is_already_local(tmp_path: Path) -> None:

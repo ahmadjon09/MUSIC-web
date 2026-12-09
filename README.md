@@ -94,8 +94,9 @@ browser ──► Cloudflare Pages          client/ (Auralis) · Kyum/ (new clie
 
 * The split boundary and the failure matrix: [docs/ARCHITECTURE-SPLIT.md](docs/ARCHITECTURE-SPLIT.md).
 * `resolve` hands the listener a streamer URL only when the streamer's health
-  check has just passed, and falls back to the API itself otherwise — a dead
-  streamer never stops playback.
+  check has just passed **and it reports something cached**, and falls back to
+  the API itself otherwise — a dead or freshly restarted streamer never stops
+  playback.
 * Both services share `SESSION_SECRET`; signatures are the API's existing
   HMAC scheme, verified byte-for-byte on both sides.
 
@@ -118,9 +119,12 @@ rest of the non-HF Actions.
   `HF_TOKEN_STREAMER` secret (never the API account's `HF_TOKEN`; optional
   `HF_STREAMER_SPACE_ID` variable overrides the space). The Space needs
   `SESSION_SECRET` and `ORIGIN_BASE` variables; the API Space points back with
-  `STREAMER_BASE_URL` / `STREAMER_PUBLIC_URL`. `rust/streamer/` is the original
-  Rust/Docker implementation of the same contract, kept as a reference;
-  `scripts/load_test.py` benchmarks origin vs streamer locally.
+  `STREAMER_BASE_URL` / `STREAMER_PUBLIC_URL`. Run it on **CPU** hardware:
+  ZeroGPU is only for `@spaces.GPU` model calls and is metered in per-visitor
+  daily quota, while this service only moves bytes (`streamer/README.md`).
+  `rust/streamer/` is the original Rust/Docker implementation of the same
+  contract, kept as a reference; `scripts/load_test.py` benchmarks origin vs
+  streamer locally.
 * Kyum: deploys from Cloudflare's dashboard build (the GitHub workflow was removed
   with the rest of the non-HF Actions); `wrangler.toml` pins the Pages project.
   See [Kyum/README.md](Kyum/README.md).

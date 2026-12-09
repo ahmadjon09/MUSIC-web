@@ -135,7 +135,10 @@ export class AudioEngine {
         this.awaitingFresh = false;
         this.switching = false;
         this.state._setBuffering(false);
-        if (this.activeTrackId) this.loadRetries.delete(this.activeTrackId);
+        // Do NOT clear the retry count here. A source that dies a few seconds in
+        // (the old streamer handed `<audio>` a JSON 503 body from a cold origin)
+        // reports `playing`, then `error`, over and over; clearing the count turned
+        // that into an endless retry instead of the skip the listener expects.
         if (this.state.error) this.state._setError(null);
         // `play` fires while the new source is still being attached and is ignored above;
         // by now sound is really coming out, so tell the lock screen.

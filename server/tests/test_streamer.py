@@ -30,13 +30,22 @@ def client_returning(handler) -> StreamerClient:
     return StreamerClient(BASE, http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
 
 
+def warm_health(cache_bytes: int = 6_000_000) -> dict:
+    """What the deployed streamer's `/healthz` looks like when it can serve audio."""
+    return {
+        "status": "ok",
+        "version": "0.2.0",
+        "cache": {"tracks": 12, "bytes": cache_bytes, "max_bytes": 2_000_000_000},
+    }
+
+
 class TestChooser:
     async def test_healthy_streamer_is_probed_once_and_remembered(self) -> None:
         calls = {"n": 0}
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls["n"] += 1
-            return httpx.Response(200, json={"status": "ok"})
+            return httpx.Response(200, json=warm_health())
 
         streamer = client_returning(handler)
         assert await streamer.available() is True
@@ -54,11 +63,24 @@ class TestChooser:
         streamer = client_returning(lambda request: httpx.Response(503, json={"status": "degraded"}))
         assert await streamer.available() is False
 
-    async def test_missing_secret_in_the_answer_means_play_here(self) -> None:
+    async def test_a_body_without_cache_stats_means_play_here(self) -> None:
+        """No cache report → we cannot tell whether it can serve; the origin is safe."""
         streamer = client_returning(lambda request: httpx.Response(200, json={"status": "ok", "extra": 1}))
-        assert await streamer.available() is True  # the fields the chooser reads are right
+        assert await streamer.available() is False
         other = client_returning(lambda request: httpx.Response(200, json={}))
         assert await other.available() is False
+
+    async def test_a_warm_streamer_is_handed_the_ticket(self) -> None:
+        payload = {"status": "ok", "cache": {"tracks": 12, "bytes": 6_000_000, "max_bytes": 2_000_000_000}}
+        streamer = client_returning(lambda request: httpx.Response(200, json=payload))
+        assert await streamer.available() is True
+
+    async def test_a_running_but_empty_streamer_means_play_here(self) -> None:
+        """A restarted Space answers ok with an empty cache. Every ticket would be a
+        cold two-hop miss, so the origin serves audio until the cache has content."""
+        payload = {"status": "ok", "cache": {"tracks": 0, "bytes": 0, "max_bytes": 2_000_000_000}}
+        streamer = client_returning(lambda request: httpx.Response(200, json=payload))
+        assert await streamer.available() is False
 
     def test_unconfigured_streamer_never_hands_out_a_url(self) -> None:
         streamer = StreamerClient(Settings(session_secret="x"))

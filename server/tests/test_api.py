@@ -425,12 +425,31 @@ class TestStreamerTickets:
         )
         services.streamer = StreamerClient(settings, http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
 
+    WARM = {
+        "status": "ok",
+        "version": "0.2.0",
+        "cache": {"tracks": 4, "bytes": 2_000_000, "max_bytes": 2_000_000_000},
+    }
+
     def test_resolve_points_at_a_healthy_streamer(self, client: TestClient, auth: dict[str, str]) -> None:
-        self._attach(client, lambda request: httpx.Response(200, json={"status": "ok"}))
+        self._attach(client, lambda request: httpx.Response(200, json=self.WARM))
         try:
             body = client.get("/api/v1/resolve/111", headers=auth).json()
             assert body["stream_url"].startswith("https://stream.example/stream/111?")
             assert "sig=" in body["stream_url"] and "exp=" in body["stream_url"]
+        finally:
+            client.app.state.services.streamer = None
+
+    def test_resolve_stays_local_while_the_streamer_cache_is_empty(
+        self, client: TestClient, auth: dict[str, str]
+    ) -> None:
+        """Right after a Space restart the streamer is up but cold; every ticket it
+        got would be a two-hop miss, so audio comes from this process until it warms."""
+        cold = {**self.WARM, "cache": {"tracks": 0, "bytes": 0, "max_bytes": 2_000_000_000}}
+        self._attach(client, lambda request: httpx.Response(200, json=cold))
+        try:
+            body = client.get("/api/v1/resolve/111", headers=auth).json()
+            assert body["stream_url"].startswith("/api/v1/stream/111?")
         finally:
             client.app.state.services.streamer = None
 

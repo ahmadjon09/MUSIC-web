@@ -52,11 +52,24 @@ class StreamerClient:
             )
         return self._http
 
+    def _healthy(self, payload: object) -> bool:
+        """A `/healthz` body that says the streamer can actually serve audio."""
+        if not isinstance(payload, dict) or payload.get("status") != "ok":
+            return False
+        cache = payload.get("cache")
+        if not isinstance(cache, dict):
+            return False  # an old build: no idea what its disk looks like
+        # Zero cached bytes means every request is a cold miss. Sending listeners
+        # there buys nothing and costs a two-hop wait: this process is the origin.
+        return int(cache.get("bytes") or 0) > 0
+
     async def _probe(self) -> bool:
         try:
             client = await self._client()
             response = await client.get(f"{self.base}/healthz")
-            return response.status_code == 200 and response.json().get("status") == "ok"
+            if response.status_code != 200:
+                return False
+            return self._healthy(response.json())
         except Exception:  # noqa: BLE001 - any failure means "play from this process"
             return False
 
@@ -78,7 +91,7 @@ class StreamerClient:
             if not self._ok and time.monotonic() - self._last_warning > 60:
                 self._last_warning = time.monotonic()
                 log.warning(
-                    "streamer unhealthy; stream URLs point at this process",
+                    "streamer unhealthy or not warmed; stream URLs point at this process",
                     extra={"extra_fields": {"base": self.base}},
                 )
         return self._ok
