@@ -203,6 +203,8 @@ def test_healthz_reports_cache_stats(tmp_path: Path) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ok"
+    assert body["uptime_seconds"] >= 0
+    assert body["stream_requests"] == body["cache_hits"] == body["cache_misses"] == 0
     assert body["cache"] == {
         "tracks": 1,
         "bytes": 5,

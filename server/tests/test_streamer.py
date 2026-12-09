@@ -75,12 +75,11 @@ class TestChooser:
         streamer = client_returning(lambda request: httpx.Response(200, json=payload))
         assert await streamer.available() is True
 
-    async def test_a_running_but_empty_streamer_means_play_here(self) -> None:
-        """A restarted Space answers ok with an empty cache. Every ticket would be a
-        cold two-hop miss, so the origin serves audio until the cache has content."""
+    async def test_a_running_but_empty_streamer_is_used_to_start_warming_its_cache(self) -> None:
+        """The first request proxies audio while a background fill warms the cache."""
         payload = {"status": "ok", "cache": {"tracks": 0, "bytes": 0, "max_bytes": 2_000_000_000}}
         streamer = client_returning(lambda request: httpx.Response(200, json=payload))
-        assert await streamer.available() is False
+        assert await streamer.available() is True
 
     def test_unconfigured_streamer_never_hands_out_a_url(self) -> None:
         streamer = StreamerClient(Settings(session_secret="x"))

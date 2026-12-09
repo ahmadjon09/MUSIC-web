@@ -145,6 +145,16 @@ def build_probes(services: "Services", port: int) -> dict[str, Probe]:
         # Placeholders still render when lookups fail, so this is degraded, not down.
         return (OK, _ms(started), "") if found else (DEGRADED, _ms(started), "lookup_failed")
 
+    async def streamer() -> tuple[str, float, str]:
+        started = time.perf_counter()
+        if services.streamer is None:
+            return DOWN, _ms(started), "not_configured"
+        payload = await services.streamer.health_payload()
+        elapsed = _ms(started)
+        if payload is None:
+            return DOWN, elapsed, "unavailable"
+        return (OK if elapsed < SLOW_API_MS else DEGRADED), elapsed, "" if elapsed < SLOW_API_MS else "slow"
+
     async def accounts() -> tuple[str, float, str]:
         started = time.perf_counter()
         if services.db is None:
@@ -159,4 +169,5 @@ def build_probes(services: "Services", port: int) -> dict[str, Probe]:
     return {
         "api": api, "search": search, "playback": playback,
         "discovery": discovery, "artwork": artwork, "accounts": accounts,
+        "streamer": streamer,
     }

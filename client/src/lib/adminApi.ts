@@ -18,6 +18,7 @@ export interface AdminDashboard {
   sessions: number;
   plays: number;
   feeds: number;
+  streamer: { state: string; uptime_seconds: number; stream_requests: number; cache_hits: number; cache_misses: number; cached_tracks: number; cached_bytes: number; cache_max_bytes: number };
   samples: AdminSample[];
   restarts: number[];
   components: { id: string; name: string; state: string; uptime_90d: number | null; latency_p50_ms: number | null; latency_p95_ms: number | null; latency_24h: [number, number | null][] }[];

@@ -56,22 +56,26 @@ class StreamerClient:
         """A `/healthz` body that says the streamer can actually serve audio."""
         if not isinstance(payload, dict) or payload.get("status") != "ok":
             return False
-        cache = payload.get("cache")
-        if not isinstance(cache, dict):
-            return False  # an old build: no idea what its disk looks like
-        # Zero cached bytes means every request is a cold miss. Sending listeners
-        # there buys nothing and costs a two-hop wait: this process is the origin.
-        return int(cache.get("bytes") or 0) > 0
+        # A healthy empty cache is still useful: its first request is proxied to
+        # the API while the streamer fills its disk for subsequent listeners.
+        return isinstance(payload.get("cache"), dict)
 
-    async def _probe(self) -> bool:
+    async def health_payload(self) -> dict | None:
+        """Fetch the second server's safe operational snapshot, if it responds."""
+        if not self.base:
+            return None
         try:
             client = await self._client()
             response = await client.get(f"{self.base}/healthz")
             if response.status_code != 200:
-                return False
-            return self._healthy(response.json())
-        except Exception:  # noqa: BLE001 - any failure means "play from this process"
-            return False
+                return None
+            payload = response.json()
+            return payload if isinstance(payload, dict) and self._healthy(payload) else None
+        except Exception:  # noqa: BLE001 - unavailable is a normal failover condition
+            return None
+
+    async def _probe(self) -> bool:
+        return await self.health_payload() is not None
 
     async def available(self) -> bool:
         """True when the streamer should be handed the next stream URL.

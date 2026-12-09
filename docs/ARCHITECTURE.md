@@ -69,7 +69,7 @@ development and E2E runs, a same-origin proxy forwards API and share requests.
 * **Recommendations.** Affinity is built from plays (weighted by how much was heard, with
   a 14-day half-life), likes and searches. A share of every list is kept for the primary
   source so it stays visible. A listener with no history gets the chart, never nothing.
-* **Status.** Probes of six components are recorded. Raw samples are kept 48 hours and
+* **Status.** Probes of seven components, including the streamer Space, are recorded. Raw samples are kept 48 hours and
   daily rollups 90 days, from which the public `/uptime` snapshot is built.
 
 ## Persistence

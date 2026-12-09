@@ -440,16 +440,15 @@ class TestStreamerTickets:
         finally:
             client.app.state.services.streamer = None
 
-    def test_resolve_stays_local_while_the_streamer_cache_is_empty(
+    def test_resolve_uses_a_healthy_streamer_even_when_its_cache_is_empty(
         self, client: TestClient, auth: dict[str, str]
     ) -> None:
-        """Right after a Space restart the streamer is up but cold; every ticket it
-        got would be a two-hop miss, so audio comes from this process until it warms."""
+        """A cold miss streams through and starts filling the streamer's cache."""
         cold = {**self.WARM, "cache": {"tracks": 0, "bytes": 0, "max_bytes": 2_000_000_000}}
         self._attach(client, lambda request: httpx.Response(200, json=cold))
         try:
             body = client.get("/api/v1/resolve/111", headers=auth).json()
-            assert body["stream_url"].startswith("/api/v1/stream/111?")
+            assert body["stream_url"].startswith("https://stream.example/stream/111?")
         finally:
             client.app.state.services.streamer = None
 

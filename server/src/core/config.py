@@ -240,8 +240,14 @@ def get_settings() -> Settings:
         allowed_origins=origins,
         enforce_origin=env_bool("ENFORCE_ORIGIN", True),
         trust_proxy=env_bool("TRUST_PROXY", True),
-        streamer_base_url=env_str("STREAMER_BASE_URL", "").rstrip("/"),
-        streamer_public_url=env_str("STREAMER_PUBLIC_URL", "").rstrip("/"),
+        streamer_base_url=(
+            env_str("STREAMER_BASE_URL", "") or "https://johny7d-auralis2rustedit.hf.space"
+        ).rstrip("/"),
+        streamer_public_url=(
+            env_str("STREAMER_PUBLIC_URL", "")
+            or env_str("STREAMER_BASE_URL", "")
+            or "https://johny7d-auralis2rustedit.hf.space"
+        ).rstrip("/"),
         streamer_timeout_seconds=env_float("STREAMER_TIMEOUT_SECONDS", 0.35),
         streamer_recheck_seconds=env_float("STREAMER_RECHECK_SECONDS", 30.0),
         rate_session=env_int("RATE_SESSION_PER_MIN", 600),
