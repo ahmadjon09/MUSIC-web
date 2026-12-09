@@ -38,7 +38,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 log = logging.getLogger("streamer.app")
 
 
