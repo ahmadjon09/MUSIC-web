@@ -94,7 +94,9 @@ class Settings:
     # back to this process, which keeps serving /stream either way.
     streamer_base_url: str = ""
     streamer_public_url: str = ""
-    streamer_timeout_seconds: float = 0.8
+    # Streamer is an optional acceleration layer. Fail over quickly when a Space
+    # is cold/asleep rather than making every resolve wait on its startup timeout.
+    streamer_timeout_seconds: float = 0.35
     streamer_recheck_seconds: float = 30.0
 
     # Rate limits (requests per minute). Sized for ~100+ concurrent listeners;
@@ -240,7 +242,7 @@ def get_settings() -> Settings:
         trust_proxy=env_bool("TRUST_PROXY", True),
         streamer_base_url=env_str("STREAMER_BASE_URL", "").rstrip("/"),
         streamer_public_url=env_str("STREAMER_PUBLIC_URL", "").rstrip("/"),
-        streamer_timeout_seconds=env_float("STREAMER_TIMEOUT_SECONDS", 0.8),
+        streamer_timeout_seconds=env_float("STREAMER_TIMEOUT_SECONDS", 0.35),
         streamer_recheck_seconds=env_float("STREAMER_RECHECK_SECONDS", 30.0),
         rate_session=env_int("RATE_SESSION_PER_MIN", 600),
         rate_ip=env_int("RATE_IP_PER_MIN", 2000),
