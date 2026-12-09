@@ -1,0 +1,8 @@
+# The Space builder installs gradio[oauth,mcp]==sdk_version alongside this
+# file; the pydantic pin keeps that resolution inside gradio 6.31.0's cap
+# (>=2.11.10,<=2.12.5) — the same known-good set the API Space runs.
+fastapi==0.162.2
+uvicorn[standard]==0.54.0
+gradio==6.31.0
+pydantic==2.12.5
+httpx==0.28.1

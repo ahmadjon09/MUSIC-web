@@ -7,65 +7,20 @@ const repo = new URL('../../', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, repo), 'utf8');
 
 /**
- * What CI and the deploy promise, pinned, so a change that quietly drops one of the checks
- * (or adds a browser suite nobody runs) fails here instead of going unnoticed.
+ * What is left of the GitHub Actions setup, pinned, so a workflow reappears (or one of
+ * the two deploys quietly disappears) fails here instead of going unnoticed.
  */
-describe('the CI workflow', () => {
-  const ci = read('.github/workflows/ci.yml');
-
-  it('runs every browser suite in client/e2e, and nothing that does not exist', () => {
-    const listed = /suite:\s*\[([^\]]+)\]/.exec(ci)?.[1]?.split(',').map((name) => name.trim()).filter(Boolean) ?? [];
-    const present = readdirSync(new URL('client/e2e/', repo))
-      .filter((file) => file.endsWith('.test.mjs'))
-      .map((file) => file.replace('.test.mjs', ''));
-    expect([...listed].sort()).toEqual([...present].sort());
+describe('the workflows directory', () => {
+  it('holds exactly the two Hugging Face deploys and nothing else', () => {
+    const workflows = readdirSync(new URL('.github/workflows/', repo)).sort();
+    expect(workflows).toEqual(['deploy-huggingface.yml', 'deploy-streamer.yml']);
   });
 
-  it('runs the suites through the runner that starts the demo API and the preview', () => {
-    expect(ci).toMatch(/node e2e\/run\.mjs \$\{\{ matrix\.suite \}\}/);
-    expect(read('client/e2e/run.mjs')).toMatch(/tests\.demo_server/);
-  });
-
-  it('scans the repository and the shipped bundle for service names', () => {
-    expect(ci).toMatch(/python3 scripts\/check_anonymity\.py --dist client\/dist/);
-  });
-
-  it('typechecks, lints i18n, tests and builds the static client bundle', () => {
-    const steps = ['npm ci', 'npm run typecheck', 'npm run i18n:check', 'npm test', 'npm run build'];
-    for (const step of steps) expect(ci, step).toMatch(new RegExp(`^\\s*(?:- )?run: ${step.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm'));
-    expect(ci).not.toContain('check:cf');
-  });
-
-  it('takes its Node version from the one file static hosts read, never from a literal', () => {
-    const versions = [...ci.matchAll(/node-version(?:-file)?:\s*(\S+)/g)].map((m) => m[1]);
-    expect(versions.length).toBeGreaterThan(0);
-    expect(versions.every((v) => v === 'client/.nvmrc')).toBe(true);
-  });
-});
-
-describe('the Cloudflare Pages deploy workflow', () => {
-  const deploy = read('.github/workflows/deploy-cloudflare.yml');
-
-  it('does nothing, and says so, until the credentials exist', () => {
-    expect(deploy).toMatch(/needs\.credentials\.outputs\.present == 'true'/);
-    expect(deploy).toMatch(/::notice/);
-  });
-
-  it('runs the same checks as CI before deploying static assets', () => {
-    const at = (step: string) => deploy.indexOf(step);
-    const steps = ['npm run typecheck', 'npm test', 'npm run build', 'pages deploy dist/client'];
-    steps.forEach((step) => expect(at(step), step).toBeGreaterThan(-1));
-    expect(steps.map(at)).toEqual([...steps.map(at)].sort((a, b) => a - b));
-  });
-
-  it('checks the live site afterwards without expecting a service worker', () => {
-    for (const path of ['check "/" 200', 'check "/library" 200']) expect(deploy).toContain(path);
-    expect(deploy).not.toContain('/sw.js');
-  });
-
-  it('never puts a credential in the file', () => {
-    expect(deploy).not.toMatch(/(?:token|secret|key)\s*[:=]\s*['"]?[A-Za-z0-9_-]{24,}/i);
-    expect(deploy).toMatch(/\$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
+  it('the streamer deploy syncs streamer/ with the streamer account token', () => {
+    const deploy = read('.github/workflows/deploy-streamer.yml');
+    expect(deploy).toContain('streamer/ space/');
+    expect(deploy).toContain('${{ secrets.HF_TOKEN_STREAMER }}');
+    expect(deploy).not.toContain('${{ secrets.HF_TOKEN }}');
   });
 });
 
@@ -111,8 +66,6 @@ describe('the Kyum static export (SEO + Cloudflare Pages)', () => {
     expect(toml).toMatch(/^name = "kyum"$/m);
     expect(toml).toMatch(/^pages_build_output_dir = "out"$/m);
     expect(toml).not.toContain('[['); // zero Workers, zero Functions, zero bindings
-    const deploy = read('.github/workflows/deploy-kyum.yml');
-    expect(deploy).toContain('wrangler@4 pages deploy out --project-name=kyum');
   });
 
   it('bakes every OG card and icon at build time', () => {

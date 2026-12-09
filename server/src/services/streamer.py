@@ -1,4 +1,4 @@
-"""The optional Rust streamer in front of the audio bytes (``rust/streamer``).
+"""The optional streamer in front of the audio bytes (``streamer/``).
 
 Why it exists: serving a Range request costs this process an event-loop turn,
 a file read and a socket write per 128 KB chunk. Hundreds of listeners at once

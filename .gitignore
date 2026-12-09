@@ -26,3 +26,6 @@ test-results/
 
 # Local validation logs and browser captures
 .cache/
+
+# Streamer byte cache (local runs)
+stream-cache/

@@ -76,7 +76,7 @@ class Services:
     status: StatusStore | None = None
     probes: ProbeRunner | None = None
     imgbb: ImgBBService | None = None
-    #: Present only when STREAMER_BASE_URL is set: the chooser between the Rust
+    #: Present only when STREAMER_BASE_URL is set: the chooser between the
     #: streamer's address and this process's own /stream.
     streamer: StreamerClient | None = None
     # Fire-and-forget tasks (prefetch warm-ups), held so they are not collected mid-flight.

@@ -9,8 +9,8 @@ Browser: React player, one audio element, URL-backed overlays
   │                                 ├── catalogue adapters
   │                                 ├── PostgreSQL (DB_URL)
   │                                 └── disk audio cache
-  └── johny7d-auralis2rustedit.hf.space → streamer Space (Rust, own HF
-                              account): HMAC-verified Range serving from a
+  └── johny7d-auralis2rustedit.hf.space → streamer Space (Gradio SDK, own
+                              HF account): HMAC-verified Range serving from a
                               byte cache; misses proxy back to the FastAPI Space
 ```
 
