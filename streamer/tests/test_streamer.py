@@ -411,6 +411,34 @@ def test_fill_is_skipped_when_the_file_is_already_local(tmp_path: Path) -> None:
     assert (state.cache.dir / "p1.mp3").read_bytes() == b"0123456789"
 
 
+def test_cold_start_in_a_fresh_interpreter() -> None:
+    """The Space boots as a fresh ``python app.py``: module-level code must not
+    depend on pytest's pre-configured root logger.
+
+    Regression: ``logging.basicConfig(level="info")`` raised
+    ``ValueError: Unknown level`` on boot (lowercase names are invalid), which
+    crashed the Space before uvicorn ever started.
+    """
+    import subprocess
+    import sys
+
+    env = {
+        **os.environ,
+        "SESSION_SECRET": "cold-start-secret",
+        "LOG_LEVEL": "info",
+        "STREAMER_CACHE_DIR": str(Path(__file__).resolve().parents[1] / "stream-cache"),
+    }
+    proc = subprocess.run(
+        [sys.executable, "-c", "import app"],
+        cwd=str(Path(__file__).resolve().parents[1]),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
 def test_forward_query_keeps_only_the_signed_parameters() -> None:
     assert forward_query("sid1", "1700000000", "abc") == (
         "s=sid1&exp=1700000000&sig=abc"

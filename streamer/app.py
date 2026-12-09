@@ -41,7 +41,19 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response, Streami
 VERSION = "0.2.0"
 log = logging.getLogger("streamer.app")
 
-logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info"))
+
+def _log_level(raw: str) -> str:
+    """A level name from the environment — case-insensitive, invalid → INFO.
+
+    ``logging.basicConfig(level=...)`` raises ``ValueError: Unknown level`` for
+    lowercase names on a cold start (the test suite's pre-configured root logger
+    masks it), which crashed the Space at boot.
+    """
+    level = (raw or "INFO").strip().upper()
+    return level if level in {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG", "NOTSET"} else "INFO"
+
+
+logging.basicConfig(level=_log_level(os.environ.get("LOG_LEVEL", "info")))
 
 
 # --------------------------------------------------------------------------- #
