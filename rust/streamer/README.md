@@ -64,5 +64,5 @@ cd rust/streamer
 SESSION_SECRET=dev-secret ORIGIN_BASE=http://127.0.0.1:7861 cargo run --release
 ```
 
-`cargo test` covers link verification, range parsing and id validation.
-`.github/workflows/streamer-ci.yml` builds, lints, tests and load-tests it.
+`cargo test` covers link verification, range parsing and id validation;
+`scripts/load_test.py` benchmarks it against the origin locally.

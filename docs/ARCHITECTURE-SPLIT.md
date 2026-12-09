@@ -68,8 +68,8 @@ process, graceful-shutdown budget) and one tokio runtime (no children at all).
   design. Optional `HF_STREAMER_SPACE_ID` overrides the default space. The
   Space needs variables `SESSION_SECRET` (same value as the API) and
   `ORIGIN_BASE` (the API's address).
-* CI: `.github/workflows/streamer-ci.yml` builds, lints, tests, and runs the
-  load test (`scripts/load_test.py`) against both the origin and the streamer.
+* Tests: `server/tests/test_split_deploy.py` pins the deploy wiring;
+  `scripts/load_test.py` benchmarks origin vs streamer locally.
 
 ## Configuration
 

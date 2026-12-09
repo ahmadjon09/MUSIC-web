@@ -159,10 +159,9 @@ what `trailingSlash: true` already produces in every internal link. `_headers` i
 from the assets directory, so the generated CSP, cache and security headers apply
 unchanged.
 
-Keep only one deploy authority: either this Worker project's Git integration or
-`.github/workflows/deploy-cloudflare.yml`, never both on the same project. The workflow
-uses `npx wrangler pages deploy` and expects `CLOUDFLARE_API_TOKEN` /
-`CLOUDFLARE_ACCOUNT_ID` secrets; leave them unset while the Git integration deploys.
+Keep only one deploy authority: this Worker project's Git integration (the
+dashboard build). The GitHub workflow that used to deploy it
+(`deploy-cloudflare.yml`) was removed along with the rest of the non-HF Actions.
 
 ### How Zero-Worker SPA Fallback & SEO Work
 

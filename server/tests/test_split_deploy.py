@@ -1,19 +1,8 @@
-"""The two-service split ships with its own CI and deploy wiring."""
+"""The two-service split ships with its own deploy wiring and docs pins."""
 
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def test_streamer_ci_builds_lints_tests_and_load_tests() -> None:
-    workflow = (ROOT / ".github" / "workflows" / "streamer-ci.yml").read_text()
-    # rustfmt is deliberately not a gate (the API side gates on neither formatter);
-    # clippy with -D warnings and the tests are the checks that must stay.
-    assert "cargo fmt --check" not in workflow
-    assert "cargo clippy" in workflow
-    assert "cargo test" in workflow
-    assert "scripts/load_test.py" in workflow
-    assert "--stream-base" in workflow  # the streamer variant of the test
 
 
 def test_streamer_deploy_mirrors_its_directory_only() -> None:

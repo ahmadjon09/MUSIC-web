@@ -72,8 +72,8 @@ node e2e/run.mjs                 # every suite
 node e2e/run.mjs back-button     # one
 ```
 
-CI runs all of the above on every pull request, one job per browser suite
-(`.github/workflows/ci.yml`). More in [docs/CLIENT.md](docs/CLIENT.md#testing).
+These suites run locally; the repository's GitHub Actions carry only the two
+Hugging Face deploys (below). More in [docs/CLIENT.md](docs/CLIENT.md#testing).
 
 ## Services
 
@@ -107,10 +107,9 @@ browser ──► Cloudflare Pages          client/ (Auralis) · Kyum/ (new clie
 `.github/workflows/deploy-huggingface.yml` syncs `server/` to the Space on every push
 to `main`. The Space mirrors `server/`; it is not a second copy of the truth.
 
-`.github/workflows/deploy-cloudflare.yml` deploys the app from GitHub Actions once the two
-Cloudflare secrets are set, so a deploy's log and its live check are visible next to the
-code. It is the alternative to Cloudflare's dashboard build, not an addition: see
-[docs/DEPLOY-CF.md](docs/DEPLOY-CF.md).
+`The old client deploys from Cloudflare's own build (dashboard) — see
+[docs/DEPLOY-CF.md](docs/DEPLOY-CF.md); its GitHub workflow was removed with the
+rest of the non-HF Actions.
 
 * The streamer: `.github/workflows/deploy-streamer.yml` force-pushes `rust/streamer/`
   to a Docker Space on **its own Hugging Face account** — `johny7d/auralis2rustedit`
@@ -118,12 +117,11 @@ code. It is the alternative to Cloudflare's dashboard build, not an addition: se
   `HF_TOKEN_STREAMER` secret (never the API account's `HF_TOKEN`; optional
   `HF_STREAMER_SPACE_ID` variable overrides the space). The Space needs
   `SESSION_SECRET` and `ORIGIN_BASE` variables; the API Space points back with
-  `STREAMER_BASE_URL` / `STREAMER_PUBLIC_URL`. CI for it lives in
-  `.github/workflows/streamer-ci.yml` — fmt-free clippy/tests plus an origin-vs-streamer
-  load test (`scripts/load_test.py`).
-* Kyum: `.github/workflows/deploy-kyum.yml` builds the static export and runs
-  `wrangler pages deploy out` with a daily schedule (the sitemap picks up new tracks).
-  Same two Cloudflare secrets, optional `KYUM_SITE_URL` / `KYUM_API_URL` variables.
+  `STREAMER_BASE_URL` / `STREAMER_PUBLIC_URL`. Its GitHub workflow (load tests,
+  clippy) was removed with the rest of the non-HF Actions; `scripts/load_test.py`
+  still runs locally against the origin and the streamer.
+* Kyum: deploys from Cloudflare's dashboard build (the GitHub workflow was removed
+  with the rest of the non-HF Actions); `wrangler.toml` pins the Pages project.
   See [Kyum/README.md](Kyum/README.md).
 
 ## Layout
