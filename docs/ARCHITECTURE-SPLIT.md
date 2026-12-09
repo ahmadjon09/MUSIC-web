@@ -40,12 +40,10 @@ Python-only library, it stays; if it only needs bytes and a signature, it moves.
 ## How the two talk
 
 * The browser never talks to both for one asset: `resolve` returns a
-  `stream_url`, and that URL points at the streamer when its `/healthz` has
-  just answered `ok` **and reported a non-empty cache** — otherwise at the API
-  itself. One probe per 30 s, remembered; a resolve never waits on a sick
-  streamer. The cache check matters after a restart: a streamer that is up but
-  cold would make every ticket a two-hop miss, which is strictly worse than
-  serving from the API.
+  `stream_url`, and that URL points at the streamer when `/healthz` reports it
+  ready. An empty cache is still eligible: the first request streams through
+  while the streamer fills its disk for later cache hits. One probe per 30 s,
+  remembered; on failure, resolves fall back to the API.
 * The streamer talks to the API only on a cache miss, forwarding the same
   `s`/`exp`/`sig` it was given. It shares `SESSION_SECRET`, so a cache hit
   needs no round trip to decide anything.
@@ -94,8 +92,8 @@ the same contract on one tokio runtime with no children at all.
 | --- | --- | --- |
 | API Space | `STREAMER_BASE_URL` | streamer address for health checks — production: `https://johny7d-auralis2rustedit.hf.space` (empty = disabled, API serves audio itself) |
 | API Space | `STREAMER_PUBLIC_URL` | what browsers get in `stream_url` (defaults to the base; same production URL when it differs) |
-| streamer Space | `SESSION_SECRET` | shared with the API |
-| streamer Space | `ORIGIN_BASE` | the API's `/api/v1/stream` origin |
+| streamer Space | `SESSION_SECRET` | must exactly match the API Space secret; set it in Space Settings → Variables and secrets |
+| streamer Space | `ORIGIN_BASE` | the API origin; defaults to `https://ahmadjon09-jdsa8d.hf.space` |
 
 ## Load test
 

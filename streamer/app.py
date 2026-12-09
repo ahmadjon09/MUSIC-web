@@ -148,7 +148,9 @@ class Config:
         return cls(
             port=_env_int("PORT", 7860),
             session_secret=session_secret,
-            origin_base=_env_str("ORIGIN_BASE", "http://127.0.0.1:7860").rstrip("/"),
+            origin_base=(
+                _env_str("ORIGIN_BASE", "") or "https://ahmadjon09-jdsa8d.hf.space"
+            ).rstrip("/"),
             cache_dir=Path(_env_str("STREAMER_CACHE_DIR", "./stream-cache")),
             cache_max_bytes=_env_int("STREAMER_CACHE_BYTES", 2_000_000_000),
             cache_ttl_seconds=_env_int("STREAMER_CACHE_TTL_SECONDS", 7 * 86400),
@@ -385,6 +387,10 @@ class AppState:
     fills: set[str] = field(default_factory=set)
     fill_tasks: set[asyncio.Task] = field(default_factory=set)
     fill_slots: asyncio.Semaphore | None = None
+    started_at: float = field(default_factory=time.time)
+    stream_requests: int = 0
+    cache_hits: int = 0
+    cache_misses: int = 0
 
     @classmethod
     def new(cls, cfg: Config) -> "AppState":
@@ -694,6 +700,10 @@ def build_app() -> FastAPI:
             {
                 "status": "ok",
                 "version": VERSION,
+                "uptime_seconds": max(0, int(time.time() - state.started_at)),
+                "stream_requests": state.stream_requests,
+                "cache_hits": state.cache_hits,
+                "cache_misses": state.cache_misses,
                 "cache": {
                     "tracks": tracks,
                     "bytes": bytes_used,
@@ -721,12 +731,15 @@ def build_app() -> FastAPI:
             return error_response(403, err.code, err.message)
 
         range_header = request.headers.get("range")
+        state.stream_requests += 1
 
         # Cache hit: the file's own bytes, no origin involved.
         size = Cache.size_of(cached)
         if size is not None:
+            state.cache_hits += 1
             return await serve_file(cached, size, range_header)
 
+        state.cache_misses += 1
         # Cache miss: the listener hears the origin's answer at once while the
         # file fills in the background for everyone after them.
         forwarded = forward_query(sid, exp, sig)

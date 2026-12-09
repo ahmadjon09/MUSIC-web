@@ -47,10 +47,10 @@ def test_streamer_readme_is_a_gradio_sdk_space_readme() -> None:
     assert "short_description:" in readme
 
 
-def test_api_falls_back_when_the_streamer_is_unconfigured() -> None:
-    """Without STREAMER_BASE_URL the resolve URL must stay this process's own."""
+def test_api_defaults_to_the_configured_second_space() -> None:
+    """Production resolves target the stream Space unless an operator overrides it."""
     config = (ROOT / "server" / "src" / "core" / "config.py").read_text()
-    assert 'streamer_base_url=env_str("STREAMER_BASE_URL", "")' in config
+    assert 'env_str("STREAMER_BASE_URL", "") or "https://johny7d-auralis2rustedit.hf.space"' in config
     # Kyum's origins are on the default allow-list even if the variable is forgotten.
     assert '"https://kyum.vebox.uz"' in config
     assert '"https://kyum.uz"' in config
