@@ -41,11 +41,19 @@ Python-only library, it stays; if it only needs bytes and a signature, it moves.
 
 * The browser never talks to both for one asset: `resolve` returns a
   `stream_url`, and that URL points at the streamer when its `/healthz` has
-  just answered `ok` — otherwise at the API itself. One probe per 30 s,
-  remembered; a resolve never waits on a sick streamer.
+  just answered `ok` **and reported a non-empty cache** — otherwise at the API
+  itself. One probe per 30 s, remembered; a resolve never waits on a sick
+  streamer. The cache check matters after a restart: a streamer that is up but
+  cold would make every ticket a two-hop miss, which is strictly worse than
+  serving from the API.
 * The streamer talks to the API only on a cache miss, forwarding the same
   `s`/`exp`/`sig` it was given. It shares `SESSION_SECRET`, so a cache hit
   needs no round trip to decide anything.
+* A cold track makes the API answer `503 overloaded` (`Retry-After`) until it
+  has encoded a first block. Both the proxied response and the background fill
+  wait that out; otherwise the listener's `<audio>` reads the origin's JSON as
+  a dead source and the fill never completes — the failure mode where the
+  streamer's cache stayed empty while the API's own filled up.
 * Signatures are the API's existing scheme
   (`base64url(HMAC-SHA256(secret, "stream:{id}:{sid}:{exp}"))`), implemented
   byte-for-byte on both sides (the Python Space and the Rust reference), so
@@ -55,8 +63,9 @@ Python-only library, it stays; if it only needs bytes and a signature, it moves.
 
 | Failure | What the listener hears |
 | --- | --- |
-| streamer down / unhealthy | `resolve` falls back to the API's own `/stream`; playback continues |
+| streamer down / unhealthy / cold cache | `resolve` falls back to the API's own `/stream`; playback continues |
 | API down | cache hits keep playing from the streamer's disk; only an uncached track fails |
+| origin busy with a cold track (`503 overloaded`) | retried for a few seconds, then cached; the listener is not handed an error body as audio |
 | streamer's origin fetch fails mid-fill | the proxied response the listener already has is unaffected; the fill retries on the next miss |
 | session ended | links die with their `exp` (≤ 10 min); the API additionally rejects ended sessions on its own `/stream` |
 

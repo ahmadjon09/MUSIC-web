@@ -264,6 +264,15 @@ function wire(): void {
   });
   onAudio("failed", () => {
     const state = usePlayer.getState();
+    const track = state.queue[state.index];
+    // Say why the sound moved on: a silent skip looks like the app restarted the
+    // track at 0:00 for no reason.
+    if (track) {
+      usePlayer.setState({ error: "Bu trekni ijro etib bo'lmadi. Keyingisiga o'tildi." });
+      void import("@/stores/ui").then(({ useUi }) =>
+        useUi.getState().toast("Bu trekni ijro etib bo'lmadi. Keyingisiga o'tildi."),
+      );
+    }
     state.next(true).catch(() => undefined);
   });
 }

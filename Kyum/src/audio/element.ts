@@ -38,6 +38,13 @@ let loadedId: string | null = null;
 let loadToken = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retries = 0;
+/** The pending "seek here once the new source reports metadata" handler. */
+let restore: (() => void) | null = null;
+
+function detachRestore(): void {
+  if (restore) el?.removeEventListener("loadedmetadata", restore);
+  restore = null;
+}
 
 function ensureElement(): HTMLAudioElement {
   if (el) return el;
@@ -64,8 +71,12 @@ async function ticketUrl(trackId: string): Promise<string> {
  * Point the element at a track. Resolves once the source is set; playback
  * starts with `resume()`. A stale resolution (user skipped) is dropped by
  * comparing the token captured when this call began.
+ *
+ * `startAt` carries a position across a *recovery* reload (the signed URL
+ * expired mid-track). A real track change never passes one: `retries` resets
+ * only then, so the retry budget survives the reloads `recover()` makes.
  */
-export async function loadTrack(trackId: string): Promise<void> {
+export async function loadTrack(trackId: string, options: { recover?: boolean; startAt?: number } = {}): Promise<void> {
   const token = ++loadToken;
   const audio = ensureElement();
   if (retryTimer) {
@@ -74,14 +85,32 @@ export async function loadTrack(trackId: string): Promise<void> {
   }
   const url = await ticketUrl(trackId);
   if (token !== loadToken) return; // the listener moved on
+  const sameTrack = loadedId === trackId;
   loadedId = trackId;
-  retries = 0;
+  // A track change starts the budget over; a retry of the same track must not,
+  // or `recover()` would reload forever instead of giving up.
+  if (!sameTrack && !options.recover) retries = 0;
+  // A restore queued for the outgoing source must never fire on this one: that
+  // is how a fresh track used to inherit the previous track's playhead.
+  detachRestore();
   audio.src = url;
   audio.load();
+  if (options.startAt !== undefined && options.startAt > 0) {
+    const seekTo = options.startAt;
+    restore = () => {
+      detachRestore();
+      if (token === loadToken) audio.currentTime = seekTo;
+    };
+    audio.addEventListener("loadedmetadata", restore);
+  }
   emit("state", "loading");
 }
 
-/** Called when playback fails: re-resolve once (expired ticket), then back off. */
+/**
+ * Called when playback fails: re-resolve the same track and resume where the
+ * listener was, backing off. After three attempts the track is really dead —
+ * the store moves on instead of retrying it forever.
+ */
 export async function recover(reason: "error" | "stalled"): Promise<boolean> {
   if (!loadedId) return false;
   if (retries >= 3) {
@@ -93,8 +122,9 @@ export async function recover(reason: "error" | "stalled"): Promise<boolean> {
   await new Promise((resolve) => {
     retryTimer = setTimeout(resolve, delay);
   });
+  const resumeAt = ensureElement().currentTime || 0;
   try {
-    await loadTrack(loadedId);
+    await loadTrack(loadedId, { recover: true, startAt: resumeAt });
     const audio = ensureElement();
     await audio.play();
     return true;

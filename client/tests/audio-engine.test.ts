@@ -26,7 +26,7 @@ class FakeAudio {
   playbackRate = 1;
   preload = 'auto';
   readyState = 0;
-  error = null;
+  error: { code: number; message: string } | null = null;
   buffered = { length: 0, end: () => 0 };
   playCalls = 0;
   private source = '';
@@ -430,6 +430,32 @@ describe('a lost connection', () => {
     mod.usePlayer.getState().playQueue([makeTrack('222'), makeTrack('333')], 0);
     await vi.waitFor(() => expect(mod.usePlayer.getState().error).toMatch(/isn't available/));
     expect(mod.usePlayer.getState().error).not.toMatch(/404|not_found/);
+  });
+
+  it('stops retrying a source that keeps dying a few seconds in, and moves on', async () => {
+    // What cold playback used to look like: the element starts, plays a moment,
+    // then errors. Clearing the retry count on every `playing` turned that into an
+    // endless retry of the same track; after the budget it must skip instead.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mod.usePlayer.getState().playQueue([makeTrack('111'), makeTrack('333')], 0);
+      await vi.waitFor(() => expect(el.currentSrc).toContain('/stream/111'));
+
+      for (let death = 0; death < 6; death += 1) {
+        el.duration = 210;
+        el.error = { code: 2, message: 'network' } as unknown as MediaError; // MEDIA_ERR_NETWORK
+        el.emit('loadedmetadata');
+        el.paused = false;
+        el.emit('playing');
+        el.emit('error');
+        await vi.advanceTimersByTimeAsync(2000);
+        await settle();
+      }
+
+      await vi.waitFor(() => expect(mod.usePlayer.getState().queue[mod.usePlayer.getState().index]?.id).toBe('333'));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
