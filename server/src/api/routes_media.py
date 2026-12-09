@@ -23,16 +23,15 @@ router = APIRouter()
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _MIN_BLOCK_BYTES = 96 * 1024
-_DEFAULT_BLOCK_BYTES = 128 * 1024  # ~5 s at 160 kbps MP3
+_DEFAULT_BLOCK_BYTES = 384 * 1024  # ~15 s at 160 kbps MP3
 _MAX_BLOCK_BYTES = 1024 * 1024
-# Short blocks: playback starts sooner and a dropped connection costs less to resume.
-# The proxy only waits for the bytes it already has, so five seconds costs the same
-# CPU per byte as thirty; it is a few more Range requests, not more transcoding.
-_CHUNK_SECONDS = 5
+# Keep a larger playback buffer between Range requests. The first byte still streams
+# immediately; fewer follow-up requests reduce audible stalls on slow connections.
+_CHUNK_SECONDS = 15
 
 
 def _stream_block_bytes(entry: Any, total: int) -> int:
-    """Target byte window for ~5 seconds of audio so playback starts fast and seeks smoothly."""
+    """Target byte window for about 15 seconds, limiting follow-up Range requests."""
     duration_ms = int(getattr(entry, "duration_ms", 0) or 0)
     if duration_ms >= 5_000 and total > 0:
         bytes_per_sec = total / (duration_ms / 1000.0)
