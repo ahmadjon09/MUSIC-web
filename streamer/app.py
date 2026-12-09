@@ -1,0 +1,713 @@
+"""Auralis Streamer — FastAPI application with the Gradio status page mounted at "/".
+
+This file is the Space entrypoint (``app_file: app.py`` in README.md, Gradio
+SDK). The Space runs ``python app.py``; the ``__main__`` block at the bottom
+starts the single uvicorn server on port 7860, which serves both the streamer
+(/stream/{id}, /healthz) and the mounted Gradio status page (/).
+
+The contract is byte-for-byte the one the catalogue API signs and the old Rust
+implementation served (``rust/streamer/`` in this repository is that reference
+implementation):
+
+* ``GET /stream/{track_id}?s=<sid>&exp=<unix>&sig=<b64url_nopad HMAC-SHA256>``
+  with ``sig = HMAC-SHA256(SESSION_SECRET, "stream:{track_id}:{sid}:{exp}")``
+  — the same scheme as ``server/src/core/security.py:stream_signature``.
+* Single-range ``Range`` only (``bytes=a-b`` / ``bytes=a-`` / ``bytes=-n``);
+  everything else is 416, never a guess.
+* Local byte cache filled in the background; a cache hit never touches the API.
+* Errors are ``{"error": {"code", "message"}}``; /healthz reports cache stats.
+
+Run locally:   SESSION_SECRET=dev-secret ORIGIN_BASE=http://127.0.0.1:7860 python app.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import logging
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, AsyncIterator, Iterable, Optional
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
+
+VERSION = "0.2.0"
+log = logging.getLogger("streamer.app")
+
+logging.basicConfig(level=os.environ.get("LOG_LEVEL", "info"))
+
+
+# --------------------------------------------------------------------------- #
+# configuration — same environment variables as the Rust reference
+# --------------------------------------------------------------------------- #
+def _env_str(name: str, default: str) -> str:
+    value = os.environ.get(name, "")
+    value = value.strip()
+    return value if value else default
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(str(os.environ.get(name, "")).strip() or default)
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True)
+class Config:
+    port: int
+    session_secret: str
+    origin_base: str
+    cache_dir: Path
+    cache_max_bytes: int
+    cache_ttl_seconds: int
+    max_fill_bytes: int
+    fill_concurrency: int
+    connect_timeout_ms: int
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        session_secret = _env_str("SESSION_SECRET", "")
+        if not session_secret:
+            raise SystemExit(
+                "SESSION_SECRET is not set: stream links cannot be verified without it"
+            )
+        return cls(
+            port=_env_int("PORT", 7860),
+            session_secret=session_secret,
+            origin_base=_env_str("ORIGIN_BASE", "http://127.0.0.1:7860").rstrip("/"),
+            cache_dir=Path(_env_str("STREAMER_CACHE_DIR", "./stream-cache")),
+            cache_max_bytes=_env_int("STREAMER_CACHE_BYTES", 2_000_000_000),
+            cache_ttl_seconds=_env_int("STREAMER_CACHE_TTL_SECONDS", 7 * 86400),
+            max_fill_bytes=_env_int("STREAMER_MAX_FILL_BYTES", 90 * 1024 * 1024),
+            fill_concurrency=max(1, _env_int("STREAMER_FILL_CONCURRENCY", 4)),
+            connect_timeout_ms=max(1_000, _env_int("STREAMER_CONNECT_TIMEOUT_MS", 5_000)),
+        )
+
+
+# --------------------------------------------------------------------------- #
+# auth — byte-for-byte the scheme the API signs with
+# --------------------------------------------------------------------------- #
+class LinkError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+MALFORMED = LinkError("stream_link_invalid", "Stream link is malformed.")
+EXPIRED = LinkError("stream_link_invalid", "Stream link expired. Re-request the track.")
+MISMATCH = LinkError("stream_link_invalid", "Stream link signature mismatch.")
+
+
+def signature(secret: str, track_id: str, sid: str, expires: int) -> str:
+    message = f"stream:{track_id}:{sid}:{expires}"
+    digest = hmac.new(secret.encode(), message.encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def verify(
+    secret: str, track_id: str, sid: str, expires: str, sig: str, now: int
+) -> None:
+    try:
+        exp = int(expires)
+    except (TypeError, ValueError) as exc:
+        raise MALFORMED from exc
+    if exp <= now:
+        raise EXPIRED
+    expected = signature(secret, track_id, sid, exp)
+    if not hmac.compare_digest(expected, sig):
+        raise MISMATCH
+
+
+# --------------------------------------------------------------------------- #
+# range — one range only, same semantics as the API's parser
+# --------------------------------------------------------------------------- #
+class RangeError(Exception):
+    """Malformed or unsatisfiable Range header (416)."""
+
+
+def parse_range(header: Optional[str], size: int) -> Optional[tuple[int, int]]:
+    """``None`` → whole file (200); ``(start, end)`` inclusive → 206; raise → 416."""
+    if header is None:
+        return None
+    raw = header.strip()
+    if not raw.startswith("bytes="):
+        raise RangeError()
+    spec = raw[len("bytes=") :]
+    if "," in spec:
+        raise RangeError()  # multi-range: refused, like the API does
+    if "-" not in spec:
+        raise RangeError()
+    start_raw, end_raw = spec.split("-", 1)
+    if start_raw.strip() == "":
+        try:
+            suffix = int(end_raw.strip())
+        except ValueError as exc:
+            raise RangeError() from exc
+        if suffix == 0 or size == 0:
+            raise RangeError()
+        return (max(0, size - suffix), size - 1)
+    try:
+        start = int(start_raw.strip())
+    except ValueError as exc:
+        raise RangeError() from exc
+    if size == 0 or start >= size:
+        raise RangeError()
+    end_raw = end_raw.strip()
+    if end_raw == "":
+        return (start, size - 1)
+    try:
+        end = int(end_raw)
+    except ValueError as exc:
+        raise RangeError() from exc
+    if end < start:
+        raise RangeError()
+    return (start, min(end, size - 1))
+
+
+# --------------------------------------------------------------------------- #
+# cache — one file per track, whitelisted ids, trimmed by age then size
+# --------------------------------------------------------------------------- #
+class Cache:
+    def __init__(self, directory: Path, max_bytes: int, ttl_seconds: int) -> None:
+        self.dir = directory
+        self.max_bytes = max_bytes
+        self.ttl = max(60, ttl_seconds)
+        self.dir.mkdir(parents=True, exist_ok=True)
+
+    def path_for(self, track_id: str) -> Optional[Path]:
+        """The cache file for `track_id`, or None when the id is not a shape this
+        server ever issues — nothing user-supplied reaches the filesystem."""
+        issued = (
+            0 < len(track_id) <= 64
+            and re.fullmatch(r"[A-Za-z0-9]+", track_id) is not None
+        )
+        if not issued:
+            return None
+        return self.dir / f"{track_id}.mp3"
+
+    def tmp_for(self, track_id: str) -> Optional[Path]:
+        path = self.path_for(track_id)
+        return path.with_suffix(".part") if path else None
+
+    @staticmethod
+    def size_of(path: Path) -> Optional[int]:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return None
+        return size if path.is_file() and size > 0 else None
+
+    @staticmethod
+    def touch(path: Path) -> None:
+        """Record a hit so the trimmer treats this file as recently used."""
+        try:
+            os.utime(path)
+        except OSError:
+            pass
+
+    @staticmethod
+    def commit(tmp: Path, final: Path) -> None:
+        """Move a finished `.part` into place; a file that appeared meanwhile wins."""
+        try:
+            tmp.replace(final)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            if not final.exists():
+                raise
+
+    def trim(self) -> int:
+        """Drop stale partials and old files, then trim to the size ceiling
+        (oldest access first). Returns the bytes freed."""
+        freed = 0
+        now = time.time()
+        try:
+            entries = list(self.dir.iterdir())
+        except OSError:
+            return 0
+        finished: list[tuple[Path, int, float]] = []
+        for path in entries:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            age = now - stat.st_mtime
+            if path.suffix == ".part":
+                # A fill that died mid-write must not sit on the disk.
+                if age > 3600:
+                    try:
+                        path.unlink()
+                        freed += stat.st_size
+                    except OSError:
+                        pass
+                continue
+            if age > self.ttl:
+                try:
+                    path.unlink()
+                    freed += stat.st_size
+                except OSError:
+                    pass
+                continue
+            finished.append((path, stat.st_size, stat.st_mtime))
+
+        total = sum(size for _, size, _ in finished)
+        if total > self.max_bytes:
+            finished.sort(key=lambda item: item[2])  # oldest access first
+            for path, size, _ in finished:
+                if total <= self.max_bytes:
+                    break
+                try:
+                    path.unlink()
+                    total -= size
+                    freed += size
+                except OSError:
+                    pass
+        return freed
+
+    def stats(self) -> tuple[int, int]:
+        files = 0
+        byte_total = 0
+        try:
+            entries = list(self.dir.iterdir())
+        except OSError:
+            return (0, 0)
+        for path in entries:
+            if path.suffix == ".mp3":
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                files += 1
+                byte_total += stat.st_size
+        return (files, byte_total)
+
+
+# --------------------------------------------------------------------------- #
+# process state
+# --------------------------------------------------------------------------- #
+@dataclass
+class AppState:
+    cfg: Config
+    client: httpx.AsyncClient
+    cache: Cache
+    fills: set[str] = field(default_factory=set)
+    fill_tasks: set[asyncio.Task] = field(default_factory=set)
+    fill_slots: asyncio.Semaphore | None = None
+
+    @classmethod
+    def new(cls, cfg: Config) -> "AppState":
+        cache = Cache(cfg.cache_dir, cfg.cache_max_bytes, cfg.cache_ttl_seconds)
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(None, connect=cfg.connect_timeout_ms / 1000),
+            follow_redirects=False,
+            headers={"User-Agent": "streamer/0.2"},
+        )
+        return cls(
+            cfg=cfg,
+            client=client,
+            cache=cache,
+            fill_slots=asyncio.Semaphore(cfg.fill_concurrency),
+        )
+
+
+def error_response(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status, content={"error": {"code": code, "message": message}}
+    )
+
+
+# --------------------------------------------------------------------------- #
+# proxy — pass a Range straight through; fill the cache behind the listener's back
+# --------------------------------------------------------------------------- #
+def forward_query(sid: str, exp: str, sig: str) -> str:
+    """Only these parameters are forwarded; anything else in the query is dropped."""
+    return f"s={sid}&exp={exp}&sig={sig}"
+
+
+def origin_url(state: AppState, track_id: str, query: str) -> str:
+    return f"{state.cfg.origin_base}/api/v1/stream/{track_id}?{query}"
+
+
+PASS_THROUGH = (
+    "content-type",
+    "content-length",
+    "content-range",
+    "accept-ranges",
+    "cache-control",
+    "x-auralis-chunk-seconds",
+    "retry-after",
+)
+
+
+async def forward(
+    state: AppState, track_id: str, query: str, range_header: Optional[str]
+) -> Response:
+    """Proxy the client's Range request to the origin and stream the answer back."""
+    url = origin_url(state, track_id, query)
+    headers = {"Range": range_header} if range_header else None
+    try:
+        request = state.client.build_request("GET", url, headers=headers)
+        origin = await state.client.send(request, stream=True)
+    except httpx.HTTPError as exc:
+        log.warning("origin unreachable track=%s error=%s", track_id, exc)
+        return error_response(502, "upstream_error", "Audio is not available right now.")
+
+    response_headers = [
+        (name, origin.headers[name])
+        for name in PASS_THROUGH
+        if name in origin.headers
+    ]
+
+    async def body() -> AsyncIterator[bytes]:
+        try:
+            async for chunk in origin.aiter_raw():
+                yield chunk
+        finally:
+            await origin.aclose()
+
+    return StreamingResponse(
+        body(), status_code=origin.status_code, headers=dict(response_headers)
+    )
+
+
+def start_fill(state: AppState, track_id: str, query: str) -> None:
+    """Start filling the cache for `track_id` unless a fill is already running."""
+    if track_id in state.fills:
+        return  # another fill is already running for this track
+    state.fills.add(track_id)
+    task = asyncio.create_task(_run_fill(state, track_id, query))
+    state.fill_tasks.add(task)
+    task.add_done_callback(state.fill_tasks.discard)
+
+
+async def _run_fill(state: AppState, track_id: str, query: str) -> None:
+    assert state.fill_slots is not None
+    async with state.fill_slots:
+        try:
+            await fill(state, track_id, query)
+        except Exception as exc:  # noqa: BLE001 - a failed fill is logged, not fatal
+            log.warning("cache fill failed track=%s error=%s", track_id, exc)
+        finally:
+            state.fills.discard(track_id)
+
+
+async def fill(state: AppState, track_id: str, query: str) -> None:
+    """Pull the whole file from the origin in blocks (the origin caps open-ended
+    ranges, so one request is never the whole file) and commit it locally."""
+    final_path = state.cache.path_for(track_id)
+    if final_path is None:
+        raise ValueError("bad track id")
+    if Cache.size_of(final_path) is not None:
+        return  # already filled
+    tmp_path = state.cache.tmp_for(track_id)
+    if tmp_path is None:
+        raise ValueError("bad track id")
+
+    url = origin_url(state, track_id, query)
+    offset = 0
+    tmp_path.unlink(missing_ok=True)
+    try:
+        with open(tmp_path, "wb") as out:
+            while True:
+                try:
+                    request = state.client.build_request(
+                        "GET", url, headers={"Range": f"bytes={offset}-"}
+                    )
+                    response = await state.client.send(request, stream=True)
+                except httpx.HTTPError as exc:
+                    raise ValueError(f"origin: {exc}") from exc
+                status = response.status_code
+                content_type = response.headers.get("content-type", "")
+                if not content_type.startswith("audio/"):
+                    await response.aclose()
+                    raise ValueError(f"origin answered {status} with {content_type}")
+                try:
+                    if status == 200:
+                        # The origin ignored the range: this body is the whole file.
+                        async for chunk in response.aiter_raw():
+                            out.write(chunk)
+                        break
+                    if status != 206:
+                        raise ValueError(f"origin answered {status}")
+                    bounds = _content_range(response.headers.get("content-range"))
+                    if bounds is None:
+                        raise ValueError("206 without Content-Range")
+                    start, end, total = bounds
+                    if start != offset:
+                        raise ValueError(f"origin skipped from {offset} to {start}")
+                    if total > state.cfg.max_fill_bytes:
+                        raise ValueError(f"file of {total} bytes is too large to cache")
+                    async for chunk in response.aiter_raw():
+                        out.write(chunk)
+                    offset = end + 1
+                    if offset >= total:
+                        break
+                finally:
+                    await response.aclose()
+        Cache.commit(tmp_path, final_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    stored = Cache.size_of(final_path) or offset
+    log.info("cache fill complete track=%s bytes=%s", track_id, stored)
+
+
+def _content_range(raw: Optional[str]) -> Optional[tuple[int, int, int]]:
+    """`bytes start-end/total` out of a `Content-Range` header."""
+    if not raw or not raw.startswith("bytes "):
+        return None
+    rest = raw[len("bytes ") :]
+    if "/" not in rest or "-" not in rest:
+        return None
+    range_part, total_raw = rest.split("/", 1)
+    start_raw, end_raw = range_part.split("-", 1)
+    try:
+        return (int(start_raw), int(end_raw), int(total_raw))
+    except ValueError:
+        return None
+
+
+def file_headers(size: int, window: Optional[tuple[int, int]]) -> list[tuple[str, str]]:
+    """Headers a served file always carries."""
+    if window is not None:
+        start, end = window
+        length = end - start + 1
+        content_range = f"bytes {start}-{end}/{size}"
+    else:
+        length = size
+        content_range = None
+    headers = [
+        ("content-type", "audio/mpeg"),
+        ("accept-ranges", "bytes"),
+        ("content-length", str(length)),
+        ("cache-control", "public, max-age=3600"),
+        ("x-streamer", "hit"),
+    ]
+    if content_range is not None:
+        headers.append(("content-range", content_range))
+    return headers
+
+
+# --------------------------------------------------------------------------- #
+# routes
+# --------------------------------------------------------------------------- #
+def build_app() -> FastAPI:
+    application = FastAPI(
+        docs_url=None, redoc_url=None, openapi_url=None, title="Auralis Streamer"
+    )
+    application.state.streamer = AppState.new(Config.from_env())
+
+    @application.get("/healthz")
+    async def healthz(request: Request) -> JSONResponse:
+        state: AppState = request.app.state.streamer
+        tracks, bytes_used = state.cache.stats()
+        return JSONResponse(
+            {
+                "status": "ok",
+                "version": VERSION,
+                "cache": {
+                    "tracks": tracks,
+                    "bytes": bytes_used,
+                    "max_bytes": state.cfg.cache_max_bytes,
+                },
+            }
+        )
+
+    @application.get("/stream/{track_id}")
+    async def stream(track_id: str, request: Request) -> Response:
+        state: AppState = request.app.state.streamer
+
+        # An id that was never issued must not reach the filesystem or the origin.
+        cached = state.cache.path_for(track_id)
+        if cached is None:
+            return error_response(404, "not_found", "Track not found.")
+
+        params = request.query_params
+        sid, exp, sig = params.get("s"), params.get("exp"), params.get("sig")
+        if sid is None or exp is None or sig is None:
+            return error_response(403, MALFORMED.code, MALFORMED.message)
+        try:
+            verify(state.cfg.session_secret, track_id, sid, exp, sig, int(time.time()))
+        except LinkError as err:
+            return error_response(403, err.code, err.message)
+
+        range_header = request.headers.get("range")
+
+        # Cache hit: the file's own bytes, no origin involved.
+        size = Cache.size_of(cached)
+        if size is not None:
+            return await serve_file(cached, size, range_header)
+
+        # Cache miss: the listener hears the origin's answer at once while the
+        # file fills in the background for everyone after them.
+        forwarded = forward_query(sid, exp, sig)
+        start_fill(state, track_id, forwarded)
+        return await forward(state, track_id, forwarded, range_header)
+
+    _mount_status_page(application)
+    return application
+
+
+async def serve_file(path: Path, size: int, range_header: Optional[str]) -> Response:
+    try:
+        window = parse_range(range_header, size)
+    except RangeError:
+        return Response(
+            status_code=416,
+            headers={"Content-Range": f"bytes */{size}", "Accept-Ranges": "bytes"},
+        )
+
+    if window is not None:
+        start, end = window
+        length = end - start + 1
+        status = 206
+    else:
+        start, length = 0, size
+        status = 200
+
+    try:
+        handle = open(path, "rb")
+    except OSError:
+        # Evicted between the size check and this open: fail this one request
+        # so the next one refills, never serve a short body.
+        log.warning("cache file vanished path=%s", path)
+        return error_response(502, "upstream_error", "Audio is not available right now.")
+    Cache.touch(path)
+
+    def reader() -> Iterable[bytes]:
+        with handle:
+            handle.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = handle.read(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+
+    return StreamingResponse(
+        reader(), status_code=status, headers=dict(file_headers(size, window))
+    )
+
+
+# --------------------------------------------------------------------------- #
+# the Gradio status page (mirrors server/src/status_page.py: one quiet sheet,
+# no controls, no queued events — it polls /healthz so the dot tells the truth)
+# --------------------------------------------------------------------------- #
+SHEET_HTML = """
+<div class="streamer-status">
+  <style>
+    .streamer-status{--bg:#12110f;--s1:#191815;--line:rgba(255,244,224,.075);
+      --text:#f5f0e6;--dim:#b9b2a3;--accent:#e8a33d;--ok:#5fa97e;--bad:#e0574b;
+      position:fixed;inset:0;background:var(--bg);color:var(--text);
+      font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+      display:grid;place-items:center;padding:24px;overflow:auto;z-index:9999}
+    .streamer-status *{box-sizing:border-box}
+    .sheet{width:100%;max-width:560px;background:var(--s1);border:1px solid var(--line);
+      border-radius:16px;padding:40px 40px 32px;position:relative}
+    .sheet::before{content:"";position:absolute;inset:0 auto auto 0;width:100%;height:2px;
+      background:linear-gradient(90deg,var(--accent),transparent 65%);border-radius:16px 16px 0 0;opacity:.85}
+    h1{font-size:22px;margin:0 0 4px;letter-spacing:.2px}
+    .sub{color:var(--dim);font-size:13px;margin:0 0 24px}
+    .row{display:flex;justify-content:space-between;align-items:center;padding:11px 0;
+      border-top:1px solid var(--line);font-size:13.5px}
+    .row .k{color:var(--dim)}
+    .row .v{font-variant-numeric:tabular-nums}
+    .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--bad);margin-right:7px;vertical-align:1px}
+    .dot.ok{background:var(--ok)}
+    .route{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:var(--accent)}
+    .foot{margin-top:22px;color:var(--dim);font-size:12px;line-height:1.55}
+  </style>
+  <div class="sheet">
+    <h1>Auralis Streamer</h1>
+    <p class="sub">Range-request audio proxy in front of the catalogue API</p>
+    <div class="row"><span class="k">Status</span>
+      <span class="v"><span class="dot" id="st-dot"></span><span id="st-state">checking…</span></span></div>
+    <div class="row"><span class="k">Cache</span><span class="v" id="st-cache">—</span></div>
+    <div class="row"><span class="k">Cached bytes</span><span class="v" id="st-bytes">—</span></div>
+    <div class="row"><span class="k">Stream route</span>
+      <span class="v route">GET /stream/{id}?s=&lt;sid&gt;&amp;exp=&lt;unix&gt;&amp;sig=&lt;hmac&gt;</span></div>
+    <div class="row"><span class="k">Health</span><span class="v route">GET /healthz</span></div>
+    <p class="foot">Links are HMAC-SHA256 signed by the API and expire in five
+    minutes. This page polls <span class="route">/healthz</span>; the real
+    surface is the two routes above.</p>
+  </div>
+</div>
+"""
+
+SHEET_JS = """
+async function poll() {
+  try {
+    const r = await fetch('/healthz', {cache: 'no-store'});
+    const j = await r.json();
+    const ok = j.status === 'ok';
+    document.getElementById('st-dot').className = 'dot' + (ok ? ' ok' : '');
+    document.getElementById('st-state').textContent = ok ? 'ok' : 'degraded';
+    if (j.cache) {
+      document.getElementById('st-cache').textContent = j.cache.tracks + ' tracks';
+      document.getElementById('st-bytes').textContent =
+        (j.cache.bytes / 1048576).toFixed(1) + ' / ' +
+        (j.cache.max_bytes / 1048576).toFixed(0) + ' MB';
+    }
+  } catch (e) {
+    document.getElementById('st-dot').className = 'dot';
+    document.getElementById('st-state').textContent = 'unreachable';
+  }
+}
+poll();
+setInterval(poll, 10000);
+"""
+
+
+def _mount_status_page(application: FastAPI) -> None:
+    """Mount Gradio at '/' after the API routes so it never shadows them."""
+    try:
+        import gradio as gr
+
+        with gr.Blocks(title="Auralis Streamer", analytics_enabled=False) as blocks:
+            gr.HTML(SHEET_HTML, container=False, show_label=False, js_on_load=SHEET_JS)
+
+        gr.mount_gradio_app(
+            application,
+            blocks,
+            path="/",
+            show_error=False,
+            footer_links=[],
+            theme=gr.themes.Base(),
+            ssr_mode=False,
+            server_port=int(os.environ.get("PORT", "7860")),
+        )
+        application.state.gradio_blocks = blocks
+        log.info("gradio status page mounted at /")
+    except Exception as exc:  # noqa: BLE001 - a failed mount must not kill the streamer
+        log.warning("gradio mount failed; serving fallback status: %s", str(exc)[:200])
+
+        @application.get("/", include_in_schema=False)
+        async def fallback_status() -> PlainTextResponse:
+            return PlainTextResponse("Auralis Streamer — see /healthz")
+
+
+app = build_app()
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        "app:app",
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "7860")),
+        log_level="info",
+        proxy_headers=True,
+        forwarded_allow_ips="*",
+        # A stream that outlives SIGTERM must not hold the port open forever.
+        timeout_graceful_shutdown=20,
+    )

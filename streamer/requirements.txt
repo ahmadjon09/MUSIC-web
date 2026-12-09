@@ -1,0 +1,11 @@
+# Auralis streamer — exact pins, mirroring server/requirements.txt.
+#
+# pydantic is capped by the Space builder, not by taste: Hugging Face installs
+# gradio[oauth,mcp]==<sdk_version> alongside this file, and gradio 6.31.0's
+# "mcp" extra requires pydantic>=2.11.10,<=2.12.5. Keep pydantic within that
+# range until sdk_version moves.
+fastapi==0.162.2
+uvicorn[standard]==0.54.0
+gradio==6.31.0
+pydantic==2.12.5
+httpx==0.28.1
