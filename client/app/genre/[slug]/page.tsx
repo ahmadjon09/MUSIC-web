@@ -32,10 +32,10 @@ export async function generateMetadata({
   const label = GENRE_LABELS[slug] ?? slug.replace(/-/g, ' ');
   return makeNextMetadata({
     title: `${label} Songs & Playlists`,
-    description: `Stream the best ${label} songs, artists and curated mixes online on Auralis.`,
+    description: `Stream the best ${label} songs, artists and curated mixes online on KYUM.`,
     path: `/genre/${slug}`,
     keywords: [label, `${label} music`, `${label} songs`],
-    image: staticOgImage('genre', slug, { title: label, artist: 'Curated genre stream on Auralis' }),
+    image: staticOgImage('genre', slug, { title: label, artist: 'Curated genre stream on KYUM' }),
   });
 }
 
@@ -48,10 +48,10 @@ export default async function GenreSlugRoute({
   const label = GENRE_LABELS[slug] ?? slug.replace(/-/g, ' ');
   const meta: StaticRouteMeta = {
     title: `${label} Songs & Playlists`,
-    description: `Stream the best ${label} songs, artists and curated mixes online on Auralis.`,
+    description: `Stream the best ${label} songs, artists and curated mixes online on KYUM.`,
     path: `/genre/${slug}`,
     keywords: [label, `${label} music`, `${label} songs`],
-    image: staticOgImage('genre', slug, { title: label, artist: 'Curated genre stream on Auralis' }),
+    image: staticOgImage('genre', slug, { title: label, artist: 'Curated genre stream on KYUM' }),
   };
   return <StaticRouteShell meta={meta} />;
 }

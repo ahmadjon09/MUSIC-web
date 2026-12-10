@@ -1,0 +1,89 @@
+// Dedicated SEO-only Cloudflare Worker:
+// - Generates 1200x630 PNG OG images per page, genre, track, artist & playlist
+// - Serves rich OG/JSON-LD HTML to social & search crawlers and /share/* links
+// - Proxies the live auto-growing /sitemap.xml and domain-matched /robots.txt
+// - Passes all human browser navigation directly to the static SPA unchanged.
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
+  "name": "kyum-seo-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-09",
+  "workers_dev": false,
+  "rules": [
+    {
+      "type": "Data",
+      "globs": ["**/*.ttf"],
+      "fallthrough": true
+    },
+    {
+      "type": "CompiledWasm",
+      "globs": ["**/*.wasm"],
+      "fallthrough": true
+    }
+  ],
+  "routes": [
+    { "pattern": "kyum.uz/", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/sitemap.xml", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/sitemap-*.xml", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/robots.txt", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/og.png", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/og/*", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/share/*", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/track/*", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/artist/*", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/playlist/*", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/genre/*", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/charts", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/genres", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/search", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/recognize", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/about", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/status", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/privacy", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/terms", "zone_name": "kyum.uz" },
+    { "pattern": "kyum.uz/dmca", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/sitemap.xml", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/sitemap-*.xml", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/robots.txt", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/og.png", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/og/*", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/share/*", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/track/*", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/artist/*", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/playlist/*", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/genre/*", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/charts", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/genres", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/search", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/recognize", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/about", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/status", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/privacy", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/terms", "zone_name": "kyum.uz" },
+    { "pattern": "www.kyum.uz/dmca", "zone_name": "kyum.uz" },
+    { "pattern": "auralis.vebox.uz/", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/sitemap.xml", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/sitemap-*.xml", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/robots.txt", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/og.png", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/og/*", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/share/*", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/track/*", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/artist/*", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/playlist/*", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/genre/*", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/charts", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/genres", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/search", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/recognize", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/about", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/status", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/privacy", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/terms", "zone_name": "vebox.uz" },
+    { "pattern": "auralis.vebox.uz/dmca", "zone_name": "vebox.uz" }
+  ],
+  "vars": {
+    "API_ORIGIN": "https://ahmadjon09-jdsa8d.hf.space"
+  }
+}

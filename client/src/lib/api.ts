@@ -319,7 +319,7 @@ export async function apiUpload<T>(path: string, form: FormData, options: Reques
     const payload = await safeJson(response);
     const message = payload?.error?.message ?? t("That upload failed.");
     const error = new ApiError(message, payload?.error?.code ?? 'request_failed', response.status);
-    if (response.status >= 500) console.warn(`[Auralis] API POST ${path} failed (${response.status}): ${message}`);
+    if (response.status >= 500) console.warn(`[KYUM] API POST ${path} failed (${response.status}): ${message}`);
     throw error;
   }
   return absolutizeAssets((await response.json()) as T);
@@ -370,7 +370,7 @@ function reportSourceHeader(header: string | null): void {
   lastSourceWarn = { header, at: now };
   const discovery = states.discovery ?? 'unknown';
   console.warn(
-    `[Auralis] Primary audio catalogue is ${primary} (secondary=${discovery}). Check /api/v1/diagnostics/catalog for details.`,
+    `[KYUM] Primary audio catalogue is ${primary} (secondary=${discovery}). Check /api/v1/diagnostics/catalog for details.`,
   );
 }
 
@@ -453,7 +453,7 @@ async function request<T>(
     const code = payload?.error?.code ?? 'request_failed';
     const message = payload?.error?.message ?? t("That request failed.");
     if (response.status >= 500) {
-      console.warn(`[Auralis] API ${method} ${path} failed (${response.status} ${code}): ${message}`);
+      console.warn(`[KYUM] API ${method} ${path} failed (${response.status} ${code}): ${message}`);
     }
     throw new ApiError(message, code, response.status);
   }

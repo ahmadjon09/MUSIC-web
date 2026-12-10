@@ -4,7 +4,7 @@ import { StaticRouteShell } from '../../src/next/StaticRouteShell';
 
 const ROUTE: StaticRouteMeta = {
   title: 'Profile',
-  description: 'Manage your Auralis account, language, theme and synced library.',
+  description: 'Manage your KYUM account, language, theme and synced library.',
   path: '/profile',
   noindex: true,
 };

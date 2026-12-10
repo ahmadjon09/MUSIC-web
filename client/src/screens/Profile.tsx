@@ -52,7 +52,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 export default function Profile() {
   const locale = useLocale();
-  usePageTitle(t("Profile"), { noindex: true, description: t("Your Auralis account and listening stats.") });
+  usePageTitle(t("Profile"), { noindex: true, description: t("Your KYUM account and listening stats.") });
   const { open } = useModals();
   const user = useAccount((s) => s.user);
   const stats = useAccount((s) => s.stats);
@@ -77,7 +77,7 @@ export default function Profile() {
       const counts = useLibrary.getState().importJson(await picked.text());
       toast.success(t("Imported {v0} likes, {v1} playlists", { v0: counts.likes, v1: counts.playlists }));
     } catch {
-      toast.error(t("That file isn't an Auralis library export."));
+      toast.error(t("That file isn't a KYUM library export."));
     }
     if (file.current) file.current.value = '';
   };
@@ -164,7 +164,7 @@ export default function Profile() {
       </Group>
       <input ref={file} type="file" accept="application/json,.json" className="sr-only" tabIndex={-1} aria-hidden onChange={(event) => void importLibrary(event.target.files?.[0])} />
 
-      <Group title={t("About Auralis")}>
+      <Group title={t("About KYUM")}>
         <Row icon={Activity} label={t("Service status")} hint={t("Live checks and 90 days of history")} to="/status" />
         <Row icon={Info} label={t("About")} to="/about" />
         <Row icon={ShieldCheck} label={t("Privacy")} to="/privacy" />
@@ -177,7 +177,7 @@ export default function Profile() {
             {t("Sign out")}</Button>
         </div>
       )}
-      <p className="mt-6 px-4 text-center text-[12px] text-ink-2">{t("Auralis")}{' '}{__APP_VERSION__}</p>
+      <p className="mt-6 px-4 text-center text-[12px] text-ink-2">{t("KYUM")}{' '}{__APP_VERSION__}</p>
     </div>
   );
 }

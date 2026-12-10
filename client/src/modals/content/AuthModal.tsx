@@ -38,7 +38,7 @@ export default function AuthModal({ args }: ModalContentProps) {
       const account = useAccount.getState();
       if (registering) await account.register(email, password, name.trim(), accepted);
       else await account.login(email, password);
-      toast.success(t('Welcome to Auralis'));
+      toast.success(t('Welcome to KYUM'));
       close();
     } catch (error) {
       setProblem(t(error instanceof AccountFormError ? error.message : t("That didn’t work. Try again.")));

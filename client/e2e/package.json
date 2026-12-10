@@ -2,7 +2,7 @@
   "name": "auralis-e2e",
   "private": true,
   "type": "module",
-  "description": "Real-browser checks for the Auralis web app. Kept apart from the app so building and deploying it never downloads a browser.",
+  "description": "Real-browser checks for the KYUM web app. Kept apart from the app so building and deploying it never downloads a browser.",
   "scripts": {
     "test": "node run.mjs",
     "test:suites": "node --test --test-concurrency=1 --test-timeout=2400000 ./*.test.mjs"

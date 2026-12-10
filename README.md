@@ -80,7 +80,8 @@ Hugging Face deploys (below). More in [docs/CLIENT.md](docs/CLIENT.md#testing).
 Three deployables, two of them Hugging Face Spaces, one of them static:
 
 ```
-browser ──► Cloudflare Pages          client/ (Auralis) · Kyum/ (new client)
+browser ──► Cloudflare Pages          client/ (KYUM static export)
+   │                                  └─ seo-worker/ (SEO-only: /og/*, /share/*, /sitemap.xml, crawler HTML)
    │
    ├─ JSON ──► catalogue API Space    server/  (FastAPI: search, accounts,
    │             │                    recognition, lyrics, artwork, SEO, resolve)
@@ -125,9 +126,10 @@ rest of the non-HF Actions.
   `rust/streamer/` is the original Rust/Docker implementation of the same
   contract, kept as a reference; `scripts/load_test.py` benchmarks origin vs
   streamer locally.
-* Kyum: deploys from Cloudflare's dashboard build (the GitHub workflow was removed
-  with the rest of the non-HF Actions); `wrangler.toml` pins the Pages project.
-  See [Kyum/README.md](Kyum/README.md).
+* SEO Worker: `.github/workflows/deploy-seo-worker.yml` deploys `seo-worker/` on
+  `kyum.uz` and `auralis.vebox.uz` strictly for SEO (1200x630 PNG OG images per
+  page and track, crawler OpenGraph/JSON-LD HTML, `/share/*`, `/sitemap.xml`,
+  and `/robots.txt`). Human browser traffic passes straight to the static app.
 
 ## Layout
 
@@ -147,7 +149,8 @@ server/src/api          FastAPI routers
 server/src/services     catalogue merge, recommendations, accounts, artwork, audio, status, lyrics, recognition
 streamer/              the Python audio streamer (Gradio SDK Space): HMAC verify, Range, byte cache
 rust/streamer           the original Rust implementation of the same contract (reference)
-Kyum/                   the new client: static Next.js export, app router for entity routes
+seo-worker/             the SEO-only Cloudflare Worker: OG PNGs, crawler meta, share links, sitemap
+stream-worker/          the audio-only Cloudflare Worker on dns.vebox.uz/stream/*
 docs/                   architecture, API, decisions, design, deploy guides
 scripts/                anonymity check and its shared word list, load test, Cloudflare clean-up
 ```

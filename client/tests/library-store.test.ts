@@ -218,7 +218,7 @@ describe('export and import', () => {
   });
 
   it('refuses a file that is not a library export', () => {
-    expect(() => lib().importJson(JSON.stringify({ format: 'something-else' }))).toThrow('not an Auralis library export');
+    expect(() => lib().importJson(JSON.stringify({ format: 'something-else' }))).toThrow('not a KYUM library export');
     expect(() => lib().importJson('{broken')).toThrow();
   });
 

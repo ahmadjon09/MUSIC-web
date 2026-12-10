@@ -336,7 +336,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => ({
 
   importJson: (json) => {
     const parsed = JSON.parse(json) as Record<string, unknown>;
-    if (parsed.format && parsed.format !== 'auralis-library') throw new Error(t("That file is not an Auralis library export."));
+    if (parsed.format && parsed.format !== 'auralis-library') throw new Error(t("That file is not a KYUM library export."));
     const state = get();
     const incomingLiked = cleanTracks(parsed.liked);
     const liked = { ...state.liked };

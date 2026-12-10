@@ -4,10 +4,10 @@ import { StaticRouteShell } from '../../src/next/StaticRouteShell';
 
 const ROUTE: StaticRouteMeta = {
   title: 'Top Charts',
-  description: 'What listeners are playing right now — live music charts updated continuously on Auralis.',
+  description: 'What listeners are playing right now — live music charts updated continuously on KYUM.',
   path: '/charts',
   keywords: ['music charts', 'top songs', 'trending music', 'hit songs'],
-  image: staticOgImage('page', 'charts', { title: 'Top Charts', artist: 'Trending right now on Auralis' }),
+  image: staticOgImage('page', 'charts', { title: 'Top Charts', artist: 'Trending right now on KYUM' }),
 };
 
 export const metadata: Metadata = makeNextMetadata(ROUTE);

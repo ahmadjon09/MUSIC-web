@@ -3,7 +3,7 @@ import { makeNextMetadata, staticOgImage, type StaticRouteMeta } from '../src/ne
 import { StaticRouteShell } from '../src/next/StaticRouteShell';
 
 const ROUTE: StaticRouteMeta = {
-  title: 'Auralis — music, everywhere',
+  title: 'KYUM — music, everywhere',
   description: 'Stream music, identify songs and keep your library in sync. Installable, fast and free of clutter.',
   path: '/',
   image: staticOgImage('site'),

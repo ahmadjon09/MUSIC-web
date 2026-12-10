@@ -11,16 +11,16 @@ import { usePageMetadata, useSiteMetadata, type PageMetadata } from '../lib/seo'
  */
 export function usePageTitle(title: string, options: Omit<Partial<PageMetadata>, 'title'> = {}): void {
   useSiteMetadata();
-  const description = options.description ?? `${t('Listen on Auralis')}${title ? ` · ${title}` : ''}`;
+  const description = options.description ?? `${t('Listen on KYUM')}${title ? ` · ${title}` : ''}`;
   const path = options.path ?? (typeof location === 'undefined' ? '/' : location.pathname);
   usePageMetadata({
     ...options,
-    title: title || t('Auralis — music, everywhere'),
+    title: title || t('KYUM — music, everywhere'),
     description,
     path,
   });
   useEffect(() => {
-    if (title) document.title = `${title} · Auralis`;
+    if (title) document.title = `${title} · KYUM`;
   }, [title]);
 }
 

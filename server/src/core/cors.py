@@ -37,7 +37,7 @@ class CorsMiddleware:
 
     PREFLIGHT_HEADERS = (
         "authorization,content-type,x-session-token,x-turnstile-token,"
-        "x-auth-token,x-device-id,if-none-match"
+        "x-auth-token,x-device-id,if-none-match,range,if-range"
     )
     EXPOSE_HEADERS = (
         "content-range,accept-ranges,content-length,etag,retry-after,"
@@ -74,7 +74,7 @@ class CorsMiddleware:
                         "status": 204,
                         "headers": [
                             (b"access-control-allow-origin", str(origin).encode()),
-                            (b"access-control-allow-methods", b"GET,POST,PATCH,PUT,DELETE,OPTIONS"),
+                            (b"access-control-allow-methods", b"GET,HEAD,POST,PATCH,PUT,DELETE,OPTIONS"),
                             (b"access-control-allow-headers", self.PREFLIGHT_HEADERS.encode()),
                             (b"access-control-max-age", b"86400"),
                             (b"vary", b"Origin, Access-Control-Request-Headers"),

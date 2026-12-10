@@ -86,8 +86,10 @@ async function writeSitemap() {
       if (res.ok) {
         const body = await res.text();
         if (body.includes('<urlset')) {
+          const normalizedSite = site.replace(/\/$/, '');
           xml = body
-            .replaceAll('https://auralis.vebox.uz', site.replace(/\/$/, ''))
+            .replaceAll('https://auralis.vebox.uz', normalizedSite)
+            .replaceAll('https://kyum.uz', normalizedSite)
             .replaceAll('/legal/privacy', '/privacy')
             .replaceAll('/legal/terms', '/terms')
             .replaceAll('/legal/dmca', '/dmca');

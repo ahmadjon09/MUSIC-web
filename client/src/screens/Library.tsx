@@ -50,7 +50,7 @@ function AccountStrip() {
 }
 
 export default function LibraryPage() {
-  usePageTitle(t("Your library"), { noindex: true, description: t("Your likes, playlists and listening history on Auralis.") });
+  usePageTitle(t("Your library"), { noindex: true, description: t("Your likes, playlists and listening history on KYUM.") });
   const [params, setParams] = useSearchParams();
   const raw = params.get('tab');
   const tab: Tab = raw === 'likes' || raw === 'history' ? raw : 'playlists';

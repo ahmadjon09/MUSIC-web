@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
-import { makeNextMetadata, type StaticRouteMeta } from '../../src/next/seoMeta';
+import { makeNextMetadata, staticOgImage, type StaticRouteMeta } from '../../src/next/seoMeta';
 import { StaticRouteShell } from '../../src/next/StaticRouteShell';
 
 const ROUTE: StaticRouteMeta = {
   title: 'Privacy Policy',
-  description: 'How Auralis protects your privacy, session data and account library.',
+  description: 'How KYUM protects your privacy, session data and account library.',
   path: '/privacy',
+  image: staticOgImage('page', 'privacy', { title: 'Privacy Policy', artist: 'Your library and privacy on KYUM' }),
 };
 
 export const metadata: Metadata = makeNextMetadata(ROUTE);

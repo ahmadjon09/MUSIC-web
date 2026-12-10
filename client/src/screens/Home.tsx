@@ -148,7 +148,7 @@ function TrackShelf({ title, to, tracks, label, href, loading, eager, lazy }: { 
 
 export default function Home() {
   usePageTitle('', {
-    description: 'Auralis is a fast, free music player: stream the charts, discover new artists, identify a song with your microphone and keep your library everywhere.',
+    description: 'KYUM is a fast, free music player: stream the charts, discover new artists, identify a song with your microphone and keep your library everywhere.',
     keywords: ['listen to music online', 'free music player', 'music charts', 'song recognition', 'Uzbek music', 'discover music'],
     path: '/',
   });
@@ -227,7 +227,7 @@ export default function Home() {
         <div aria-hidden className="discovery-orbit discovery-orbit--inner absolute -right-2 top-[-2rem] size-48 rounded-full border border-white/10 sm:right-16 sm:top-[-3rem] sm:size-64" />
         <div className="discovery-hero-content relative z-10 flex min-h-[320px] max-w-2xl flex-col items-start justify-end px-5 pb-6 pt-16 sm:min-h-[360px] sm:px-8 sm:pb-9 lg:min-h-[390px] lg:px-11">
           <p className="discovery-kicker mb-3 inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/25 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.2em] text-white/90 backdrop-blur-md">
-            <Sparkles size={13} aria-hidden /> {t('Welcome to Auralis')}
+            <Sparkles size={13} aria-hidden /> {t('Welcome to KYUM')}
           </p>
           <h2 id="discovery-title" className="max-w-xl text-[38px] font-black leading-[0.98] tracking-[-0.055em] text-white sm:text-[54px] lg:text-[64px]">
             {t('A sound for every mood.')}
@@ -292,7 +292,7 @@ export default function Home() {
 
       {empty && (
         <section className="mx-4 mt-4 rounded-2xl border border-line bg-surface-1 p-5">
-          <h2 className="text-[19px] font-bold">{t('Welcome to Auralis')}</h2>
+          <h2 className="text-[19px] font-bold">{t('Welcome to KYUM')}</h2>
           <p className="mt-1.5 text-[15px] leading-relaxed text-ink-1">
             {t('Search for a song, or hold your phone up to music and let us name it. Everything you play and like builds your own picks.')}
           </p>

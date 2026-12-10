@@ -430,7 +430,7 @@ describe('accounts: name, credentials and explicit consent', () => {
 
       await fill(page, EMAIL, PASSWORD);
       await completeRegistration(page);
-      await waitToast(page, 'Welcome to Auralis', 10000);
+      await waitToast(page, 'Welcome to KYUM', 10000);
       await waitModals(page, 0);
 
       const profile = await bodyText(page);
@@ -493,7 +493,7 @@ describe('accounts: name, credentials and explicit consent', () => {
       await page.waitForFunction(() => /don't match/i.test(document.querySelector('.modal [role=dialog]').textContent), { timeout: 8000 });
       await replaceText(page, `${dialog('Account')} input[autocomplete$="password"]`, PASSWORD);
       await clickText(page, `${dialog('Account')} button[type=submit]`, 'Sign in');
-      await waitToast(page, 'Welcome to Auralis', 10000);
+      await waitToast(page, 'Welcome to KYUM', 10000);
     } finally {
       await done();
     }
@@ -521,7 +521,7 @@ describe('accounts: name, credentials and explicit consent', () => {
       await openAuth(page, 'login');
       await fill(page, address('sync.user'), PASSWORD);
       await clickText(page, `${dialog('Account')} button[type=submit]`, 'Sign in');
-      await waitToast(page, 'Welcome to Auralis', 10000);
+      await waitToast(page, 'Welcome to KYUM', 10000);
       await visit(page, '/library?tab=likes');
       await page.waitForFunction(() => document.querySelectorAll('[role=listitem] [data-testid="play-row"]').length >= 3, { timeout: 15000 });
     } finally {

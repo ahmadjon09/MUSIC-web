@@ -61,10 +61,13 @@ DEFAULT_ALLOWED_ORIGINS: tuple[str, ...] = (
     "https://*.auralis-client.pages.dev",
     "https://auralis.vebox.uz",
     "https://ahmadjon09-jdsa8d.hf.space",
-    # The Kyum client (separate app, same product).
-    "https://kyum.vebox.uz",
+    # KYUM primary domain & preview origins.
     "https://kyum.uz",
+    "https://www.kyum.uz",
+    "https://kyum.vebox.uz",
     "https://*.kyum.pages.dev",
+    "https://kyum-client.pages.dev",
+    "https://*.kyum-client.pages.dev",
 )
 
 
@@ -139,7 +142,7 @@ class Settings:
 
     # Lyrics + recognition
     lyrics_api_base: str = ""
-    lyrics_user_agent: str = "Auralis/1.0 (streaming player)"
+    lyrics_user_agent: str = "KYUM/1.0 (streaming player)"
     recognize_max_bytes: int = 3 * 1024 * 1024
     recognize_concurrency: int = 8
     recognize_min_seconds: float = 2.0

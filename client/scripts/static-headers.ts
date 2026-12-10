@@ -44,7 +44,7 @@ export function contentSecurityPolicy(
     // React sets styles through the CSSOM, which CSP allows; the inline <style>
     // is the first-paint splash.
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob: https://i.ibb.co https://ibb.co${api}`,
+    `img-src 'self' data: blob: https://i.ibb.co https://ibb.co https://kyum.uz https://auralis.vebox.uz${api}`,
     `media-src 'self' blob:${api}${stream}`,
     `connect-src 'self'${api}`,
     "font-src 'self'",
@@ -102,14 +102,14 @@ export function staticHeaders(options: HeaderOptions): Plugin[] {
   let building = false;
   return [
     {
-      name: 'auralis-api-preconnect',
+      name: 'kyum-api-preconnect',
       transformIndexHtml: {
         order: 'pre',
         handler: (html) => html.replace('%API_PRECONNECT%', preconnectTag(options.apiOrigin)),
       },
     },
     {
-      name: 'auralis-static-headers',
+      name: 'kyum-static-headers',
       configResolved(config) {
         outDir = join(config.root, config.build.outDir);
         building = config.command === 'build';

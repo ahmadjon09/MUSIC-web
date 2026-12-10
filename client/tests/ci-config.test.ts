@@ -47,36 +47,39 @@ describe('documentation references', () => {
   });
 });
 
-describe('the Kyum static export (SEO + Cloudflare Pages)', () => {
-  it('pins the Pages project to the built output, with no Worker bindings', () => {
-    const toml = read('Kyum/wrangler.toml');
-    expect(toml).toMatch(/^name = "kyum"$/m);
-    expect(toml).toMatch(/^pages_build_output_dir = "out"$/m);
-    expect(toml).not.toContain('[['); // zero Workers, zero Functions, zero bindings
+describe('the KYUM static export & SEO-only Cloudflare Worker', () => {
+  it('removed the duplicate Kyum directory and keeps root wrangler.jsonc static-assets-only', () => {
+    expect(existsSync(new URL('Kyum', repo))).toBe(false);
+    const wrangler = read('wrangler.jsonc');
+    expect(wrangler).toContain('"directory": "./client/dist/client"');
+    expect(wrangler).toContain('"not_found_handling": "single-page-application"');
+    expect(wrangler).not.toContain('"main"');
   });
 
-  it('bakes every OG card and icon at build time', () => {
-    const pkg = JSON.parse(read('Kyum/package.json')) as { scripts: Record<string, string> };
-    expect(pkg.scripts.prebuild).toBe('node scripts/generate-og.mjs');
-    expect(read('Kyum/scripts/generate-og.mjs')).toContain('public/og');
-    expect(read('Kyum/.gitignore')).toContain('/public/og/');
-    expect(read('Kyum/.gitignore')).toContain('/public/icons/');
-    expect(read('Kyum/public/llms.txt')).toContain('# Kyum');
+  it('keeps seo-worker strictly scoped to SEO, OG images, share links, and sitemaps', () => {
+    const seoWrangler = read('seo-worker/wrangler.jsonc');
+    expect(seoWrangler).toContain('kyum.uz');
+    expect(seoWrangler).toContain('auralis.vebox.uz');
+    expect(seoWrangler).toContain('/og/*');
+    expect(seoWrangler).toContain('/share/*');
+    expect(seoWrangler).toContain('/sitemap.xml');
+    expect(seoWrangler).not.toContain('/api/*');
+    expect(seoWrangler).not.toContain('/stream/*');
   });
 
-  it('lets the AI crawlers in and keeps app-only screens out', () => {
-    const robots = read('Kyum/src/app/robots.ts');
-    for (const bot of ['GPTBot', 'PerplexityBot', 'ClaudeBot', 'Google-Extended', 'cohere-ai']) {
+  it('lets search and social crawlers in and keeps app-only screens out', () => {
+    const robots = read('client/public/robots.txt');
+    for (const bot of ['Googlebot', 'Bingbot', 'TelegramBot', 'Twitterbot', 'facebookexternalhit', 'WhatsApp', 'Discordbot']) {
       expect(robots, bot).toContain(bot);
     }
-    for (const hidden of ['/settings', '/queue', '/login', '/register', '/library']) {
-      expect(robots, hidden).toContain(`"${hidden}"`);
+    for (const hidden of ['/admin', '/admin-setup', '/library', '/profile']) {
+      expect(robots, hidden).toContain(hidden);
     }
-    expect(robots).toContain('/sitemap.xml');
+    expect(robots).toContain('https://kyum.uz/sitemap.xml');
   });
 
-  it('gives every static route canonical metadata through staticMeta', () => {
-    const root = fileURLToPath(new URL('Kyum/src/app/', repo));
+  it('gives every static route canonical metadata through makeNextMetadata', () => {
+    const root = fileURLToPath(new URL('client/app/', repo));
     const pages: string[] = [];
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -89,8 +92,8 @@ describe('the Kyum static export (SEO + Cloudflare Pages)', () => {
     expect(pages.length).toBeGreaterThanOrEqual(15);
     for (const page of pages) {
       const source = readFileSync(page, 'utf8');
-      expect(source, `${relative(root, page)} needs staticMeta or generateMetadata`).toMatch(
-        /staticMeta|generateMetadata/,
+      expect(source, `${relative(root, page)} needs metadata or generateMetadata`).toMatch(
+        /makeNextMetadata|generateMetadata/,
       );
     }
   });
