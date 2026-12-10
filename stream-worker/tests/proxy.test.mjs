@@ -38,6 +38,25 @@ test('the worker does not handle non-stream URLs or unsupported methods', async 
   const env = { STREAMER_ORIGIN: 'https://stream-origin.example' };
   assert.equal((await handleStream(new Request('https://dns.vebox.uz/api/v1/search'), env)).status, 404);
   assert.equal((await handleStream(new Request('https://dns.vebox.uz/stream/id', { method: 'POST' }), env)).status, 405);
+  const preflight = await handleStream(new Request('https://dns.vebox.uz/stream/id', { method: 'OPTIONS' }), env);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+});
+
+test('passes through retry-after, chunk headers, and CORS on audio responses', async () => {
+  const response = await handleStream(
+    new Request('https://dns.vebox.uz/stream/p123?s=s&exp=1&sig=x'),
+    { STREAMER_ORIGIN: 'https://stream-origin.example' },
+    async () =>
+      new Response('busy', {
+        status: 503,
+        headers: { 'Retry-After': '3', 'X-Auralis-Chunk-Seconds': '15' },
+      }),
+  );
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('retry-after'), '3');
+  assert.equal(response.headers.get('x-auralis-chunk-seconds'), '15');
+  assert.equal(response.headers.get('access-control-allow-origin'), '*');
 });
 
 test('rejects insecure and malformed origins', async () => {

@@ -91,3 +91,17 @@ class TestChooser:
         assert url == (
             "https://stream.example/stream/paaaaaaaaaaaaaaaa?s=abc&exp=1700000000&sig=the-signature"
         )
+
+    async def test_health_payload_warms_availability_and_default_timeout_allows_cross_space_tls(self) -> None:
+        calls = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls["n"] += 1
+            return httpx.Response(200, json=warm_health())
+
+        streamer = client_returning(handler)
+        assert await streamer.health_payload() is not None
+        # Probe already warmed available(), so resolve does not re-probe immediately.
+        assert await streamer.available() is True
+        assert calls["n"] == 1
+        assert Settings().streamer_timeout_seconds >= 2.0
