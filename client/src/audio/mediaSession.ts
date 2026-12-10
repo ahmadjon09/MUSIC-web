@@ -70,7 +70,7 @@ export class MediaSessionBridge {
       this.releaseBlob();
       return;
     }
-    const base = { title: track.title, artist: track.artist.username, album: track.album ?? track.genre ?? 'Auralis' };
+    const base = { title: track.title, artist: track.artist.username, album: track.album ?? track.genre ?? 'KYUM' };
     this.apply(base, []);
 
     const source = track.artwork.large ?? track.artwork.medium ?? track.artwork.crop ?? track.artwork.small;

@@ -27,7 +27,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
 import anyio
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import ORJSONResponse, PlainTextResponse, Response
 
@@ -52,7 +52,7 @@ settings = get_settings()
 configure_logging(json_output=settings.log_json)
 log = logging.getLogger("auralis.app")
 
-ROBOTS = "User-agent: *\nDisallow: /\n"
+ROBOTS = "User-agent: *\nAllow: /api/v1/og.png\nAllow: /share/\nDisallow: /\n"
 
 
 def _is_loopback_pattern(entry: str) -> bool:
@@ -151,30 +151,31 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     application.state.housekeeping_task = asyncio.create_task(_housekeeping())
 
-    # Daily/periodic catalogue harvester: keeps Neon DB tracks & artists growing
+    # Periodic catalogue harvester: keeps DB tracks & artists growing
     # automatically for sitemap.xml and keeps popular genre/chart caches warm.
     async def _sitemap_harvester() -> None:
         if services.settings.environment == "test" or services.catalog is None:
             return
-        from src.services.catalog.genres import SLUGS
+        from src.services.catalog.genres import GENRES
 
+        slugs = [g["slug"] for g in GENRES]
         slug_index = 0
         await asyncio.sleep(8)
         while True:
             try:
                 await services.catalog.chart(limit=50)
-                if SLUGS:
-                    for _ in range(3):
-                        slug = SLUGS[slug_index % len(SLUGS)]
+                if slugs:
+                    for _ in range(min(6, len(slugs))):
+                        slug = slugs[slug_index % len(slugs)]
                         slug_index += 1
-                        await services.catalog.genre(slug, limit=30)
-                        await asyncio.sleep(1.0)
+                        await services.catalog.genre(slug, limit=40)
+                        await asyncio.sleep(0.8)
                 log.info("sitemap catalogue refreshed", extra={"extra_fields": {"genre_cursor": slug_index}})
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
                 log.warning("sitemap harvester pass skipped", extra={"extra_fields": {"why": safe_reason(exc)}})
-            await asyncio.sleep(6 * 3600)
+            await asyncio.sleep(2 * 3600)
 
     application.state.harvester_task = asyncio.create_task(_sitemap_harvester())
 
@@ -284,7 +285,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="Auralis API",
+        title="KYUM API",
         version=settings.version,
         docs_url=None,
         redoc_url=None,
@@ -317,16 +318,23 @@ def create_app() -> FastAPI:
         return PlainTextResponse(ROBOTS)
 
     @app.get("/sitemap.xml", include_in_schema=False)
-    async def root_sitemap() -> Response:
+    async def root_sitemap(site: str | None = None) -> Response:
         svc = getattr(app.state, "services", None)
         if svc is None:
             return Response(status_code=503)
-        xml = await routes_seo.build_sitemap_xml(svc)
+        xml = await routes_seo.build_sitemap_xml(svc, site_url=site)
         return Response(
             xml,
             media_type="application/xml; charset=utf-8",
-            headers={"Cache-Control": "public, max-age=1800", "X-Content-Type-Options": "nosniff"},
+            headers={"Cache-Control": "public, max-age=600", "X-Content-Type-Options": "nosniff"},
         )
+
+    @app.get("/share/{kind}/{item_id}", include_in_schema=False)
+    async def root_share(kind: str, item_id: str, request: Request, site: str | None = None) -> Response:
+        svc = getattr(app.state, "services", None)
+        if svc is None:
+            return Response(status_code=503)
+        return await routes_seo.share_page_response(svc, kind, item_id, request, site_url=site)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz_alias():  # convenience alias used by uptime monitors
@@ -379,7 +387,7 @@ def _mount_status_page() -> Any:
 
         @app.get("/", include_in_schema=False)
         async def fallback_status() -> PlainTextResponse:
-            return PlainTextResponse("Auralis API — in deployment. See /api/v1/healthz")
+            return PlainTextResponse("KYUM API — in deployment. See /api/v1/healthz")
 
         return None
 

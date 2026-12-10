@@ -4,7 +4,7 @@ import { StaticRouteShell } from '../../src/next/StaticRouteShell';
 
 const ROUTE: StaticRouteMeta = {
   title: 'Browse Genres',
-  description: 'Explore electronic, pop, hip-hop, ambient, classical, rock, jazz and regional music genres on Auralis.',
+  description: 'Explore electronic, pop, hip-hop, ambient, classical, rock, jazz and regional music genres on KYUM.',
   path: '/genres',
   keywords: ['music genres', 'browse genres', 'electronic', 'pop', 'hip-hop', 'lofi', 'uzbek pop'],
   image: staticOgImage('page', 'genres', { title: 'Genres', artist: 'Pick a sound and keep going' }),

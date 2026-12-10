@@ -38,8 +38,8 @@ export default function ShareModal({ args }: ModalContentProps) {
   const url = `${window.location.origin}${path}`;
   const hasRichCard = !(type === 'playlist' && isLocalPlaylist(id));
   const previewUrl = hasRichCard ? shareCardUrl(type, id) : url;
-  const shareTarget = hasRichCard && typeof __API_BASE__ !== 'undefined' && __API_BASE__ ? previewUrl : url;
-  const text = track ? `${track.title} — ${track.artist.username}` : t('Listen on Auralis');
+  const shareTarget = previewUrl;
+  const text = track ? `${track.title} — ${track.artist.username}` : t('Listen on KYUM');
   const canShare = typeof navigator.share === 'function';
 
   return (

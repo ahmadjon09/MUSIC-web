@@ -32,7 +32,7 @@ function LocalPlaylist({ id }: { id: string }) {
   const hydrated = useLibrary((s) => s.hydrated);
   const { open, close } = useModals();
   const tracks = useMemo(() => playlistTracks(playlist, known), [playlist, known]);
-  usePageTitle(playlist?.name ?? t("Playlist"), { noindex: true, description: t("A playlist on this device, in your Auralis library.") });
+  usePageTitle(playlist?.name ?? t("Playlist"), { noindex: true, description: t("A playlist on this device, in your KYUM library.") });
 
   // A handful of the playlist's own tracks (newest first) steer what is suggested for it.
   const seeds = useMemo(() => tracks.slice(-6).reverse().map((t) => t.id), [tracks]);

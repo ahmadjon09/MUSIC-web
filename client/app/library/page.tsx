@@ -4,7 +4,7 @@ import { StaticRouteShell } from '../../src/next/StaticRouteShell';
 
 const ROUTE: StaticRouteMeta = {
   title: 'Your Library',
-  description: 'Your liked tracks, playlists and listening history on Auralis.',
+  description: 'Your liked tracks, playlists and listening history on KYUM.',
   path: '/library',
   noindex: true,
 };

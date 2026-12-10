@@ -172,7 +172,7 @@ function Header({ onClose, origin, onMore }: { onClose: () => void; origin: stri
       </IconButton>
       <div className="min-w-0 flex-1 text-center">
         <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-2">{t("Playing from")}</p>
-        <p className="truncate text-[13px] font-semibold">{origin || 'Auralis'}</p>
+        <p className="truncate text-[13px] font-semibold">{origin || 'KYUM'}</p>
       </div>
       {onMore ? (
         <IconButton label={t("More options")} onClick={onMore}>

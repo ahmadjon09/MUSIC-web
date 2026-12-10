@@ -1,7 +1,28 @@
 import type { Metadata } from 'next';
 
-const BRAND = 'Auralis';
-const DEFAULT_SITE = 'https://auralis.vebox.uz';
+const BRAND = 'KYUM';
+const DEFAULT_SITE = 'https://kyum.uz';
+
+export const SEO_KEYWORDS = [
+  'KYUM',
+  'kyum.uz',
+  'music streaming',
+  'listen to music online',
+  'free music player',
+  'MP3 online',
+  'top music charts',
+  'song recognition',
+  'curated playlists',
+  'Uzbek music',
+  "o'zbek qo'shiqlar",
+  'yangi taronalar 2026',
+  'musiqalar onlayn tinglash',
+  'xit qo‘shiqlar',
+  'bepul musiqa',
+  'слушать музыку онлайн бесплатно',
+  'новинки музыки 2026',
+  'чарты музыки',
+];
 
 export function buildSiteOrigin(): string {
   const raw = process.env.PUBLIC_SITE_URL?.trim();
@@ -28,14 +49,17 @@ export function staticOgImage(
   id?: string,
   extra?: { title?: string; artist?: string },
 ): string {
-  const base = buildApiOrigin() || buildSiteOrigin();
+  const base = buildSiteOrigin();
+  const effectiveKind = id || kind === 'site' ? kind : 'site';
+  const path =
+    effectiveKind === 'site'
+      ? '/og/site.png'
+      : `/og/${effectiveKind}/${encodeURIComponent(id!)}.png`;
   const params = new URLSearchParams();
-  params.set('kind', id || kind === 'site' ? kind : 'site');
-  if (id && kind !== 'site') params.set('id', id);
-  if (extra?.title) params.set('title', extra.title);
-  if (extra?.artist) params.set('artist', extra.artist);
-  params.set('v', '4');
-  return `${base}/api/v1/og.png?${params.toString()}`;
+  if (extra?.title) params.set('title', extra.title.slice(0, 120));
+  if (extra?.artist) params.set('artist', extra.artist.slice(0, 90));
+  const qs = params.toString();
+  return qs ? `${base}${path}?${qs}` : `${base}${path}`;
 }
 
 export interface StaticRouteMeta {
@@ -52,18 +76,7 @@ export function makeNextMetadata(route: StaticRouteMeta): Metadata {
   const fullTitle = route.title.includes(BRAND) ? route.title : `${route.title} · ${BRAND}`;
   const canonical = `${site}${route.path}`;
   const image = route.image ?? staticOgImage('site');
-  const keywords = [
-    'Auralis',
-    'music streaming',
-    'listen online',
-    'free music',
-    'songs',
-    'artists',
-    'playlists',
-    'charts',
-    'Uzbek music',
-    ...(route.keywords ?? []),
-  ];
+  const keywords = [...new Set([...SEO_KEYWORDS, ...(route.keywords ?? [])])];
 
   return {
     metadataBase: new URL(site),
@@ -94,6 +107,7 @@ export function makeNextMetadata(route: StaticRouteMeta): Metadata {
       description: route.description,
       url: canonical,
       locale: 'en_US',
+      alternateLocale: ['uz_UZ', 'ru_RU'],
       images: [
         {
           url: image,
@@ -127,7 +141,7 @@ export function buildStaticJsonLd(route: StaticRouteMeta): Record<string, unknow
         name: BRAND,
         url: site,
         description:
-          'Stream music, identify songs and keep your library in sync. Auralis is fast, installable and free of clutter.',
+          'Stream music, identify songs and keep your library in sync. KYUM is fast, installable and free of clutter.',
         inLanguage: ['en', 'ru', 'uz'],
         potentialAction: {
           '@type': 'SearchAction',

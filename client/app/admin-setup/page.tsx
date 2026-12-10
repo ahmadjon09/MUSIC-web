@@ -4,7 +4,7 @@ import { StaticRouteShell } from '../../src/next/StaticRouteShell';
 
 const ROUTE: StaticRouteMeta = {
   title: 'Admin Setup',
-  description: 'Auralis initial administrator setup.',
+  description: 'KYUM initial administrator setup.',
   path: '/admin-setup',
   noindex: true,
 };

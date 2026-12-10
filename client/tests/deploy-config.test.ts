@@ -15,14 +15,13 @@ describe('generated headers', () => {
     expect(csp).toContain("frame-ancestors 'none'");
   });
 
-  it('allows imgbb hosts and only allows the configured API origin when set', () => {
+  it('allows imgbb hosts, kyum.uz / auralis.vebox.uz OG hosts and only allows the configured API origin when set', () => {
     const localCsp = contentSecurityPolicy([], '');
-    expect(localCsp).toContain("img-src 'self' data: blob: https://i.ibb.co https://ibb.co;");
+    expect(localCsp).toContain("img-src 'self' data: blob: https://i.ibb.co https://ibb.co https://kyum.uz https://auralis.vebox.uz;");
     expect(localCsp).toContain("connect-src 'self'; ");
     expect(localCsp).not.toContain('worker-src');
     expect(contentSecurityPolicy([], SPACE_ORIGIN)).toContain(`connect-src 'self' ${SPACE_ORIGIN}`);
     expect(contentSecurityPolicy([], SPACE_ORIGIN)).toContain(`media-src 'self' blob: ${SPACE_ORIGIN} https://dns.vebox.uz`);
-    expect(contentSecurityPolicy([], SPACE_ORIGIN)).toContain(`connect-src 'self' ${SPACE_ORIGIN}`);
     expect(preconnectTag('')).toContain('rel="dns-prefetch"');
     expect(preconnectTag('')).not.toContain('rel="preconnect"');
     expect(preconnectTag(SPACE_ORIGIN)).toContain('rel="preconnect"');
@@ -37,24 +36,26 @@ describe('generated headers', () => {
     expect(file).not.toContain('/sw.js');
   });
 
-  it('does not ship Cloudflare Workers/Pages Functions or an infinite-loop _redirects rule', () => {
+  it('does not ship Cloudflare Workers/Pages Functions inside client/ or an infinite-loop _redirects rule', () => {
     expect(() => readFileSync(new URL('../public/_redirects', import.meta.url))).toThrow();
     expect(existsSync(new URL('../functions', import.meta.url))).toBe(false);
   });
 });
 
-describe('zero-worker deployment & Next.js 16 static metadata', () => {
+describe('KYUM deployment & Next.js 16 static metadata', () => {
   const scripts = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> }).scripts;
 
-  it('targets https://ahmadjon09-jdsa8d.hf.space as the default production API', () => {
-    expect(SITE_ORIGIN).toBe('https://auralis.vebox.uz');
+  it('targets https://kyum.uz as primary site and https://ahmadjon09-jdsa8d.hf.space as default API', () => {
+    expect(SITE_ORIGIN).toBe('https://kyum.uz');
     expect(SPACE_ORIGIN).toBe('https://ahmadjon09-jdsa8d.hf.space');
     const prod = deployment({}, true);
     expect(prod.publicApi).toBe('https://ahmadjon09-jdsa8d.hf.space');
-    expect(prod.site).toBe('https://auralis.vebox.uz');
+    expect(prod.site).toBe('https://kyum.uz');
+    const legacy = deployment({ PUBLIC_SITE_URL: 'https://auralis.vebox.uz' }, true);
+    expect(legacy.site).toBe('https://auralis.vebox.uz');
   });
 
-  it('`npm run build` exports the Next.js 16 static bundle without workers', () => {
+  it('`npm run build` exports the Next.js 16 static bundle', () => {
     expect(scripts.build).toContain('next build');
     expect(scripts.build).toContain('postbuild-export.mjs');
     expect(scripts['build:cf']).toBe('npm run build');
@@ -62,12 +63,12 @@ describe('zero-worker deployment & Next.js 16 static metadata', () => {
   });
 
   it('generates valid fallback sitemap XML and caches sitemap/robots', () => {
-    const xml = fallbackSitemapXml('https://auralis.vebox.uz');
+    const xml = fallbackSitemapXml('https://kyum.uz');
     expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
-    expect(xml).toContain('<loc>https://auralis.vebox.uz/</loc>');
-    expect(xml).toContain('<loc>https://auralis.vebox.uz/genre/uzbek</loc>');
-    expect(xml).toContain('<loc>https://auralis.vebox.uz/about</loc>');
-    expect(xml).toContain('<loc>https://auralis.vebox.uz/privacy</loc>');
+    expect(xml).toContain('<loc>https://kyum.uz/</loc>');
+    expect(xml).toContain('<loc>https://kyum.uz/genre/uzbek</loc>');
+    expect(xml).toContain('<loc>https://kyum.uz/about</loc>');
+    expect(xml).toContain('<loc>https://kyum.uz/privacy</loc>');
     expect(xml).not.toContain('/legal/privacy');
     const file = headersFile(contentSecurityPolicy([], ''));
     expect(file).toContain('/sitemap.xml');
@@ -75,8 +76,8 @@ describe('zero-worker deployment & Next.js 16 static metadata', () => {
   });
 
   it('builds rich Next.js Metadata, branded OG image URLs and Schema.org JSON-LD graphs', () => {
-    const og = staticOgImage('genre', 'uzbek', { title: 'Uzbek Music', artist: 'Auralis' });
-    expect(og).toContain('/api/v1/og.png?kind=genre&id=uzbek');
+    const og = staticOgImage('genre', 'uzbek', { title: 'Uzbek Music', artist: 'KYUM' });
+    expect(og).toContain('/og/genre/uzbek.png');
     const meta = makeNextMetadata({
       title: 'Uzbek Music',
       description: 'Discover Uzbek songs.',
@@ -84,8 +85,8 @@ describe('zero-worker deployment & Next.js 16 static metadata', () => {
       keywords: ['uzbek music', 'uzbek songs'],
       image: og,
     });
-    expect(meta.title).toBe('Uzbek Music · Auralis');
-    expect(meta.alternates?.canonical).toBe('https://auralis.vebox.uz/genre/uzbek');
+    expect(meta.title).toBe('Uzbek Music · KYUM');
+    expect(meta.alternates?.canonical).toBe('https://kyum.uz/genre/uzbek');
     const ld = buildStaticJsonLd({
       title: 'Uzbek Music',
       description: 'Discover Uzbek songs.',

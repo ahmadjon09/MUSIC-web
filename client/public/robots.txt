@@ -9,11 +9,16 @@ Allow: /track/
 Allow: /artist/
 Allow: /playlist/
 Allow: /about
+Allow: /status
 Allow: /privacy
 Allow: /terms
 Allow: /dmca
+Allow: /og/
+Allow: /share/
 Disallow: /admin
 Disallow: /admin-setup
+Disallow: /library
+Disallow: /profile
 
 User-agent: Googlebot
 Allow: /
@@ -40,4 +45,4 @@ Allow: /
 User-agent: Discordbot
 Allow: /
 
-Sitemap: https://auralis.vebox.uz/sitemap.xml
+Sitemap: https://kyum.uz/sitemap.xml

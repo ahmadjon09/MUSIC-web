@@ -1,0 +1,39 @@
+name: Deploy SEO-only Cloudflare Worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "seo-worker/**"
+      - ".github/workflows/deploy-seo-worker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-seo-worker
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: seo-worker/package-lock.json
+      - name: Test the SEO-only worker
+        working-directory: seo-worker
+        run: npm ci && npm test
+      - name: Deploy route
+        working-directory: seo-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Add CLOUDFLARE_API_TOKEN as a GitHub Actions secret."; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Add CLOUDFLARE_ACCOUNT_ID as a GitHub Actions variable."; exit 1; }
+          npm run deploy

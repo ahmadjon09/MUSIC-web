@@ -164,7 +164,18 @@ def test_new_default_cover_and_og_use_generated_assets(stack):
     assert sitemap_resp.status_code == 200
     assert sitemap_resp.headers['content-type'].startswith('application/xml')
     assert '<urlset' in sitemap_resp.text
-    assert 'https://auralis.vebox.uz/genre/uzbek' in sitemap_resp.text
+    assert 'https://kyum.uz/genre/uzbek' in sitemap_resp.text
+    assert 'https://kyum.uz/privacy' in sitemap_resp.text
+    assert '/legal/privacy' not in sitemap_resp.text
+
+    legacy_sitemap = stack.client.get('/api/v1/sitemap.xml?site=https://auralis.vebox.uz')
+    assert legacy_sitemap.status_code == 200
+    assert 'https://auralis.vebox.uz/genre/uzbek' in legacy_sitemap.text
+
+    page_og = stack.client.get('/api/v1/og.png?kind=page&id=charts')
+    assert page_og.status_code == 200
+    genre_og = stack.client.get('/api/v1/og.png?kind=genre&id=uzbek')
+    assert genre_og.status_code == 200
 
 
 async def test_operator_command_promotes_only_an_existing_account(tmp_path, monkeypatch):

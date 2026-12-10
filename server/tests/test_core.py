@@ -789,6 +789,8 @@ class TestCorsAgreesWithOriginGate:
         from src.core.security import origin_allowed
 
         cfg = Settings(session_secret="s", environment="production", allowed_origins=DEFAULT_ALLOWED_ORIGINS)
+        assert origin_allowed(cfg, "https://kyum.uz", None) is True
+        assert origin_allowed(cfg, "https://www.kyum.uz", None) is True
         assert origin_allowed(cfg, "https://auralis.vebox.uz", None) is True
         assert origin_allowed(cfg, "https://auralis-client.pages.dev", None) is True
         assert origin_allowed(cfg, "https://abc123.auralis-client.pages.dev", None) is True

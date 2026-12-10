@@ -60,8 +60,10 @@ export function staticSitemap(options: { siteOrigin: string; apiOrigin: string }
             if (body.includes('<urlset')) {
               // Older API builds emit `/legal/<page>`; the app answers `/<page>`. A
               // sitemap full of redirects (or 404s) is worse than no entry at all.
+              const normalizedOrigin = options.siteOrigin.replace(/\/$/, '');
               xml = body
-                .replaceAll('https://auralis.vebox.uz', options.siteOrigin.replace(/\/$/, ''))
+                .replaceAll('https://auralis.vebox.uz', normalizedOrigin)
+                .replaceAll('https://kyum.uz', normalizedOrigin)
                 .replaceAll('/legal/privacy', '/privacy')
                 .replaceAll('/legal/terms', '/terms')
                 .replaceAll('/legal/dmca', '/dmca');

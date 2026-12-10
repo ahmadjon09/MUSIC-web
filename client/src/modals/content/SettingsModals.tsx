@@ -94,17 +94,17 @@ export function InstallModal() {
   const install = useInstall();
   return (
     <>
-      <ModalHeader title={t("Install Auralis")} onClose={close} />
+      <ModalHeader title={t("Install KYUM")} onClose={close} />
       <ModalBody>
         <div className="flex items-start gap-4 rounded-xl bg-surface-2 p-4">
           <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-accent-ink">
             <Smartphone size={22} aria-hidden />
           </span>
-          <p className="text-[15px] leading-relaxed text-ink-1">{t("Install it and Auralis opens like any app, full screen, with controls on your lock screen. It also starts faster and keeps working when the connection drops.")}</p>
+          <p className="text-[15px] leading-relaxed text-ink-1">{t("Install it and KYUM opens like any app, full screen, with controls on your lock screen. It also starts faster and keeps working when the connection drops.")}</p>
         </div>
         <div className="mt-5">
           {install.installed ? (
-            <p role="status" className="rounded-lg bg-surface-2 px-4 py-3 text-[15px]">{t("Auralis is already installed on this device.")}</p>
+            <p role="status" className="rounded-lg bg-surface-2 px-4 py-3 text-[15px]">{t("KYUM is already installed on this device.")}</p>
           ) : install.canPrompt ? (
             <Button
               variant="primary"

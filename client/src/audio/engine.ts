@@ -536,7 +536,7 @@ export class AudioEngine {
   private handleLoadError(error: unknown, trackId: string): void {
     this.state._setBuffering(false);
     if (error instanceof ApiError) {
-      console.warn(`[Auralis] Stream resolve failed for ${trackId} (${error.status} ${error.code}): ${error.message}`);
+      console.warn(`[KYUM] Stream resolve failed for ${trackId} (${error.status} ${error.code}): ${error.message}`);
       if (error.code === 'drm_protected' || error.code === 'track_unavailable' || error.status === 404) {
         this.state._setError(t("This track isn't available. Skipping…"));
         window.setTimeout(() => this.state.next({ auto: true }), 1800);
@@ -559,7 +559,7 @@ export class AudioEngine {
         return;
       }
     } else {
-      console.warn(`[Auralis] Stream load failed for ${trackId}:`, error);
+      console.warn(`[KYUM] Stream load failed for ${trackId}:`, error);
     }
     const retries = (this.loadRetries.get(trackId) ?? 0) + 1;
     this.loadRetries.set(trackId, retries);
@@ -597,7 +597,7 @@ export class AudioEngine {
       return;
     }
     const failedId = this.activeTrackId ?? '';
-    console.warn(`[Auralis] Audio playback failed for ${failedId || 'unknown'} (media error code ${audio.error.code}).`);
+    console.warn(`[KYUM] Audio playback failed for ${failedId || 'unknown'} (media error code ${audio.error.code}).`);
     this.state._setBuffering(false);
     const retries = (this.loadRetries.get(failedId) ?? 0) + 1;
     this.loadRetries.set(failedId, retries);
