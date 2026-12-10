@@ -549,3 +549,102 @@ def test_forward_query_keeps_only_the_signed_parameters() -> None:
     assert forward_query("sid1", "1700000000", "abc") == (
         "s=sid1&exp=1700000000&sig=abc"
     )
+
+
+def test_fill_commits_when_origin_answers_200_whole_file(tmp_path: Path) -> None:
+    """Regression: a 200 OK origin body never incremented `offset`, so every
+    whole-file fill raised 'origin produced no bytes' and deleted the cache."""
+    def origin(request: httpx.Request) -> httpx.Response:
+        return origin_response(200, {"content-type": "audio/mpeg", "content-length": "10"}, b"0123456789")
+
+    state = make_state(tmp_path, origin)
+    sid, exp, sig = signed("p1")
+    run(fill(state, "p1", forward_query(sid, exp, sig)))
+    assert (state.cache.dir / "p1.mp3").read_bytes() == b"0123456789"
+
+
+def test_fill_commits_when_transcoding_finishes_smaller_than_estimate(tmp_path: Path) -> None:
+    """While transcoding, the origin advertises an estimated total in Content-Range.
+    Once finished, the final file can be smaller, so the next Range hits 416 with
+    `bytes */<actual_total>` — that means EOF, not an error."""
+    calls: list[str] = []
+
+    def origin(request: httpx.Request) -> httpx.Response:
+        rng = request.headers.get("range", "")
+        calls.append(rng)
+        if rng == "bytes=0-":
+            return origin_response(
+                206,
+                {"content-type": "audio/mpeg", "content-range": "bytes 0-9/100", "content-length": "10"},
+                b"0123456789",
+            )
+        return origin_response(
+            416,
+            {"content-type": "application/json", "content-range": "bytes */10"},
+            b"",
+        )
+
+    state = make_state(tmp_path, origin)
+    sid, exp, sig = signed("p1")
+    run(fill(state, "p1", forward_query(sid, exp, sig)))
+    assert (state.cache.dir / "p1.mp3").read_bytes() == b"0123456789"
+    assert calls == ["bytes=0-", "bytes=10-"]
+
+
+def test_head_and_cors_preflight_on_healthz_and_stream(tmp_path: Path) -> None:
+    state = make_state(tmp_path)
+    (state.cache.dir / "p1.mp3").write_bytes(b"0123456789")
+    sid, exp, sig = signed("p1")
+
+    async def go() -> tuple[httpx.Response, httpx.Response, httpx.Response]:
+        app.state.streamer = state
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            h_health = await client.head("/healthz")
+            h_stream = await client.head(
+                f"/stream/p1?s={sid}&exp={exp}&sig={sig}",
+                headers={"Range": "bytes=0-3"},
+            )
+            opt = await client.options(
+                f"/stream/p1?s={sid}&exp={exp}&sig={sig}",
+                headers={
+                    "Origin": "https://auralis.vebox.uz",
+                    "Access-Control-Request-Method": "GET",
+                    "Access-Control-Request-Headers": "Range",
+                },
+            )
+            return h_health, h_stream, opt
+
+    h_health, h_stream, opt = run(go())  # type: ignore[misc]
+    assert h_health.status_code == 200
+    assert h_stream.status_code == 206
+    assert h_stream.headers["content-range"] == "bytes 0-3/10"
+    assert h_stream.headers["x-streamer"] == "hit"
+    assert h_stream.content == b""
+    assert opt.status_code == 200
+    assert opt.headers["access-control-allow-origin"] == "*"
+
+
+def test_forward_retries_stale_keepalive_transport_error(tmp_path: Path) -> None:
+    calls = {"n": 0}
+
+    def origin(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1 and request.headers.get("range") == "bytes=0-4":
+            raise httpx.RemoteProtocolError("server disconnected", request=request)
+        return origin_response(
+            206,
+            {"content-type": "audio/mpeg", "content-range": "bytes 0-4/10", "content-length": "5"},
+            b"01234",
+        )
+
+    state = make_state(tmp_path, origin)
+    sid, exp, sig = signed("p1")
+    response = get(
+        state,
+        f"/stream/p1?s={sid}&exp={exp}&sig={sig}",
+        headers={"Range": "bytes=0-4"},
+    )
+    assert response.status_code == 206
+    assert response.content == b"01234"
+

@@ -27,7 +27,7 @@ export interface HeaderOptions {
 }
 
 const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
-const DEFAULT_STREAM_ORIGIN = 'https://dns.vebox.uz';
+const DEFAULT_STREAM_ORIGIN = 'https://dns.vebox.uz https://johny7d-auralis2rustedit.hf.space';
 
 export function contentSecurityPolicy(
   scriptHashes: string[],
@@ -88,7 +88,7 @@ export function headersFile(csp: string): string {
 `;
 }
 
-export function preconnectTag(apiOrigin: string, streamOrigin = DEFAULT_STREAM_ORIGIN): string {
+export function preconnectTag(apiOrigin: string, streamOrigin = 'https://dns.vebox.uz'): string {
   // Prefetch the stream DNS record without opening a connection or invoking the Worker.
   const streamHost = streamOrigin ? new URL(streamOrigin).host : '';
   const dnsPrefetch = streamHost ? `<link rel="dns-prefetch" href="//${streamHost}" />` : '';

@@ -30,12 +30,14 @@ import logging
 import os
 import re
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Iterable, Optional
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 
 VERSION = "0.3.0"
@@ -401,8 +403,9 @@ class AppState:
             timeout=httpx.Timeout(
                 None, connect=cfg.connect_timeout_ms / 1000, read=cfg.origin_read_timeout_ms / 1000
             ),
+            limits=httpx.Limits(max_connections=32, keepalive_expiry=60.0),
             follow_redirects=False,
-            headers={"User-Agent": "streamer/0.2"},
+            headers={"User-Agent": "streamer/0.3"},
         )
         return cls(
             cfg=cfg,
@@ -447,6 +450,7 @@ async def forward(
     query: str,
     range_header: Optional[str],
     *,
+    method: str = "GET",
     attempts: int = 4,
 ) -> Response:
     """Proxy the client's Range request to the origin and stream the answer back.
@@ -463,7 +467,7 @@ async def forward(
     origin: Optional[httpx.Response] = None
     for attempt in range(1, attempts + 1):
         try:
-            request = state.client.build_request("GET", url, headers=headers)
+            request = state.client.build_request(method, url, headers=headers)
             candidate = await state.client.send(request, stream=True)
         except httpx.TimeoutException as exc:
             # A cold track can take longer than the read timeout to produce its first
@@ -471,6 +475,14 @@ async def forward(
             log.info("origin slow track=%s error=%s attempt=%s", track_id, exc, attempt)
             if attempt >= attempts:
                 return error_response(504, "upstream_timeout", "Audio is taking too long to start.")
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 4.0)
+            continue
+        except (httpx.RemoteProtocolError, httpx.ReadError) as exc:
+            # Stale keep-alive sockets drop cleanly; retry before surfacing 502.
+            log.info("origin transport reset track=%s error=%s attempt=%s", track_id, exc, attempt)
+            if attempt >= attempts:
+                return error_response(502, "upstream_error", "Audio is not available right now.")
             await asyncio.sleep(delay)
             delay = min(delay * 2, 4.0)
             continue
@@ -488,11 +500,13 @@ async def forward(
                 track_id, status, retry_after, attempt,
             )
             if attempt >= attempts:
-                return error_response(
+                resp = error_response(
                     503 if status == 503 else 429,
                     "overloaded",
                     "The audio server is busy. Try again in a moment.",
                 )
+                resp.headers["Retry-After"] = str(int(max(1, round(retry_after))))
+                return resp
             await asyncio.sleep(retry_after)
             delay = min(delay * 2, 4.0)
             continue
@@ -505,6 +519,9 @@ async def forward(
         for name in PASS_THROUGH
         if name in origin.headers
     ]
+    if method == "HEAD":
+        await origin.aclose()
+        return Response(status_code=origin.status_code, headers=dict(response_headers))
 
     async def body() -> AsyncIterator[bytes]:
         try:
@@ -540,23 +557,24 @@ def start_fill(state: AppState, track_id: str, query: str) -> None:
 
 async def _run_fill(state: AppState, track_id: str, query: str) -> None:
     assert state.fill_slots is not None
-    async with state.fill_slots:
-        try:
-            await fill(state, track_id, query)
-            # The ceiling and TTL in Config are only real if something enforces them;
-            # on a Space with a small disk, an unchecked cache fills the volume and
-            # then every write fails. Trim after each fill, off the event loop (it
-            # stats the whole directory).
-            await asyncio.to_thread(state.cache.trim)
-        except Retryable as exc:
-            # The origin said "not yet" — the track stays uncached this time, but the
-            # next listener's miss asks again. Logged at info: this is expected on a
-            # cold start, not an incident.
-            log.info("cache fill deferred track=%s reason=%s", track_id, exc.reason)
-        except Exception as exc:  # noqa: BLE001 - a failed fill is logged, not fatal
-            log.warning("cache fill failed track=%s error=%s", track_id, exc)
-        finally:
-            state.fills.discard(track_id)
+    try:
+        async with state.fill_slots:
+            try:
+                await fill(state, track_id, query)
+                # The ceiling and TTL in Config are only real if something enforces them;
+                # on a Space with a small disk, an unchecked cache fills the volume and
+                # then every write fails. Trim after each fill, off the event loop (it
+                # stats the whole directory).
+                await asyncio.to_thread(state.cache.trim)
+            except Retryable as exc:
+                # The origin said "not yet" — the track stays uncached this time, but the
+                # next listener's miss asks again. Logged at info: this is expected on a
+                # cold start, not an incident.
+                log.info("cache fill deferred track=%s reason=%s", track_id, exc.reason)
+            except Exception as exc:  # noqa: BLE001 - a failed fill is logged, not fatal
+                log.warning("cache fill failed track=%s error=%s", track_id, exc)
+    finally:
+        state.fills.discard(track_id)
 
 
 async def fill(state: AppState, track_id: str, query: str) -> None:
@@ -593,10 +611,26 @@ async def fill(state: AppState, track_id: str, query: str) -> None:
                     response = await state.client.send(request, stream=True)
                 except httpx.TimeoutException as exc:
                     raise Retryable(f"origin slow before {offset}: {exc}", delay) from exc
+                except (httpx.RemoteProtocolError, httpx.ReadError) as exc:
+                    attempts += 1
+                    if attempts > state.cfg.fill_retries:
+                        raise Retryable(f"origin reset at {offset}: {exc}", delay) from exc
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, 8.0)
+                    continue
                 except httpx.HTTPError as exc:
                     raise ValueError(f"origin: {exc}") from exc
                 status = response.status_code
                 content_type = response.headers.get("content-type", "")
+                if status == 416 and offset > 0:
+                    total_hint = _content_range_total(response.headers.get("content-range"))
+                    await response.aclose()
+                    # While transcoding, the origin's Content-Range reports an estimated total
+                    # that can exceed the real final byte count; once finished, the next offset
+                    # hits 416 with `bytes */<actual_total>`, which means we reached EOF.
+                    if total_hint is not None and offset >= total_hint > 0:
+                        break
+                    raise ValueError(f"origin answered 416 at {offset} (total={total_hint})")
                 if not content_type.startswith("audio/"):
                     retry_after = _retry_after(response.headers.get("retry-after"), delay)
                     await response.aclose()
@@ -618,6 +652,9 @@ async def fill(state: AppState, track_id: str, query: str) -> None:
                     if status == 200:
                         # The origin ignored the range: this body is the whole file.
                         async for chunk in response.aiter_raw():
+                            offset += len(chunk)
+                            if offset > state.cfg.max_fill_bytes:
+                                raise ValueError(f"file of {offset} bytes is too large to cache")
                             out.write(chunk)
                         break
                     if status != 206:
@@ -630,9 +667,15 @@ async def fill(state: AppState, track_id: str, query: str) -> None:
                         raise ValueError(f"origin skipped from {offset} to {start}")
                     if total > state.cfg.max_fill_bytes:
                         raise ValueError(f"file of {total} bytes is too large to cache")
+                    written = 0
                     async for chunk in response.aiter_raw():
+                        written += len(chunk)
+                        if offset + written > state.cfg.max_fill_bytes:
+                            raise ValueError(f"file exceeded {state.cfg.max_fill_bytes} bytes")
                         out.write(chunk)
-                    offset = end + 1
+                    if written == 0:
+                        raise Retryable(f"origin sent empty body at {offset}", delay)
+                    offset += written
                     if offset >= total:
                         break
                 finally:
@@ -647,6 +690,20 @@ async def fill(state: AppState, track_id: str, query: str) -> None:
         raise
     stored = Cache.size_of(final_path) or offset
     log.info("cache fill complete track=%s bytes=%s", track_id, stored)
+
+
+def _content_range_total(raw: Optional[str]) -> Optional[int]:
+    """Extract `total` from `bytes */total` or `bytes start-end/total`."""
+    if not raw or not raw.startswith("bytes "):
+        return None
+    rest = raw[len("bytes ") :]
+    if "/" not in rest:
+        return None
+    _, total_raw = rest.split("/", 1)
+    try:
+        return int(total_raw)
+    except ValueError:
+        return None
 
 
 def _content_range(raw: Optional[str]) -> Optional[tuple[int, int, int]]:
@@ -688,33 +745,78 @@ def file_headers(size: int, window: Optional[tuple[int, int]]) -> list[tuple[str
 # --------------------------------------------------------------------------- #
 # routes
 # --------------------------------------------------------------------------- #
+async def _quiesce_gradio(blocks: Any) -> None:
+    """Stop Gradio's 1 ms idle queue polling so a free CPU Space stays idle."""
+    await asyncio.sleep(2.0)
+    queue = getattr(blocks, "_queue", None)
+    if queue is not None:
+        queue.stopped = True
+
+
+@asynccontextmanager
+async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
+    blocks = getattr(application.state, "gradio_blocks", None)
+    park_task = asyncio.create_task(_quiesce_gradio(blocks)) if blocks is not None else None
+    try:
+        yield
+    finally:
+        if park_task is not None and not park_task.done():
+            park_task.cancel()
+        state: AppState = application.state.streamer
+        for task in list(state.fill_tasks):
+            if not task.done():
+                task.cancel()
+        if state.fill_tasks:
+            await asyncio.gather(*state.fill_tasks, return_exceptions=True)
+        await state.client.aclose()
+
+
 def build_app() -> FastAPI:
     application = FastAPI(
-        docs_url=None, redoc_url=None, openapi_url=None, title="Auralis Streamer"
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        title="Auralis Streamer",
+        lifespan=_lifespan,
+    )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["GET", "HEAD", "OPTIONS"],
+        allow_headers=["Range", "If-Range"],
+        expose_headers=[
+            "Content-Range",
+            "Accept-Ranges",
+            "Content-Length",
+            "Retry-After",
+            "X-Streamer",
+            "X-Auralis-Chunk-Seconds",
+        ],
     )
     application.state.streamer = AppState.new(Config.from_env())
 
-    @application.get("/healthz")
-    async def healthz(request: Request) -> JSONResponse:
+    @application.api_route("/healthz", methods=["GET", "HEAD"])
+    async def healthz(request: Request) -> Response:
         state: AppState = request.app.state.streamer
         tracks, bytes_used = state.cache.stats()
-        return JSONResponse(
-            {
-                "status": "ok",
-                "version": VERSION,
-                "uptime_seconds": max(0, int(time.time() - state.started_at)),
-                "stream_requests": state.stream_requests,
-                "cache_hits": state.cache_hits,
-                "cache_misses": state.cache_misses,
-                "cache": {
-                    "tracks": tracks,
-                    "bytes": bytes_used,
-                    "max_bytes": state.cfg.cache_max_bytes,
-                },
-            }
-        )
+        payload = {
+            "status": "ok",
+            "version": VERSION,
+            "uptime_seconds": max(0, int(time.time() - state.started_at)),
+            "stream_requests": state.stream_requests,
+            "cache_hits": state.cache_hits,
+            "cache_misses": state.cache_misses,
+            "cache": {
+                "tracks": tracks,
+                "bytes": bytes_used,
+                "max_bytes": state.cfg.cache_max_bytes,
+            },
+        }
+        if request.method == "HEAD":
+            return Response(status_code=200, media_type="application/json")
+        return JSONResponse(payload)
 
-    @application.get("/stream/{track_id}")
+    @application.api_route("/stream/{track_id}", methods=["GET", "HEAD"])
     async def stream(track_id: str, request: Request) -> Response:
         state: AppState = request.app.state.streamer
 
@@ -733,26 +835,35 @@ def build_app() -> FastAPI:
             return error_response(403, err.code, err.message)
 
         range_header = request.headers.get("range")
-        state.stream_requests += 1
+        is_head = request.method == "HEAD"
+        if not is_head:
+            state.stream_requests += 1
 
         # Cache hit: the file's own bytes, no origin involved.
         size = Cache.size_of(cached)
         if size is not None:
-            state.cache_hits += 1
-            return await serve_file(cached, size, range_header)
+            if not is_head:
+                state.cache_hits += 1
+            return await serve_file(cached, size, range_header, head=is_head)
 
-        state.cache_misses += 1
+        if not is_head:
+            state.cache_misses += 1
         # Cache miss: the listener hears the origin's answer at once while the
         # file fills in the background for everyone after them.
         forwarded = forward_query(sid, exp, sig)
-        start_fill(state, track_id, forwarded)
-        return await forward(state, track_id, forwarded, range_header)
+        if not is_head:
+            start_fill(state, track_id, forwarded)
+        return await forward(
+            state, track_id, forwarded, range_header, method=request.method
+        )
 
     _mount_status_page(application)
     return application
 
 
-async def serve_file(path: Path, size: int, range_header: Optional[str]) -> Response:
+async def serve_file(
+    path: Path, size: int, range_header: Optional[str], *, head: bool = False
+) -> Response:
     try:
         window = parse_range(range_header, size)
     except RangeError:
@@ -768,6 +879,9 @@ async def serve_file(path: Path, size: int, range_header: Optional[str]) -> Resp
     else:
         start, length = 0, size
         status = 200
+
+    if head:
+        return Response(status_code=status, headers=dict(file_headers(size, window)))
 
     try:
         handle = open(path, "rb")

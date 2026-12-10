@@ -89,14 +89,14 @@ class Settings:
     enforce_origin: bool = True
     trust_proxy: bool = True
 
-    # Optional Rust streamer in front of the audio bytes (rust/streamer). When
+    # Optional second server in front of the audio bytes (streamer/). When
     # set and healthy, ``resolve`` issues stream URLs on it; every failure falls
     # back to this process, which keeps serving /stream either way.
     streamer_base_url: str = ""
     streamer_public_url: str = ""
-    # Streamer is an optional acceleration layer. Fail over quickly when a Space
-    # is cold/asleep rather than making every resolve wait on its startup timeout.
-    streamer_timeout_seconds: float = 0.35
+    # Cross-Space HTTPS checks include DNS, TLS handshake and proxy routing;
+    # 350 ms timed out on cold connections, leaving the second server marked down.
+    streamer_timeout_seconds: float = 3.0
     streamer_recheck_seconds: float = 30.0
 
     # Rate limits (requests per minute). Sized for ~100+ concurrent listeners;
@@ -246,7 +246,7 @@ def get_settings() -> Settings:
         streamer_public_url=(
             env_str("STREAMER_PUBLIC_URL", "") or "https://dns.vebox.uz"
         ).rstrip("/"),
-        streamer_timeout_seconds=env_float("STREAMER_TIMEOUT_SECONDS", 0.35),
+        streamer_timeout_seconds=env_float("STREAMER_TIMEOUT_SECONDS", 3.0),
         streamer_recheck_seconds=env_float("STREAMER_RECHECK_SECONDS", 30.0),
         rate_session=env_int("RATE_SESSION_PER_MIN", 600),
         rate_ip=env_int("RATE_IP_PER_MIN", 2000),

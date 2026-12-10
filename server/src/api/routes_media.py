@@ -181,11 +181,20 @@ async def stream(
                 deadline = asyncio.get_running_loop().time() + services.settings.stream_wait_seconds
                 while entry.current_size() <= start and entry.state in ("queued", "transcoding"):
                     if asyncio.get_running_loop().time() > deadline:
-                        return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
+                        raise Overloaded(2)
                     await asyncio.sleep(0.015)
+                if entry.state == "error":
+                    raise UpstreamError("Audio preparation failed for this track.")
                 available = entry.current_size()
                 if available <= start:
-                    return Response(status_code=416, headers={"Accept-Ranges": "bytes"})
+                    if entry.state in ("queued", "transcoding"):
+                        raise Overloaded(2)
+                    err_headers = {"Accept-Ranges": "bytes"}
+                    if entry.total_bytes > 0:
+                        err_headers["Content-Range"] = f"bytes */{entry.total_bytes}"
+                    elif available > 0:
+                        err_headers["Content-Range"] = f"bytes */{available}"
+                    return Response(status_code=416, headers=err_headers)
                 if known_total:
                     cap_end = min(known_total - 1, start + block_bytes - 1)
                     end = cap_end if requested_end is None else min(requested_end, cap_end)

@@ -5,9 +5,13 @@ const RESPONSE_HEADERS = [
   'content-type',
   'etag',
   'last-modified',
+  'retry-after',
+  'x-auralis-chunk-seconds',
   'x-streamer',
 ];
 const REQUEST_HEADERS = ['accept', 'if-range', 'range', 'user-agent'];
+const EXPOSE_HEADERS =
+  'accept-ranges, content-length, content-range, retry-after, x-auralis-chunk-seconds, x-streamer';
 
 /** A small, non-caching pass-through for audio only. All authorization stays at the origin. */
 export async function handleStream(request, env, fetcher = fetch) {
@@ -15,10 +19,22 @@ export async function handleStream(request, env, fetcher = fetch) {
   if (!incoming.pathname.startsWith('/stream/')) {
     return new Response('Not found', { status: 404 });
   }
+  if (request.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Access-Control-Allow-Headers': 'Range, If-Range',
+        'Access-Control-Max-Age': '86400',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method not allowed', {
       status: 405,
-      headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' },
+      headers: { Allow: 'GET, HEAD, OPTIONS', 'Cache-Control': 'no-store' },
     });
   }
 
@@ -57,6 +73,8 @@ export async function handleStream(request, env, fetcher = fetch) {
       const value = upstream.headers.get(name);
       if (value) responseHeaders.set(name, value);
     }
+    responseHeaders.set('Access-Control-Allow-Origin', '*');
+    responseHeaders.set('Access-Control-Expose-Headers', EXPOSE_HEADERS);
     // Signed links are short-lived and session-bound; do not let either edge cache
     // retain their responses. The audio body itself is streamed without buffering.
     responseHeaders.set('Cache-Control', 'private, no-store');

@@ -46,9 +46,11 @@ class StreamerClient:
 
     async def _client(self) -> httpx.AsyncClient:
         if self._http is None or self._http.is_closed:
+            timeout_s = max(0.5, float(self.settings.streamer_timeout_seconds))
             self._http = httpx.AsyncClient(
-                timeout=httpx.Timeout(self.settings.streamer_timeout_seconds),
-                limits=httpx.Limits(max_connections=8),
+                timeout=httpx.Timeout(timeout_s, connect=min(timeout_s, 2.5)),
+                limits=httpx.Limits(max_connections=8, keepalive_expiry=60.0),
+                follow_redirects=True,
             )
         return self._http
 
@@ -60,22 +62,47 @@ class StreamerClient:
         # the API while the streamer fills its disk for subsequent listeners.
         return isinstance(payload.get("cache"), dict)
 
-    async def health_payload(self) -> dict | None:
+    def _note_failure(self, reason: str) -> None:
+        now = time.monotonic()
+        if now - self._last_warning > 60:
+            self._last_warning = now
+            log.warning(
+                "streamer health check failed; stream URLs fall back to this process",
+                extra={"extra_fields": {"base": self.base, "reason": reason}},
+            )
+
+    async def health_payload(self, *, timeout: float | None = None) -> dict | None:
         """Fetch the second server's safe operational snapshot, if it responds."""
         if not self.base:
             return None
+        effective_timeout = (
+            timeout if timeout is not None else max(float(self.settings.streamer_timeout_seconds), 5.0)
+        )
         try:
             client = await self._client()
-            response = await client.get(f"{self.base}/healthz")
+            response = await client.get(f"{self.base}/healthz", timeout=effective_timeout)
             if response.status_code != 200:
+                self._ok = False
+                self._checked_at = time.monotonic()
+                self._note_failure(f"http_{response.status_code}")
                 return None
             payload = response.json()
-            return payload if isinstance(payload, dict) and self._healthy(payload) else None
-        except Exception:  # noqa: BLE001 - unavailable is a normal failover condition
+            if isinstance(payload, dict) and self._healthy(payload):
+                self._ok = True
+                self._checked_at = time.monotonic()
+                return payload
+            self._ok = False
+            self._checked_at = time.monotonic()
+            self._note_failure("unhealthy_payload")
+            return None
+        except Exception as exc:  # noqa: BLE001 - unavailable is a normal failover condition
+            self._ok = False
+            self._checked_at = time.monotonic()
+            self._note_failure(type(exc).__name__)
             return None
 
     async def _probe(self) -> bool:
-        return await self.health_payload() is not None
+        return await self.health_payload(timeout=float(self.settings.streamer_timeout_seconds)) is not None
 
     async def available(self) -> bool:
         """True when the streamer should be handed the next stream URL.
@@ -90,14 +117,7 @@ class StreamerClient:
         async with self._lock:
             if time.monotonic() - self._checked_at < ttl:
                 return self._ok
-            self._ok = await self._probe()
-            self._checked_at = time.monotonic()
-            if not self._ok and time.monotonic() - self._last_warning > 60:
-                self._last_warning = time.monotonic()
-                log.warning(
-                    "streamer unhealthy or not warmed; stream URLs point at this process",
-                    extra={"extra_fields": {"base": self.base}},
-                )
+            await self._probe()
         return self._ok
 
     def stream_url(self, track_id: str, sid: str, expires: int, sig: str) -> str | None:
