@@ -1,0 +1,15 @@
+.expo/
+android/
+ios/
+*.apk
+*.aab
+*.apks
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+*.idsig
+*.log
+dist/
+.env

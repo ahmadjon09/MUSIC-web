@@ -1,0 +1,267 @@
+name: Android
+
+# Builds installable APKs (and, for production, the Play AAB) on GitHub's runners,
+# signs them after Gradle so the upload key never enters the Gradle build, and
+# publishes releases.
+#
+# Secrets (Settings → Secrets and variables → Actions), only for production builds:
+#   ANDROID_KEYSTORE_BASE64    base64 of the upload keystore (.jks)
+#   ANDROID_KEYSTORE_PASSWORD  store password
+#   ANDROID_KEY_ALIAS          key alias
+#   ANDROID_KEY_PASSWORD       key password
+# Optional variable:
+#   KYUM_API_BASE              HTTPS origin of the API (blank = built-in Space URL)
+#
+# A tag push (v1.2.3) builds the production package and publishes a GitHub Release.
+# A manual run builds a preview or production package; publishing is opt-in.
+# Preview APKs are signed with a throwaway CI key: installable, never for Play.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Build variant
+        required: true
+        type: choice
+        options: [preview, release]
+        default: preview
+      publish:
+        description: Publish a GitHub Release
+        required: false
+        type: boolean
+        default: false
+      version_code:
+        description: Play version code (blank = this run number)
+        required: false
+        type: string
+
+concurrency:
+  group: android
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  NODE_OPTIONS: --max-old-space-size=4096
+  EXPO_NO_TELEMETRY: "1"
+  CI: "1"
+
+jobs:
+  build:
+    name: Build, sign and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve build settings
+        id: target
+        run: |
+          set -euo pipefail
+          variant=preview
+          publish=false
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            variant=release
+            publish=true
+          elif [[ "${{ inputs.variant }}" == "release" ]]; then
+            variant=release
+            publish=${{ inputs.publish }}
+          else
+            publish=${{ inputs.publish }}
+          fi
+          version=$(node -p "require('./mobile/package.json').version")
+          code="${{ inputs.version_code }}"
+          if [[ -z "$code" ]]; then code="${{ github.run_number }}"; fi
+          if ! [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]] || (( code > 2100000000 )); then
+            echo "::error::version code must be 1..2100000000"; exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match mobile/package.json ($version)"; exit 1
+          fi
+          echo "variant=$variant" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Building $variant $version ($code)"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Ensure the SDK pieces the app compiles against
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "platform-tools" >/dev/null 2>&1 \
+            || echo "::warning::SDK packages will be resolved by Gradle."
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Install dependencies
+        working-directory: mobile
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate the native project
+        working-directory: mobile
+        env:
+          ANDROID_VARIANT: ${{ steps.target.outputs.variant == 'release' && 'release' || 'preview' }}
+          ANDROID_VERSION_CODE: ${{ steps.target.outputs.code }}
+          EXPO_PUBLIC_API_BASE: ${{ vars.KYUM_API_BASE }}
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build the release artifacts
+        working-directory: mobile/android
+        env:
+          EXPO_PUBLIC_API_BASE: ${{ vars.KYUM_API_BASE }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.target.outputs.variant }}" == "release" ]]; then
+            ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          fi
+
+      - name: Check the manifest against the Play policy
+        run: |
+          set -euo pipefail
+          expected="${{ steps.target.outputs.variant == 'release' && 'uz.kyum.player' || 'uz.kyum.player.preview' }}"
+          if ! grep -q "applicationId '$expected'" mobile/android/app/build.gradle; then
+            echo "::error::expected applicationId $expected"; exit 1
+          fi
+          manifest=$(find mobile/android/app/build/intermediates -name AndroidManifest.xml \
+            \( -path '*merged_manifest*release*' -o -path '*merged_manifests*release*' \) | head -n 1)
+          if [[ -z "$manifest" ]]; then
+            echo "::error::no merged release manifest to inspect"; exit 1
+          fi
+          echo "Using $manifest"
+          if grep -Ev 'tools:node="remove"' "$manifest" \
+            | grep -Eq 'READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|SYSTEM_ALERT_WINDOW|READ_MEDIA_|QUERY_ALL_PACKAGES'; then
+            echo "::error::a permission Play flags for music apps leaked into the manifest"; exit 1
+          fi
+          if grep -q 'android:debuggable="true"' "$manifest"; then
+            echo "::error::debuggable release build"; exit 1
+          fi
+          if ! grep -q 'android:allowBackup="false"' "$manifest"; then
+            echo "::error::allowBackup must stay false"; exit 1
+          fi
+
+      - name: Sign the APK
+        id: sign
+        env:
+          VARIANT: ${{ steps.target.outputs.variant }}
+          VERSION: ${{ steps.target.outputs.version }}
+          CODE: ${{ steps.target.outputs.code }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          work="$RUNNER_TEMP/sign"; mkdir -p "$work"
+          unsigned=mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          [[ -f "$unsigned" ]] || { echo "::error::no APK at $unsigned"; exit 1; }
+          if [[ "$VARIANT" == "release" ]]; then
+            [[ -n "$KEYSTORE_BASE64" ]] || { echo "::error::release builds need the upload key"; exit 1; }
+            echo "$KEYSTORE_BASE64" | base64 -d > "$work/upload.jks"
+            alias="$KEY_ALIAS"
+          else
+            keytool -genkeypair -keystore "$work/preview.jks" -storepass previewci -keypass previewci \
+              -alias preview -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=KYUM Preview, O=KYUM, C=UZ" >/dev/null 2>&1
+            STORE_PASSWORD=previewci; KEY_PASSWORD=previewci; alias=preview
+          fi
+          name="kyum-$VARIANT-$VERSION-$CODE.apk"
+          "$BT/zipalign" -p -f 4 "$unsigned" "$work/aligned.apk"
+          if [[ -f "$work/upload.jks" ]]; then
+            "$BT/apksigner" sign --ks "$work/upload.jks" --ks-key-alias "$alias" \
+              --ks-pass "env:STORE_PASSWORD" --key-pass "env:KEY_PASSWORD" \
+              --out "$work/$name" "$work/aligned.apk"
+          else
+            "$BT/apksigner" sign --ks "$work/preview.jks" --ks-key-alias preview \
+              --ks-pass pass:previewci --key-pass pass:previewci \
+              --out "$work/$name" "$work/aligned.apk"
+          fi
+          "$BT/apksigner" verify --print-certs "$work/$name" > "$work/apk-certs.txt"
+          echo "apk=$work/$name" >> "$GITHUB_OUTPUT"
+          cp "$work/apk-certs.txt" "$RUNNER_TEMP/apk-certs.txt"
+
+      - name: Sign the AAB for Play
+        id: play
+        if: steps.target.outputs.variant == 'release'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/sign"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$work/upload.jks"
+          aab=mobile/android/app/build/outputs/bundle/release/app-release.aab
+          [[ -f "$aab" ]] || { echo "::error::no AAB at $aab"; exit 1; }
+          name="kyum-release-${{ steps.target.outputs.version }}-${{ steps.target.outputs.code }}.aab"
+          jarsigner -keystore "$work/upload.jks" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "$work/$name" "$aab" "$KEY_ALIAS"
+          jarsigner -verify "$work/$name" >/dev/null
+          echo "aab=$work/$name" >> "$GITHUB_OUTPUT"
+
+      - name: Collect artifacts and checksums
+        env:
+          VARIANT: ${{ steps.target.outputs.variant }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp "${{ steps.sign.outputs.apk }}" out/
+          if [[ "$VARIANT" == "release" ]]; then cp "${{ steps.play.outputs.aab }}" out/; fi
+          cp "$RUNNER_TEMP/apk-certs.txt" out/
+          (cd out && sha256sum ./* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kyum-${{ steps.target.outputs.variant }}-${{ steps.target.outputs.version }}-${{ steps.target.outputs.code }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish a GitHub Release
+        if: steps.target.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VARIANT: ${{ steps.target.outputs.variant }}
+          VERSION: ${{ steps.target.outputs.version }}
+          CODE: ${{ steps.target.outputs.code }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('android-{0}', github.run_number) }}
+        run: |
+          set -euo pipefail
+          if [[ "$VARIANT" == "release" ]]; then
+            title="KYUM $VERSION"
+            pre=""
+          else
+            title="KYUM $VERSION preview ($CODE)"
+            pre="--prerelease"
+          fi
+          note="Android APK built from ${GITHUB_SHA:0:7}."
+          if [[ "$VARIANT" == "release" ]]; then
+            note="$note The AAB is signed with the upload key and ready for Play."
+          else
+            note="$note Signed with a throwaway CI key — installable for testing, not for Play."
+          fi
+          gh release create "$TAG" out/* --title "$title" --target "$GITHUB_SHA" $pre \
+            --generate-notes --notes "$note" || gh release upload "$TAG" out/* --clobber

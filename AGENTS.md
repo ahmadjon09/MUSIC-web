@@ -14,6 +14,12 @@
   `main`. `python3 scripts/check_wrangler_config.py` pins that (CI runs it).
 * `client/e2e/` — the real-browser suites, in their own package so a deploy never
   downloads a browser: `cd client/e2e && npm ci && cd .. && LOCAL_API_PROXY=1 npm run build && node e2e/run.mjs [suite]`.
+* `mobile/` — the native Android app: Expo SDK 58, React Native 0.88, strict TypeScript.
+  `npm ci`, `npm run typecheck`, `npm test`, `npm run prebuild:android`,
+  `npm run bundle:android`. It shares the API, the account-sync code and translations
+  with `client/`, and shares nothing else. `android/`, `dist/` and builds are ignored.
+  Builds and signing live in `.github/workflows/android.yml`; details in `docs/MOBILE.md`.
+  The web export in `mobile/scripts/preview-server.mjs` is a QA harness only.
 * `server/` — FastAPI for a Hugging Face Space. `python -m pytest tests/ -q`.
   `python -m tests.demo_server` (needs `pip install lameenc`) is a populated, playable copy
   of the API for UI work and the browser suites.
