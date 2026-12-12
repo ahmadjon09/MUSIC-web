@@ -72,12 +72,12 @@ node e2e/run.mjs                 # every suite
 node e2e/run.mjs back-button     # one
 ```
 
-These suites run locally; the repository's GitHub Actions carry only the two
-Hugging Face deploys (below). More in [docs/CLIENT.md](docs/CLIENT.md#testing).
+These suites run locally; the repository's GitHub Actions carry only the Hugging
+Face API deploy and the SEO Worker deploy (below). More in [docs/CLIENT.md](docs/CLIENT.md#testing).
 
 ## Services
 
-Three deployables, two of them Hugging Face Spaces, one of them static:
+Two deployables: the static client and the API that serves everything else.
 
 ```
 browser ──► Cloudflare Pages          client/ (KYUM static export)
@@ -85,21 +85,12 @@ browser ──► Cloudflare Pages          client/ (KYUM static export)
    │
    ├─ JSON ──► catalogue API Space    server/  (FastAPI: search, accounts,
    │             │                    recognition, lyrics, artwork, SEO, resolve)
-   │             │  signed stream URL
-   ├─ audio ─► streamer Space         streamer (Python/Gradio: HMAC check, Range,
-   │                                     byte cache, background fill, proxy)
-   │             │  cache miss only
-   │             └──────────────► catalogue API
-   └─ bot ────► bot (runs beside the API)
+   └─ audio ─► same API Space         signed URL, Range support, one audio cache
 ```
 
-* The split boundary and the failure matrix: [docs/ARCHITECTURE-SPLIT.md](docs/ARCHITECTURE-SPLIT.md).
-* `resolve` hands the listener a streamer URL only when the streamer's health
-  check has just passed **and it reports something cached**, and falls back to
-  the API itself otherwise — a dead or freshly restarted streamer never stops
-  playback.
-* Both services share `SESSION_SECRET`; signatures are the API's existing
-  HMAC scheme, verified byte-for-byte on both sides.
+One process answers both the JSON and the audio. `resolve` signs a stream URL on the
+API itself, so there is no second server to fall back from and no separate audio
+Worker to keep configured.
 
 ## Deploy
 
@@ -113,19 +104,6 @@ The old client deploys from Cloudflare's own build (dashboard) — see
 [docs/DEPLOY-CF.md](docs/DEPLOY-CF.md); its GitHub workflow was removed with the
 rest of the non-HF Actions.
 
-* The streamer: `.github/workflows/deploy-streamer.yml` force-pushes `streamer/`
-  (Python, **Gradio SDK** — the free tier does not allow new Docker Spaces) to a
-  Space on **its own Hugging Face account** — `johny7d/auralis2rustedit`
-  (`https://johny7d-auralis2rustedit.hf.space`), deployed with the dedicated
-  `HF_TOKEN_STREAMER` secret (never the API account's `HF_TOKEN`; optional
-  `HF_STREAMER_SPACE_ID` variable overrides the space). The Space needs
-  `SESSION_SECRET` and `ORIGIN_BASE` variables; the API Space points back with
-  `STREAMER_BASE_URL` / `STREAMER_PUBLIC_URL`. Run it on **CPU** hardware:
-  ZeroGPU is only for `@spaces.GPU` model calls and is metered in per-visitor
-  daily quota, while this service only moves bytes (`streamer/README.md`).
-  `rust/streamer/` is the original Rust/Docker implementation of the same
-  contract, kept as a reference; `scripts/load_test.py` benchmarks origin vs
-  streamer locally.
 * SEO Worker: `.github/workflows/deploy-seo-worker.yml` deploys `seo-worker/` on
   `kyum.uz` and `auralis.vebox.uz` strictly for SEO (1200x630 PNG OG images per
   page and track, crawler OpenGraph/JSON-LD HTML, `/share/*`, `/sitemap.xml`,
@@ -147,10 +125,8 @@ client/src/next         Next.js metadata helpers and browser entry
 client/e2e              real-browser tests
 server/src/api          FastAPI routers
 server/src/services     catalogue merge, recommendations, accounts, artwork, audio, status, lyrics, recognition
-streamer/              the Python audio streamer (Gradio SDK Space): HMAC verify, Range, byte cache
-rust/streamer           the original Rust implementation of the same contract (reference)
+server/src/services/audio.py  the audio cache the API streams from: one remux per track, Range serving
 seo-worker/             the SEO-only Cloudflare Worker: OG PNGs, crawler meta, share links, sitemap
-stream-worker/          the audio-only Cloudflare Worker on dns.vebox.uz/stream/*
 docs/                   architecture, API, decisions, design, deploy guides
 scripts/                anonymity check and its shared word list, load test, Cloudflare clean-up
 ```

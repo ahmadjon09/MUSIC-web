@@ -20,23 +20,18 @@ import type { Plugin } from 'vite';
 export interface HeaderOptions {
   /** Origin the browser calls for the API, or '' for the same-origin proxy. */
   apiOrigin: string;
-  /** DNS name used only by the dedicated audio Worker. */
-  streamOrigin?: string;
   /** Allow Cloudflare's challenge widget (only when a Turnstile site key is built in). */
   turnstile?: boolean;
 }
 
 const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
-const DEFAULT_STREAM_ORIGIN = 'https://dns.vebox.uz https://johny7d-auralis2rustedit.hf.space';
 
 export function contentSecurityPolicy(
   scriptHashes: string[],
   apiOrigin: string,
   turnstile = false,
-  streamOrigin = DEFAULT_STREAM_ORIGIN,
 ): string {
   const api = apiOrigin ? ` ${apiOrigin}` : '';
-  const stream = streamOrigin ? ` ${streamOrigin}` : '';
   const scripts = ["'self'", ...scriptHashes.map((hash) => `'sha256-${hash}'`), ...(turnstile ? [TURNSTILE_ORIGIN] : [])].join(' ');
   return [
     "default-src 'self'",
@@ -45,7 +40,7 @@ export function contentSecurityPolicy(
     // is the first-paint splash.
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob: https://i.ibb.co https://ibb.co https://kyum.uz https://auralis.vebox.uz${api}`,
-    `media-src 'self' blob:${api}${stream}`,
+    `media-src 'self' blob:${api}`,
     `connect-src 'self'${api}`,
     "font-src 'self'",
     "manifest-src 'self'",
@@ -88,12 +83,9 @@ export function headersFile(csp: string): string {
 `;
 }
 
-export function preconnectTag(apiOrigin: string, streamOrigin = 'https://dns.vebox.uz'): string {
-  // Prefetch the stream DNS record without opening a connection or invoking the Worker.
-  const streamHost = streamOrigin ? new URL(streamOrigin).host : '';
-  const dnsPrefetch = streamHost ? `<link rel="dns-prefetch" href="//${streamHost}" />` : '';
-  const apiPreconnect = apiOrigin ? `<link rel="preconnect" href="${apiOrigin}" crossorigin />` : '';
-  return [dnsPrefetch, apiPreconnect].filter(Boolean).join('\n    ');
+export function preconnectTag(apiOrigin: string): string {
+  // The API serves JSON and audio alike, so one preconnect covers both.
+  return apiOrigin ? `<link rel="preconnect" href="${apiOrigin}" crossorigin />` : '';
 }
 
 export function staticHeaders(options: HeaderOptions): Plugin[] {

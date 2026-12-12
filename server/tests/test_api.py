@@ -410,58 +410,12 @@ class TestCatalog:
         assert body["lines"][0]["text"] == "hello"
 
 
-class TestStreamerTickets:
-    """A healthy streamer gets the audio; a sick one must not stop playback."""
+class TestResolveTicket:
+    """One server serves JSON and audio: the ticket always points at this process."""
 
-    @staticmethod
-    def _attach(client: TestClient, handler) -> None:
-        from src.services.streamer import StreamerClient
-
-        services = client.app.state.services
-        settings = replace(
-            services.settings,
-            streamer_base_url="http://streamer.internal:7861",
-            streamer_public_url="https://stream.example",
-        )
-        services.streamer = StreamerClient(settings, http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-
-    WARM = {
-        "status": "ok",
-        "version": "0.2.0",
-        "cache": {"tracks": 4, "bytes": 2_000_000, "max_bytes": 2_000_000_000},
-    }
-
-    def test_resolve_points_at_a_healthy_streamer(self, client: TestClient, auth: dict[str, str]) -> None:
-        self._attach(client, lambda request: httpx.Response(200, json=self.WARM))
-        try:
-            body = client.get("/api/v1/resolve/111", headers=auth).json()
-            assert body["stream_url"].startswith("https://stream.example/stream/111?")
-            assert "sig=" in body["stream_url"] and "exp=" in body["stream_url"]
-        finally:
-            client.app.state.services.streamer = None
-
-    def test_resolve_uses_a_healthy_streamer_even_when_its_cache_is_empty(
-        self, client: TestClient, auth: dict[str, str]
-    ) -> None:
-        """A cold miss streams through and starts filling the streamer's cache."""
-        cold = {**self.WARM, "cache": {"tracks": 0, "bytes": 0, "max_bytes": 2_000_000_000}}
-        self._attach(client, lambda request: httpx.Response(200, json=cold))
-        try:
-            body = client.get("/api/v1/resolve/111", headers=auth).json()
-            assert body["stream_url"].startswith("https://stream.example/stream/111?")
-        finally:
-            client.app.state.services.streamer = None
-
-    def test_resolve_falls_back_when_the_streamer_is_down(self, client: TestClient, auth: dict[str, str]) -> None:
-        def refuse(request: httpx.Request) -> httpx.Response:
-            raise httpx.ConnectError("refused", request=request)
-
-        self._attach(client, refuse)
-        try:
-            body = client.get("/api/v1/resolve/111", headers=auth).json()
-            assert "/api/v1/stream/111" in body["stream_url"]
-        finally:
-            client.app.state.services.streamer = None
+    def test_resolve_points_at_this_process(self, client: TestClient, auth: dict[str, str]) -> None:
+        body = client.get("/api/v1/resolve/111", headers=auth).json()
+        assert body["stream_url"].startswith("/api/v1/stream/111?")
 
 
 class TestStreaming:

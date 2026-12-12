@@ -136,7 +136,7 @@ export class AudioEngine {
         this.switching = false;
         this.state._setBuffering(false);
         // Do NOT clear the retry count here. A source that dies a few seconds in
-        // (the old streamer handed `<audio>` a JSON 503 body from a cold origin)
+        // (a JSON 503 body from a cold origin, handed to `<audio>` as audio)
         // reports `playing`, then `error`, over and over; clearing the count turned
         // that into an endless retry instead of the skip the listener expects.
         if (this.state.error) this.state._setError(null);

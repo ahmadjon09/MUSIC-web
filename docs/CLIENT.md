@@ -76,7 +76,12 @@ events until the new source reports metadata. On top of that:
 * the lock-screen card gets title, artist, a cover handed over as a `blob:` URL (the OS
   fetches artwork without our headers), position, and every transport control;
 * real listening time is measured from the playhead (seeks and stalls add nothing) and
-  reported once per play under a stable id.
+  reported once per play under a stable id;
+* quality adapts instead of stalling. The player asks for the high copy when the listener
+  chose high quality, and falls back to the low copy when the connection is measurably
+  slow or a track keeps buffering. Covers do the same: on a slow or very slow connection
+  the artwork loader drops `srcset` to the 120 px size and stops fetching covers further
+  down a list, so the music plays instead of the page downloading pictures.
 
 The queue and position are saved as they change and restored paused on the next launch.
 

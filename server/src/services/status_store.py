@@ -63,7 +63,6 @@ COMPONENTS: tuple[Component, ...] = (
     Component("discovery", "Discovery", "Charts, genres and recommendations", "/api/v1/recommendations", 300),
     Component("artwork", "Artwork", "Covers and artist images", "/api/v1/art", 300),
     Component("accounts", "Accounts and library", "Sign-in, history and likes", "/api/v1/auth", 60),
-    Component("streamer", "Second server", "Audio cache and stream delivery", "streamer /healthz", 60),
 )
 COMPONENT_BY_ID = {c.id: c for c in COMPONENTS}
 

@@ -438,23 +438,6 @@ async def dashboard(services):
         }
     result = await services.db.read(read)
     result.update(generated_at=now, uptime_seconds=max(0, int(time.time() - services.started_at)), cpu_cores=os.cpu_count())
-    streamer_health = await services.streamer.health_payload() if services.streamer else None
-    if streamer_health:
-        cache = streamer_health.get("cache") if isinstance(streamer_health.get("cache"), dict) else {}
-        result["streamer"] = {
-            "state": "ok",
-            "uptime_seconds": int(streamer_health.get("uptime_seconds") or 0),
-            "stream_requests": int(streamer_health.get("stream_requests") or 0),
-            "cache_hits": int(streamer_health.get("cache_hits") or 0),
-            "cache_misses": int(streamer_health.get("cache_misses") or 0),
-            "cached_tracks": int(cache.get("tracks") or 0),
-            "cached_bytes": int(cache.get("bytes") or 0),
-            "cache_max_bytes": int(cache.get("max_bytes") or 0),
-        }
-    else:
-        result["streamer"] = {"state": "down", "uptime_seconds": 0, "stream_requests": 0,
-                              "cache_hits": 0, "cache_misses": 0, "cached_tracks": 0,
-                              "cached_bytes": 0, "cache_max_bytes": 0}
     if services.status:
         status = await services.status.snapshot()
         result["components"] = [{key: component.get(key) for key in ("id", "name", "state", "uptime_90d", "latency_24h", "latency_p50_ms", "latency_p95_ms")} for component in status["components"]]

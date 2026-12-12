@@ -475,7 +475,7 @@ class TestPublicStatus:
         assert response.status_code == 200
         assert "max-age" in response.headers["cache-control"]
         body = response.json()
-        assert body["retention_days"] == 90 and len(body["components"]) == 7
+        assert body["retention_days"] == 90 and len(body["components"]) == 6
         assert all(len(c["days"]) == 90 for c in body["components"])
         assert_clean(response)
 

@@ -464,16 +464,6 @@ function AdminContent({ owner }: { owner: string }) {
                   </div>
                 </section>
 
-                <section aria-label={t('Second server statistics')}>
-                  <SectionTitle title={t('Second server')} sub={t('Live health and cache statistics for audio streaming.')} />
-                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                    <StatCard label={t('Second server uptime')} value={data.streamer.state === 'ok' ? formatDuration(data.streamer.uptime_seconds * 1000) : t('Unavailable')} hint={t('Since the last start')} icon={<Clock size={16} aria-hidden />} tone={data.streamer.state === 'ok' ? 'ok' : 'danger'} />
-                    <StatCard label={t('Stream requests')} value={formatCount(data.streamer.stream_requests)} hint={t('Handled by the second server')} icon={<Play size={16} aria-hidden />} />
-                    <StatCard label={t('Cached tracks')} value={formatCount(data.streamer.cached_tracks)} hint={`${(data.streamer.cached_bytes / 1024 / 1024).toFixed(1)} MB / ${(data.streamer.cache_max_bytes / 1024 / 1024).toFixed(0)} MB`} icon={<HardDrive size={16} aria-hidden />} />
-                    <StatCard label={t('Cache hits / misses')} value={`${formatCount(data.streamer.cache_hits)} / ${formatCount(data.streamer.cache_misses)}`} hint={data.streamer.state === 'ok' ? t('Streamer is connected') : t('Check Space configuration')} icon={<Server size={16} aria-hidden />} tone={data.streamer.state === 'ok' ? 'ok' : 'danger'} />
-                  </div>
-                </section>
-
                 <section className="grid min-w-0 gap-4 xl:grid-cols-2" aria-label={t('Traffic and health')}>
                   <Chart
                     title={t('Request traffic')}
