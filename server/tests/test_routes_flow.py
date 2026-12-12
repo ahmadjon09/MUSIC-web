@@ -306,6 +306,7 @@ class TestArtwork:
         assert primary["artwork"]["medium"] == f"/api/v1/art/{primary['id']}?s=md"
         response = stack.client.get(primary["artwork"]["medium"], headers=stack.headers)
         self.png_ok(response)
+        self.png_ok(stack.client.get(primary["artwork"]["medium"] + "&fallback=0", headers=stack.headers))
         assert "immutable" in response.headers["cache-control"] and response.headers["etag"]
         assert_clean(response)
 
@@ -335,6 +336,8 @@ class TestArtwork:
         assert response.status_code == 200 and response.headers["content-type"] == "image/jpeg"
         assert response.content.startswith(b"\xff\xd8\xff")
         assert "max-age=900" in response.headers["cache-control"] and "immutable" not in response.headers["cache-control"]
+        compact = stack.client.get(primary["artwork"]["large"] + "&fallback=0", headers=stack.headers)
+        assert compact.status_code == 204 and not compact.content
 
     def test_artist_images_and_unknown_ids(self, stack: Stack) -> None:
         stack.primary.set("rayhon", [row("Rayhon", "Song", 1)])

@@ -61,7 +61,7 @@ async def remote_art(
 
 @router.get("/art/{track_id}")
 async def track_art(
-    services: ServicesDep, track_id: str, s: SizeParam = "md",
+    services: ServicesDep, track_id: str, s: SizeParam = "md", fallback: bool = True,
     if_none_match: Annotated[str | None, Header()] = None,
 ) -> Response:
     artwork = _need(services.artwork, "artwork")
@@ -74,4 +74,8 @@ async def track_art(
                 await services.catalog.get_track(track_id)
             except Exception:  # noqa: BLE001 - art never fails a page
                 pass
-    return _respond(await artwork.track_art(track_id, s), if_none_match)
+    result = await artwork.track_art(track_id, s)
+    if not result.real and not fallback:
+        # The Android app already has artwork for tracks without a cover.
+        return Response(status_code=204, headers={"Cache-Control": result.cache_control})
+    return _respond(result, if_none_match)

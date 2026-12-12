@@ -29,6 +29,19 @@ How the pieces fit: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The client in 
 [docs/CLIENT.md](docs/CLIENT.md). The HTTP API: [docs/API.md](docs/API.md). Why things
 are the way they are: [docs/DECISIONS.md](docs/DECISIONS.md).
 
+## Android app
+
+`mobile/` is a native Android client (Expo SDK 58, React Native 0.88, TypeScript) for the
+same API: accounts, offline downloads, a background player, recognition and the same
+design language. It is built and signed by GitHub Actions, which publishes an installable
+APK and a Play-ready AAB on every `v*` tag.
+
+```bash
+cd mobile && npm ci && npm run typecheck && npm test
+```
+
+Details, signing secrets and the Play checklist: [docs/MOBILE.md](docs/MOBILE.md).
+
 ## Run it locally
 
 You need Node 22+ and Python 3.11+. Two processes: the API, then the app.

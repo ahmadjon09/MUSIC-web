@@ -162,6 +162,8 @@ async def stream(
         total = entry.total_bytes if is_ready else services.audio._estimated_total(entry)  # noqa: SLF001
         block_bytes = _stream_block_bytes(entry, total)
         range_header = request.headers.get("range")
+        # Media3 treats the end of an open-ended seek response as the end of the recording.
+        continuous = request.headers.get("x-kyum-range") == "continuous"
         available = entry.current_size()
 
         headers: dict[str, str] = {
@@ -172,7 +174,7 @@ async def stream(
         }
 
         if is_ready:
-            # Complete file: serve ~5s chunks on open-ended Range requests for fast start.
+            # Keep the browser windowed, but let native seeks read through to EOF.
             if range_header:
                 parsed = parse_range(range_header, total)
                 if parsed is None:
@@ -182,12 +184,13 @@ async def stream(
                     )
                 start, requested_end = parsed
                 if requested_end is None:
-                    end = min(total - 1, start + block_bytes - 1)
+                    end = total - 1 if continuous else min(total - 1, start + block_bytes - 1)
                 else:
                     end = min(total - 1, requested_end, start + _MAX_BLOCK_BYTES - 1)
                 status = 206
                 headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-                headers["X-Auralis-Chunk-Seconds"] = str(_CHUNK_SECONDS)
+                if not continuous:
+                    headers["X-Auralis-Chunk-Seconds"] = str(_CHUNK_SECONDS)
             else:
                 start, end = 0, total - 1
                 status = 200
@@ -223,7 +226,10 @@ async def stream(
                         err_headers["Content-Range"] = f"bytes */{available}"
                     return Response(status_code=416, headers=err_headers)
                 if known_total:
-                    cap_end = min(known_total - 1, start + block_bytes - 1)
+                    if continuous and requested_end is None:
+                        cap_end = known_total - 1
+                    else:
+                        cap_end = min(known_total - 1, start + block_bytes - 1)
                     end = cap_end if requested_end is None else min(requested_end, cap_end)
                     headers["Content-Range"] = f"bytes {start}-{end}/{known_total}"
                     headers["Content-Length"] = str(end - start + 1)
@@ -232,7 +238,8 @@ async def stream(
                     end = cap_end if requested_end is None else min(requested_end, cap_end)
                     headers["Content-Range"] = f"bytes {start}-{end}/{max(total, end + 1)}"
                     headers["Content-Length"] = str(end - start + 1)
-                headers["X-Auralis-Chunk-Seconds"] = str(_CHUNK_SECONDS)
+                if not continuous:
+                    headers["X-Auralis-Chunk-Seconds"] = str(_CHUNK_SECONDS)
                 status = 206
                 headers["Cache-Control"] = "no-store"
                 body = services.audio.stream_range(track_id, start, end, quality)

@@ -458,6 +458,9 @@ class TestStreaming:
             second = client.get(url, headers={"Range": f"bytes={len(first.content)}-"})
             assert second.status_code == 206
             assert second.headers["content-range"].startswith(f"bytes {len(first.content)}-")
+            seek = client.get(url, headers={"Range": "bytes=1024-", "X-KYUM-Range": "continuous"})
+            assert seek.status_code == 206 and seek.content == audio.payload[1024:]
+            assert "x-auralis-chunk-seconds" not in seek.headers
         finally:
             audio.payload = orig_payload
             audio.entry.total_bytes = orig_total
