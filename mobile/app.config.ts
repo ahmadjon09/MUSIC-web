@@ -49,6 +49,7 @@ const config: ExpoConfig = {
       },
     }],
     './scripts/withAndroidPolicy.js',
+    './scripts/withListenEntry.js',
   ],
 };
 export default config;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState, ScrollView, View } from 'react-native';
 import { AudioLines, Mic, Search, Square } from 'lucide-react-native';
-import { RecordingPresets, requestRecordingPermissionsAsync, useAudioRecorder } from 'expo-audio';
+import { getRecordingPermissionsAsync, RecordingPresets, requestRecordingPermissionsAsync, useAudioRecorder } from 'expo-audio';
 import { api } from '../core/api';
 import { eraseClip, readClip } from '../core/device';
 import { uniqueTracks, type RecognitionResponse } from '../core/model';
@@ -12,7 +12,7 @@ import { Button, Header, T, Tap } from '../ui/controls';
 import { s, useUI } from '../ui/theme';
 import { TrackRow } from '../ui/Tracks';
 
-export function Listen() {
+export function Listen({ listenAt }: { listenAt?: number }) {
   const { c, t, layout } = useUI();
   const online = useStore(state => state.online);
   const [phase, setPhase] = useState<'idle' | 'asking' | 'recording' | 'matching'>('idle');
@@ -79,6 +79,20 @@ export function Listen() {
   }
 
   const tracks = result ? uniqueTracks([...(result.primary ? [result.primary] : []), ...result.matches]) : [];
+  // The Quick Settings tile and the launcher shortcut open this screen with a new
+  // `listenAt` value. Only start on our own when the microphone was already allowed:
+  // a first-time listener should see the explanation before a system prompt.
+  useEffect(() => {
+    if (!listenAt || job.current) return;
+    let cancelled = false;
+    void getRecordingPermissionsAsync().then(permission => {
+      if (!cancelled && permission.granted) void identify();
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+    // `identify` closes over the same recorder and refs for the life of the screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listenAt]);
+
   const recording = phase !== 'idle';
   const label = recording ? 'Cancel' : 'Tap to identify';
   return <ScrollView style={s.page} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: layout.pad, paddingBottom: 36 }}>

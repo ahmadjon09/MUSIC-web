@@ -4,7 +4,8 @@ import type { PlaylistLocal, Track } from './model';
 export type Tab = 'Home' | 'Search' | 'Listen' | 'Library' | 'Profile';
 export type Shelf = 'Downloads' | 'Liked songs' | 'Playlists' | 'History';
 export type Screen =
-  | { tab: 'Home' | 'Listen' | 'Profile' }
+  | { tab: 'Home' | 'Profile' }
+  | { tab: 'Listen'; listenAt?: number }
   | { tab: 'Search'; q?: string; list?: { title: string; path: string } }
   | { tab: 'Library'; shelf?: Shelf; id?: string };
 export type Form = 'Create account' | 'Sign in' | 'Edit profile' | 'Delete account' | 'Sign out';

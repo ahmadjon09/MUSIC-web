@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, BackHandler, View } from 'react-native';
+import { AppState, BackHandler, Linking, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { AudioLines, Home as HomeIcon, LibraryBig, RotateCw, Search as SearchIcon, UserRound, type LucideIcon } from 'lucide-react-native';
 import { vault } from './core/device';
+import { isListenUrl } from './core/intents';
 import { back, go, useNav, type Screen, type Tab } from './core/navigation';
 import { boot, foreground, network, useStore } from './core/store';
 import { Collection, Search } from './screens/Discover';
@@ -77,7 +78,7 @@ function Current() {
   switch (screen.tab) {
     case 'Home': return <Home />;
     case 'Search': return 'list' in screen && screen.list ? <Collection title={screen.list.title} path={screen.list.path} /> : <Search />;
-    case 'Listen': return <Listen />;
+    case 'Listen': return <Listen listenAt={screen.listenAt} />;
     case 'Library': return <Library shelf={screen.shelf} id={screen.id} />;
     case 'Profile': return <Profile />;
   }
@@ -114,6 +115,14 @@ function Shell() {
   }, []);
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => foreground(state === 'active'));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    const opened = (url: string | null | undefined) => {
+      if (isListenUrl(url)) go({ tab: 'Listen', listenAt: Date.now() });
+    };
+    void Linking.getInitialURL().then(opened).catch(() => undefined);
+    const sub = Linking.addEventListener('url', ({ url }) => opened(url));
     return () => sub.remove();
   }, []);
   useEffect(() => {

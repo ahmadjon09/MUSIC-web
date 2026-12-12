@@ -42,6 +42,31 @@ scale. Nothing in the app reads a device model.
 Verify with the web build at these sizes: 320×900, 360×740, 390×844, 412×915, 768×1024,
 1024×768, 1280×800.
 
+## Start recognition from the phone
+
+The recognizer is reachable without opening the app first, the way a music-recognition
+app's system shortcut does on Android:
+
+- **Quick Settings tile** — add "Aniqlash" to the shade; tapping it opens KYUM and starts
+  listening. Android 14 uses the `PendingIntent` form of `startActivityAndCollapse`, older
+  versions the intent form.
+- **Launcher shortcut** — long-press the KYUM icon → "Qo‘shiqni aniqlash". The same shortcut
+  appears in the app's long-press menu on the home screen and in search results.
+- **Deep link** — any automation app (Tasker, Button Mapper, a NFC tag, a smart-home button)
+  can open `kyum://listen`; the app treats it as "open the recognizer and start".
+- **Automatic start** only happens when microphone permission was already granted. A
+  first-time listener gets the screen with the explanation and the explicit "Aniqlashni
+  boshlash" button, so the system prompt never appears from a background shortcut.
+
+Android does not let an ordinary app listen to hardware keys while another app is in front;
+that is a platform rule, not a missing feature. The tile, the launcher shortcut and the deep
+link are the supported ways to put recognition one gesture away, and they are what a button
+remapper binds to.
+
+The tile and shortcut live in `mobile/scripts/withListenEntry.js`, a prebuild plugin that
+writes the tile service, the shortcut resources, the white waveform drawable and the
+`kyum://listen` intent filter for whichever package id the build uses.
+
 ## Offline model
 
 Downloads are intentionally local. No audio bytes and no download index are written to the
