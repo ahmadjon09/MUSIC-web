@@ -8,8 +8,6 @@ under a name a person can read.
 
 from __future__ import annotations
 
-import os
-
 from src.core.config import Settings
 from src.services.audio import QUALITY_HIGH, QUALITY_LOW, AudioCache
 
@@ -155,3 +153,32 @@ class TestResolveAndDownload:
         assert "high" in name and name.endswith(".mp3")
         assert "/" not in name and '"' not in name
         assert _download_name("111", "low", {}) == "111 [low].mp3"
+
+
+class TestPing:
+    """/ping is the cheapest proof the API answers; the connection badge polls it."""
+
+    @staticmethod
+    def _stack_with_ping(stack):
+        """The shared stack, with the ping router mounted on its app."""
+        from src.api import routes_ping
+
+        stack.app.include_router(routes_ping.router, prefix="/api/v1")
+        return stack
+
+    def test_ping_answers_and_is_never_cached(self, stack) -> None:
+        stack = self._stack_with_ping(stack)
+        response = stack.client.get("/api/v1/ping", headers=stack.headers)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is True and isinstance(body["now"], int)
+        assert response.headers["cache-control"] == "no-store"
+
+    def test_head_ping_has_no_body(self, stack) -> None:
+        stack = self._stack_with_ping(stack)
+        response = stack.client.head("/api/v1/ping", headers=stack.headers)
+        assert response.status_code == 200 and response.content == b""
+
+    def test_ping_needs_no_session_and_no_token(self, stack) -> None:
+        stack = self._stack_with_ping(stack)
+        assert stack.client.get("/api/v1/ping").status_code == 200

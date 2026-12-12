@@ -63,7 +63,7 @@ Lists are `{items, next_cursor, total?}`. Ids are opaque: tracks `p` + 16 hex, a
 
 | Route | |
 | --- | --- |
-| `GET /resolve/{id}?quality=low\|high\|auto` | → `{stream_url, expires_at, duration_ms, format, quality, quality_ready}`: a signed, session-bound, short-lived URL |
+| `GET /resolve/{id}?quality=low\|high\|auto` | → `{stream_url, expires_at, duration_ms, format, quality, quality_ready, download_url}`: signed, session-bound, short-lived URLs |
 | `POST /prefetch/{id}` | warm the next track |
 | `GET /stream/{id}?s&exp&sig&q=low\|high` | audio, with `Range` support; `/stream/{id}/status` for progress |
 | `GET /download/{id}?s&exp&sig&q=low\|high` | the whole file as an attachment (`Content-Disposition`), same signature as `/stream` |
@@ -75,8 +75,20 @@ five more relevant tracks (other uploads, more by the artist, then related music
 **Quality rungs.** Every track has a low copy (96 kb/s MP3) and may have a high copy
 (192 kb/s MP3). `quality=high` asks for the high copy: once it exists the ticket's URL
 carries `q=high`; while it is still being encoded `quality_ready` is `false` and the URL
-serves the low copy, so nothing waits. `auto` lets the server remember the last quality
-this session asked for and honours `high` only once the copy exists.
+serves the low copy, so nothing waits. `auto` reads `X-Auralis-Quality` (the rung the
+client's network profile wants) and honours `high` only once that copy exists; without the
+header it is the low rung.
+
+`download_url` is the matching `/download/{id}` path. It is signed with the same track id,
+session and expiry as `stream_url` — the `q=` selector is not covered by the signature,
+because both rungs are the same track — so a link cannot be edited from one rung to the
+other to fetch something the session was not given, and it expires with the ticket.
+
+`GET /ping` (and `HEAD /ping`) answers `{ok, now}` from no dependency at all, with
+`Cache-Control: no-store` and reads no database row: the client polls it to show a live
+round trip and to notice that the API stopped answering. It needs no session, so the
+badge works before sign-in and measures the network rather than a session lookup. The
+operator's database round trip is `/internal/durable`, behind `INTERNAL_METRICS_TOKEN`.
 
 ## Art
 

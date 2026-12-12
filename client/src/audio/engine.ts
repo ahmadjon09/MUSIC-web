@@ -22,11 +22,12 @@ import { t } from '../lib/i18n';
  * tests/audio-engine.test.ts, which is where that bug is pinned down.
  */
 
-import { absoluteStreamUrl, api, ApiError } from '../lib/api';
+import { absoluteStreamUrl, api, ApiError, preferredQuality } from '../lib/api';
 import { installOutboxLifecycle, outbox } from '../lib/outbox';
 import { useLibrary } from '../stores/library';
 import { currentTrack, nextIndex, tracksAhead, usePlayer, type PlayerStore } from '../stores/player';
 import type { StreamTicket } from '../lib/types';
+import { reportNetwork } from '../lib/network';
 import { MediaSessionBridge } from './mediaSession';
 import { contextCode, ListeningMeter } from './meter';
 
@@ -34,6 +35,8 @@ type Listener = () => void;
 
 /** Refresh a signed URL this long before it expires. */
 const RESOLVE_REFRESH_MARGIN = 45_000;
+/** How long after a low-rung ticket to look once more for the high copy. */
+const HIGH_QUALITY_RETRY_MS = 20_000;
 /** Start looking for more music when this few tracks are left. */
 const LOW_WATER = 3;
 /** After a fruitless search for more, wait before trying again. */
@@ -54,6 +57,8 @@ export class AudioEngine {
   private listeners = new Set<Listener>();
   private activeTrackId: string | null = null;
   private ticket: StreamTicket | null = null;
+  /** When the current load last resolved, to decide if the high rung is worth retrying. */
+  private resolvedAt = 0;
   private nextTicket: StreamTicket | null = null;
   private resolvingFor: string | null = null;
   private preloadedTrackId: string | null = null;
@@ -62,6 +67,7 @@ export class AudioEngine {
   private refreshing = false;
   private isMounted = false;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  private highQualityTimer: ReturnType<typeof setTimeout> | undefined;
   /** Bumped on every load attempt; stale async continuations compare and bail. */
   private loadToken = 0;
   /** Retry count per track to avoid instant skip loops on transient failures. */
@@ -72,6 +78,8 @@ export class AudioEngine {
   private switching = false;
   /** True between attaching a source and that source reporting metadata. */
   private awaitingFresh = false;
+  /** Set when a track starts loading; a `waiting` before `playing` is a real stall. */
+  private pendingStall = false;
 
   /**
    * The last playhead the engine itself wrote into the store. A store time that differs
@@ -130,10 +138,19 @@ export class AudioEngine {
           this.session.setPlaying(false);
         }
       });
-      audio.addEventListener('waiting', () => this.state._setBuffering(true));
+      audio.addEventListener('waiting', () => {
+        this.state._setBuffering(true);
+        // Bytes are not arriving fast enough to keep playing. Covers step down with it,
+        // so the next screen does not make the stall worse.
+        if (this.pendingStall) {
+          this.pendingStall = false;
+          reportNetwork({ stalled: true });
+        }
+      });
       audio.addEventListener('playing', () => {
         this.awaitingFresh = false;
         this.switching = false;
+        this.pendingStall = false;
         this.state._setBuffering(false);
         // Do NOT clear the retry count here. A source that dies a few seconds in
         // (a JSON 503 body from a cold origin, handed to `<audio>` as audio)
@@ -365,7 +382,7 @@ export class AudioEngine {
           ? this.nextTicket
           : null;
       if (preResolved) this.nextTicket = null;
-      const ticket = preResolved ?? (await api.resolve(trackId));
+      const ticket = preResolved ?? (await api.resolve(trackId, preferredQuality()));
       // A newer load started while this one was in flight: drop it silently.
       if (token !== this.loadToken) return;
       if (currentTrack(this.state)?.id !== trackId) return; // the listener moved on
@@ -380,8 +397,13 @@ export class AudioEngine {
         this.meter.begin(starting, contextCode(this.state.originHref));
       }
       this.ticket = ticket;
+      this.resolvedAt = Date.now();
       this.attachSource(audio, absoluteStreamUrl(ticket.stream_url), { token, trackId, startAt: options.startAt ?? 0 });
       void this.session.setTrack(starting ?? null);
+      // The high copy is being encoded because this load asked for it. When the encode
+      // finishes the resolve above will hand it over, but only after a refresh — so a
+      // short re-check swaps it in on this track instead of the next one.
+      if (!ticket.quality_ready && preferredQuality() === 'high') this.retryHighQuality(token, trackId);
       if (options.autoplay) {
         try {
           await audio.play();
@@ -414,6 +436,7 @@ export class AudioEngine {
   private attachSource(audio: HTMLAudioElement, url: string, options: { token: number; trackId: string; startAt: number }): void {
     this.switching = true;
     this.awaitingFresh = true;
+    this.pendingStall = true;
     this.detachRestore();
 
     audio.pause();
@@ -611,6 +634,46 @@ export class AudioEngine {
     window.setTimeout(() => this.state.next({ auto: true }), 3500);
   }
 
+  /**
+   * Look once more for the high copy, a while after a resolve said it was still being
+   * made. One retry, not a poll: if it is not ready now, the ticket refresh near expiry
+   * picks it up, and a track that ends first simply gets it next time.
+   *
+   * The switch is done by the existing ticket refresh path rather than by swapping `src`
+   * here — a source swap mid-song costs a buffer, and the listener is already hearing
+   * the low copy without a gap.
+   */
+  private retryHighQuality(token: number, trackId: string): void {
+    clearTimeout(this.highQualityTimer);
+    this.highQualityTimer = setTimeout(() => {
+      if (token !== this.loadToken || this.activeTrackId !== trackId) return;
+      if (Date.now() - this.resolvedAt < 8_000) return;
+      void api
+        .resolve(trackId, 'high')
+        .then((ticket) => {
+          if (token !== this.loadToken || this.activeTrackId !== trackId) return;
+          if (ticket.quality === 'high' && this.ticket?.quality !== 'high') this.adoptQuality(ticket);
+        })
+        .catch(() => undefined);
+    }, HIGH_QUALITY_RETRY_MS);
+  }
+
+  /**
+   * Take a better rung without interrupting the song: the element is pointed at the new
+   * URL at the current playhead. Only called when the bytes are already on the server, so
+   * the seek is short.
+   */
+  private adoptQuality(ticket: StreamTicket): void {
+    const audio = this.el;
+    if (!audio || this.activeTrackId !== ticket.track_id) return;
+    this.ticket = ticket;
+    this.scheduleRefresh();
+    if (audio.paused) return; // it will be used on the next play, no reason to interrupt silence
+    const at = audio.currentTime || 0;
+    this.attachSource(audio, absoluteStreamUrl(ticket.stream_url), { token: this.loadToken, trackId: ticket.track_id, startAt: Math.max(0, at - 0.25) });
+    void audio.play().catch(() => undefined);
+  }
+
   private scheduleRefresh(): void {
     clearTimeout(this.refreshTimer);
     if (!this.ticket) return;
@@ -618,7 +681,7 @@ export class AudioEngine {
     this.refreshTimer = setTimeout(() => {
       if (!this.ticket || this.activeTrackId !== this.ticket.track_id) return;
       void api
-        .resolve(this.ticket.track_id)
+        .resolve(this.ticket.track_id, preferredQuality())
         .then((ticket) => {
           this.ticket = ticket;
           this.scheduleRefresh();
@@ -645,7 +708,7 @@ export class AudioEngine {
     if (!ticketFresh && this.preloadingTicketFor !== upcoming.id) {
       this.preloadingTicketFor = upcoming.id;
       void api
-        .resolve(upcoming.id)
+        .resolve(upcoming.id, preferredQuality())
         .then((ticket) => {
           this.nextTicket = ticket;
         })

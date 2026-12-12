@@ -59,6 +59,8 @@ const SPECS = {
   install: { args: [], required: 0 },
   /** Sort order for the library. */
   sort: { args: [oneOf('recent', 'title', 'artist')], required: 0 },
+  /** Audio quality: let the connection decide, or pin it. */
+  quality: { args: [oneOf('auto', 'high', 'low')], required: 0 },
 } as const satisfies Record<string, Spec>;
 
 export type ModalKind = keyof typeof SPECS;

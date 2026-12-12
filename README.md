@@ -2,8 +2,11 @@
 
 A fast, installable music player. Search millions of tracks, hold your phone up to a
 song to find out what it is, build playlists, and sign in with just an email and a
-password to keep your library in step across devices. No ads, no download buttons, and
-the music keeps playing while you move around the app.
+password to keep your library in step across devices. Every cover and every stream follows
+the connection in your pocket: a weak link gets the smaller cover and the 96 kb/s copy, a
+good one gets the 192 kb/s copy, and a live ping next to the player says which. Save any
+track as an MP3. No ads, no trackers, and the music keeps playing while you move around the
+app.
 
 It is a single-page app that behaves like a native one on a phone: a bottom tab bar, a
 mini player that opens into a full-screen player with a swipe, sheets that close with

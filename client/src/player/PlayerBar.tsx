@@ -8,6 +8,7 @@ import { IconButton } from '../ui/Button';
 import { Artwork } from '../ui/Artwork';
 import { useArtworkAura } from '../ui/aura';
 import { LikeButton } from '../ui/LikeButton';
+import { PingBadge } from '../ui/PingBadge';
 import { useModals } from '../modals/useModals';
 import { usePlayer } from '../stores/player';
 import { Transport } from './Controls';
@@ -62,6 +63,7 @@ export function PlayerBar() {
       </div>
 
       <div className="flex items-center justify-end gap-0.5">
+        <PingBadge className="mr-1 max-sm:hidden" />
         <IconButton label={t('Lyrics')} onClick={() => open('lyrics')}>
           <Mic2 size={19} aria-hidden />
         </IconButton>

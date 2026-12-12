@@ -2,6 +2,8 @@ import { t } from './i18n';
 import type { Documents } from './accountSync';
 import { listeningSnapshot } from './listening-cache';
 import { absolutizeAssets } from './assets';
+import { networkLevel, reportNetwork } from './network';
+import { usePrefs } from '../stores/prefs';
 /**
  * API client: one place that knows about sessions, accounts, signed stream URLs,
  * retries, cancellation and the error envelope.
@@ -263,6 +265,8 @@ interface RequestOptions {
   signal?: AbortSignal;
   /** Lets a request outlive the page: used to flush listening events while it closes. */
   keepalive?: boolean;
+  /** Extra headers for one call (e.g. the quality hint on a resolve). */
+  headers?: Record<string, string>;
   /** Internal: prevents infinite refresh loops. */
   _retried?: boolean;
 }
@@ -401,7 +405,7 @@ async function request<T>(
   options: RequestOptions,
 ): Promise<T> {
   const { token } = await ensureSession();
-  const headers: Record<string, string> = { 'X-Session-Token': token };
+  const headers: Record<string, string> = { 'X-Session-Token': token, ...options.headers };
   if (authToken && carriesAccountToken(path)) headers['X-Auth-Token'] = authToken;
   // Sign-in and register keep this browser's own token from piling up (see `deviceId`).
   if (path.startsWith('/api/v1/auth/')) {
@@ -411,6 +415,7 @@ async function request<T>(
   if (body !== undefined && !(body instanceof Blob)) headers['Content-Type'] = 'application/json';
 
   let response: Response;
+  const startedAt = performance.now();
   try {
     response = await fetch(`${API_BASE}${path}`, {
       method,
@@ -423,6 +428,9 @@ async function request<T>(
     if ((error as Error).name === 'AbortError') throw error;
     throw new ApiError(t("The server is unreachable. Check your connection."), 'network_error', 0);
   }
+  // A real API round trip is the one honest speed sample the app gets on a browser
+  // with no connection hint; it decides how heavy the next covers may be.
+  if (response.ok) reportNetwork({ rtt: performance.now() - startedAt });
 
   if (response.status === 401) {
     const payload = await safeJson(response);
@@ -465,6 +473,16 @@ async function request<T>(
 /** Absolute URL for a signed, relative stream path. */
 export function absoluteStreamUrl(path: string): string {
   return path.startsWith('http') ? path : `${API_BASE}${path}`;
+}
+
+/**
+ * The rung this connection should ask for. A slow connection never asks for high
+ * quality: the extra bytes are exactly what it cannot carry. Turning high quality off
+ * in settings pins every request to the low rung, which is what saves data.
+ */
+export function preferredQuality(): 'low' | 'high' {
+  if (networkLevel() === 'slow') return 'low';
+  return usePrefs.getState().highQuality ? 'high' : 'low';
 }
 
 /* ------------------------------------------------------------------ endpoints */
@@ -559,7 +577,15 @@ export const api = {
     );
   },
 
-  resolve: (id: string) => apiGet<StreamTicket>(`/api/v1/resolve/${id}`),
+  /**
+   * A playback URL. The quality rung follows the connection unless the listener
+   * chose one: `auto` sends what the network profile asked for in a header.
+   */
+  resolve: (id: string, quality?: 'low' | 'high' | 'auto') =>
+    apiGet<StreamTicket>(
+      `/api/v1/resolve/${id}?quality=${quality ?? 'auto'}`,
+      quality === undefined ? { headers: { 'X-Auralis-Quality': preferredQuality() } } : undefined,
+    ),
   prefetch: (id: string) => apiPost<{ status: string }>(`/api/v1/prefetch/${id}`).catch(() => ({ status: 'skipped' })),
   streamStatus: (id: string) => apiGet<{ state: string; available_bytes: number; total_bytes: number }>(`/api/v1/stream/${id}/status`),
 

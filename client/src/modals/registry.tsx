@@ -47,6 +47,7 @@ const DEFS: Record<ModalKind, Def> = {
   speed: { label: 'Playback speed', presentation: 'sheet', load: named(() => import('./content/SettingsModals'), 'SpeedModal') },
   install: { label: 'Install the app', presentation: 'sheet', load: named(() => import('./content/SettingsModals'), 'InstallModal') },
   sort: { label: 'Sort order', presentation: 'sheet', load: named(() => import('./content/SettingsModals'), 'SortModal') },
+  quality: { label: 'Audio quality', presentation: 'sheet', load: named(() => import('./content/SettingsModals'), 'QualityModal') },
 };
 
 export interface ModalDef extends Omit<Def, 'load'> {
