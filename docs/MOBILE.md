@@ -125,9 +125,10 @@ generated `android/` folder is ignored: configuration lives in `app.config.ts` a
 - Push a tag `v1.2.3` (matching `mobile/package.json`) → production package
   (`uz.kyum.player`), signed APK and AAB, GitHub Release with checksums and the signer's
   certificate.
+- Open a pull request that touches `mobile/` → the same Gradle build with the preview
+  package, signed with a throwaway CI key, uploaded as an artifact. Nothing is published.
 - Run the workflow manually → preview (`uz.kyum.player.preview`) or production build,
-  published only when asked. Preview APKs are signed with a throwaway CI key so they
-  install, and are never accepted by Play.
+  published only when asked. Preview APKs install, and are never accepted by Play.
 
 Set these repository secrets before publishing a production build:
 
