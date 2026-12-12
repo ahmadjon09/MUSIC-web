@@ -169,19 +169,22 @@ class FakeAudio:
             duration_ms=200_000,
         )
 
-    def stat(self, track_id: str) -> AudioEntry | None:
+    def stat(self, track_id: str, quality: str = "low") -> AudioEntry | None:
         return self.entry if track_id in ("111", "222", "1000") else None
 
-    def peek(self, track_id: str) -> AudioEntry | None:
-        return self.stat(track_id)
+    def peek(self, track_id: str, quality: str = "low") -> AudioEntry | None:
+        return self.stat(track_id, quality)
 
-    def is_cached(self, track_id: str) -> bool:
-        return self.stat(track_id) is not None
+    def best_ready(self, track_id: str, wanted: str = "low") -> AudioEntry | None:
+        return self.stat(track_id, wanted)
+
+    def is_cached(self, track_id: str, quality: str = "low") -> bool:
+        return self.stat(track_id, quality) is not None
 
     async def ensure(self, track_id: str, hls_url: str, headers: dict[str, str], duration_ms: int = 0) -> AudioEntry:
         return self.entry
 
-    async def read_head(self, track_id: str, nbytes: int = 512 * 1024) -> bytes:
+    async def read_head(self, track_id: str, nbytes: int = 512 * 1024, quality: str = "low") -> bytes:
         return b""
 
     async def wait_ready(self, track_id: str, timeout: float = 120.0) -> bool:
@@ -193,7 +196,7 @@ class FakeAudio:
     async def shutdown(self) -> None:
         return None
 
-    async def stream_range(self, track_id: str, start: int, end: int | None) -> AsyncIterator[bytes]:
+    async def stream_range(self, track_id: str, start: int, end: int | None, quality: str = "low") -> AsyncIterator[bytes]:
         stop = len(self.payload) if end is None else end + 1
         chunk = 1024
         for offset in range(start, min(stop, len(self.payload)), chunk):
@@ -472,8 +475,12 @@ class TestStreaming:
         assert response.json()["error"]["code"] == "stream_link_invalid"
 
     def test_tampered_signature_rejected(self, client: TestClient, auth: dict[str, str]) -> None:
-        url = self._signed(client, auth)
-        response = client.get(url[:-3] + "AAA")
+        from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+        parts = urlsplit(self._signed(client, auth))
+        query = dict(parse_qsl(parts.query))
+        query["sig"] = query["sig"][:-3] + "AAA"
+        response = client.get(urlunsplit((*parts[:3], urlencode(query), parts.fragment)))
         assert response.status_code == 403
 
     def test_expired_link_rejected(self, client: TestClient, auth: dict[str, str]) -> None:

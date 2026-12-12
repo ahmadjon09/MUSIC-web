@@ -102,7 +102,7 @@ class Settings:
 
     # Audio pipeline
     audio_cache_dir: str = "/home/user/.cache/auralis-audio"
-    # Hard ceiling for transcoded audio. 10 GB is ~60 h of 160 kb/s MP3, far more
+    # Hard ceiling for transcoded audio. 10 GB is ~60 h of 192 kb/s MP3, far more
     # than a listener gets through in the TTL window, so the cache is always a
     # working set rather than an archive.
     audio_cache_max_bytes: int = 10 * 1024**3
@@ -110,7 +110,12 @@ class Settings:
     audio_cache_ttl_seconds: int = 24 * 3600
     # Ranking half-life: how fast "recently played" fades relative to play count.
     audio_cache_half_life_hours: float = 6.0
-    audio_bitrate: str = "160k"
+    # Playback rungs. Every track is encoded at ``audio_bitrate_low`` first, so a weak
+    # connection starts quickly; ``audio_bitrate_high`` is encoded when a listener asks
+    # for high quality. Set ``AUDIO_BITRATE`` to one value to force both rungs to it.
+    audio_bitrate: str = "auto"
+    audio_bitrate_low: str = "96k"
+    audio_bitrate_high: str = "192k"
     max_concurrent_resolves: int = 12
     max_concurrent_transcodes: int = 6
     stream_chunk_size: int = 256 * 1024
@@ -275,7 +280,9 @@ def get_settings() -> Settings:
         status_enabled=env_bool("STATUS_ENABLED", True),
         status_probe_interval_seconds=env_int("STATUS_PROBE_INTERVAL_SECONDS", 60),
         status_retention_days=env_int("STATUS_RETENTION_DAYS", 90),
-        audio_bitrate=env_str("AUDIO_BITRATE", "160k"),
+        audio_bitrate=env_str("AUDIO_BITRATE", "auto"),
+        audio_bitrate_low=env_str("AUDIO_BITRATE_LOW", "96k"),
+        audio_bitrate_high=env_str("AUDIO_BITRATE_HIGH", "192k"),
         max_concurrent_resolves=env_int("MAX_CONCURRENT_RESOLVES", 24),
         max_concurrent_transcodes=env_int("MAX_CONCURRENT_TRANSCODES", 6),
         stream_chunk_size=env_int("STREAM_CHUNK_SIZE", 256 * 1024),

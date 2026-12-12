@@ -52,6 +52,8 @@ class Stack:
     recognizer: FakeRecognizerService
     art_requests: list[httpx.Request]
     headers: dict[str, str]
+    #: Track ids a resolve asked to encode at high quality.
+    high_jobs: list[str] | None = None
 
     def auth(self, token: str) -> dict[str, str]:
         return {**self.headers, "X-Auth-Token": token}
@@ -96,6 +98,14 @@ def stack(tmp_path: Any) -> Stack:
     directory = TrackDirectory(db)
     primary, discovery, recognizer = FakePrimary(), FakeDiscoveryClient(), FakeRecognizerService()
     catalog = Catalog(cfg, discovery=discovery, primary=primary, directory=directory)  # type: ignore[arg-type]
+    # Stands in for a finished encode: a track with only its low copy starts a high job.
+    high_jobs: list[str] = []
+
+    async def _start_high(_audio: Any, track_id: str) -> bool:
+        high_jobs.append(track_id)
+        return False
+
+    catalog.ensure_high_quality = _start_high  # type: ignore[method-assign]
     accounts = AccountService(db, cfg)
     art_requests: list[httpx.Request] = []
     artwork = ArtworkService(
@@ -134,4 +144,5 @@ def stack(tmp_path: Any) -> Stack:
     return Stack(
         client=client, app=app, services=services, primary=primary, discovery=discovery,
         recognizer=recognizer, art_requests=art_requests, headers={"X-Session-Token": token},
+        high_jobs=high_jobs,
     )

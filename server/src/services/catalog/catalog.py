@@ -1300,6 +1300,36 @@ class Catalog:
                 duration = 0
         return await audio.ensure(cache_id, resolved["hls_url"], resolved["http_headers"], duration)
 
+    async def ensure_high_quality(self, audio: AudioCache, track_id: str) -> bool:
+        """Start the high rung for a track that only has its low copy.
+
+        Returns whether the high copy is already there. The low rung is what playback
+        uses until this finishes, so nothing here is awaited by a listener: a
+        discovery track re-resolves its source, and a direct file is simply encoded
+        from the low copy (a re-encode of what is on disk, no second download).
+        """
+        if audio.is_cached(track_id, "high"):
+            return True
+        existing = audio.peek(track_id, "high")
+        if existing is not None and existing.state in ("queued", "transcoding"):
+            return False
+        low = audio.best_ready(track_id)
+        if low is None:
+            return False
+        if is_primary_track(track_id):
+            # A primary track's file is already MP3: re-encoding it is a local,
+            # network-free job, unlike going back to a listing whose links expire.
+            audio.ensure_from_file(track_id, low.final_path, low.duration_ms)
+            return False
+        try:
+            resolved = await self.discovery.resolve_stream(track_id)
+        except _SOFT_ERRORS:
+            audio.ensure_from_file(track_id, low.final_path, low.duration_ms)
+            return False
+        duration = int(resolved.get("duration_ms") or 0) or low.duration_ms
+        await audio.ensure_quality(track_id, "high", resolved["hls_url"], resolved["http_headers"], duration)
+        return False
+
     # ------------------------------------------------------------------ status
     def diagnostics(self) -> dict[str, Any]:
         return {

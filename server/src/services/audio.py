@@ -20,6 +20,15 @@ MP3 into the same ``<id>.part`` grow-file, validates the first bytes, and rename
 it to ``<id>.mp3`` when complete. Readers cannot tell the two paths apart, so Range
 serving, eviction and single-flight are shared.
 
+Two rungs. Every track has a *low* copy (``<id>.mp3``, 96 kb/s by default): it is what
+the first listen gets, so a slow connection starts quickly and a good one is not left
+waiting for a second encode. A *high* copy (``<id>.hi.mp3``, 192 kb/s by default) is
+encoded on demand — the listener asked for high quality, or the track has been played
+enough times to deserve it — and once it exists it is served for every later high
+request. Both rungs are keyed by the same track id and share eviction, single-flight
+and Range serving; a request for a rung that does not exist yet gets the other one
+rather than a wait.
+
 Invariants:
 
 * At most one ffmpeg process per track id (single-flight task).
@@ -59,6 +68,13 @@ DIRECT_FIRST_BYTES = 4096
 DIRECT_START_TIMEOUT = 20.0
 _MP3_SYNC = re.compile(rb"\xff[\xe0-\xff]")
 _NOT_AUDIO = ("text/", "application/json", "application/xhtml", "application/xml")
+
+#: Playback rungs. ``low`` is what every track gets first; ``high`` is encoded when asked for.
+QUALITY_LOW = "low"
+QUALITY_HIGH = "high"
+QUALITIES = (QUALITY_LOW, QUALITY_HIGH)
+#: Suffix of the high rung's file. Low keeps the plain ``.mp3`` name the cache has always used.
+_HIGH_SUFFIX = ".hi"
 
 
 def looks_like_mp3(head: bytes) -> bool:
@@ -101,6 +117,9 @@ class AudioEntry:
     task: asyncio.Task[None] | None = None
     process: asyncio.subprocess.Process | None = None
     kind: str = "remux"  # remux (ffmpeg) | direct (downloaded as is)
+    quality: str = QUALITY_LOW  # low | high — which rung of the cache this entry is
+    #: ``{title, artist}`` once the catalogue has told us, for a readable download name.
+    meta: dict[str, str] = field(default_factory=dict)
 
     @property
     def ready(self) -> bool:
@@ -132,7 +151,7 @@ class AudioCache:
         self.settings = settings or get_settings()
         self.root = self.settings.audio_cache_dir
         os.makedirs(self.root, exist_ok=True)
-        self._entries: dict[str, AudioEntry] = {}
+        self._entries: dict[tuple[str, str], AudioEntry] = {}
         self._transcode_slots = asyncio.Semaphore(self.settings.max_concurrent_transcodes)
         self._download_slots = asyncio.Semaphore(self.settings.max_concurrent_downloads)
         self._lock = asyncio.Lock()
@@ -144,10 +163,12 @@ class AudioCache:
         self._paused: set[str] = set()  # entries being evicted under a live reader
 
     # ------------------------------------------------------------------ paths
-    def _paths(self, track_id: str) -> tuple[str, str]:
+    def _paths(self, track_id: str, quality: str = QUALITY_LOW) -> tuple[str, str]:
+        """``(part_path, final_path)`` for one rung of a track's audio."""
+        suffix = _HIGH_SUFFIX if quality == QUALITY_HIGH else ""
         return (
-            os.path.join(self.root, f"{track_id}.part"),
-            os.path.join(self.root, f"{track_id}.mp3"),
+            os.path.join(self.root, f"{track_id}{suffix}.part"),
+            os.path.join(self.root, f"{track_id}{suffix}.mp3"),
         )
 
     def _index_on_disk(self) -> None:
@@ -158,8 +179,10 @@ class AudioCache:
             return
         for name in names:
             path = os.path.join(self.root, name)
-            if name.endswith(".mp3"):
-                track_id = name[:-4]
+            if name.endswith((".mp3", ".hi.mp3")):
+                quality = QUALITY_HIGH if name.endswith(".hi.mp3") else QUALITY_LOW
+                key = (name[:-7] if quality == QUALITY_HIGH else name[:-4], quality)
+                track_id = key[0]
                 try:
                     size = os.path.getsize(path)
                     mtime = os.path.getmtime(path)
@@ -170,13 +193,14 @@ class AudioCache:
                         os.remove(path)
                     continue
                 self._entries.setdefault(
-                    track_id,
+                    key,
                     AudioEntry(
                         track_id=track_id,
-                        part_path=os.path.join(self.root, f"{track_id}.part"),
+                        part_path=self._paths(track_id, quality)[0],
                         final_path=path,
                         state="ready",
                         total_bytes=size,
+                        quality=quality,
                         started_at=mtime,
                         last_access=mtime,
                     ),
@@ -186,30 +210,45 @@ class AudioCache:
                     os.remove(path)
 
     # ------------------------------------------------------------------ public
-    def stat(self, track_id: str) -> AudioEntry | None:
-        entry = self._entries.get(track_id)
+    def stat(self, track_id: str, quality: str = QUALITY_LOW) -> AudioEntry | None:
+        key = (track_id, quality)
+        entry = self._entries.get(key)
         if entry is None:
-            final = self._paths(track_id)[1]
+            part_path, final = self._paths(track_id, quality)
             if os.path.exists(final):
                 entry = AudioEntry(
                     track_id=track_id,
-                    part_path=self._paths(track_id)[0],
+                    part_path=part_path,
                     final_path=final,
                     state="ready",
                     total_bytes=os.path.getsize(final),
+                    quality=quality,
                 )
-                self._entries[track_id] = entry
+                self._entries[key] = entry
         if entry is not None:
             entry.last_access = time.time()
         return entry
 
-    def is_cached(self, track_id: str) -> bool:
-        entry = self.stat(track_id)
+    def is_cached(self, track_id: str, quality: str = QUALITY_LOW) -> bool:
+        entry = self.stat(track_id, quality)
         return bool(entry and entry.ready)
 
-    def peek(self, track_id: str) -> AudioEntry | None:
+    def peek(self, track_id: str, quality: str = QUALITY_LOW) -> AudioEntry | None:
         """Non-touching lookup (used by prefetch and health checks)."""
-        return self._entries.get(track_id)
+        return self._entries.get((track_id, quality))
+
+    def best_ready(self, track_id: str, wanted: str = QUALITY_LOW) -> AudioEntry | None:
+        """A finished copy to serve now: the rung asked for, else the other one.
+
+        Asking for high quality before its copy exists must never turn into a wait:
+        the low copy plays while the high one is encoded.
+        """
+        order = (wanted, QUALITY_LOW) if wanted == QUALITY_HIGH else (QUALITY_LOW,)
+        for quality in order:
+            entry = self.stat(track_id, quality)
+            if entry is not None and entry.ready:
+                return entry
+        return None
 
     async def measured_duration(self, track_id: str) -> int:
         """The file's own duration for a ready entry: known value, else one probe.
@@ -233,7 +272,7 @@ class AudioCache:
         if entry.total_bytes:
             return entry.total_bytes
         if entry.duration_ms:
-            return int(entry.duration_ms / 1000.0 * 20000)  # 160 kb/s ≈ 20 000 B/s
+            return int(entry.duration_ms / 1000.0 * 12000)  # 96 kb/s ≈ 12 000 B/s
         return max(entry.current_size() * 4, 1_000_000)
 
     async def ensure(
@@ -248,14 +287,14 @@ class AudioCache:
         if entry is not None and entry.state in ("queued", "transcoding", "ready"):
             return entry
         async with self._lock:
-            entry = self._entries.get(track_id)
+            entry = self._entries.get((track_id, QUALITY_LOW))
             if entry is not None and entry.state in ("queued", "transcoding", "ready"):
                 return entry
             part_path, final_path = self._paths(track_id)
             entry = AudioEntry(
                 track_id=track_id, part_path=part_path, final_path=final_path, duration_ms=duration_ms
             )
-            self._entries[track_id] = entry
+            self._entries[(track_id, QUALITY_LOW)] = entry
             self.usage.record_play(track_id)
             entry.task = asyncio.create_task(self._run_transcode(entry, hls_url, headers))
             return entry
@@ -279,7 +318,7 @@ class AudioCache:
         if entry is not None and entry.state in ("queued", "transcoding", "ready"):
             return entry
         async with self._lock:
-            entry = self._entries.get(track_id)
+            entry = self._entries.get((track_id, QUALITY_LOW))
             if entry is not None and entry.state in ("queued", "transcoding", "ready"):
                 return entry
             part_path, final_path = self._paths(track_id)
@@ -287,7 +326,7 @@ class AudioCache:
                 track_id=track_id, part_path=part_path, final_path=final_path,
                 duration_ms=duration_ms, kind="direct",
             )
-            self._entries[track_id] = entry
+            self._entries[(track_id, QUALITY_LOW)] = entry
             self.usage.record_play(track_id)
             first: asyncio.Future[None] = asyncio.get_running_loop().create_future()
             entry.task = asyncio.create_task(self._run_download(entry, open_stream, first))
@@ -390,7 +429,7 @@ class AudioCache:
             if acquired:
                 self._download_slots.release()
             if entry.state == "error":
-                self._entries.pop(entry.track_id, None)
+                self._entries.pop((entry.track_id, entry.quality), None)
             await self._maybe_trim()
 
     def _fail_download(self, entry: AudioEntry, first: "asyncio.Future[None]", error: UpstreamError, cause: BaseException) -> None:
@@ -413,6 +452,160 @@ class AudioCache:
         while entry.state == "transcoding" and time.monotonic() < deadline:
             await asyncio.sleep(0.1)
         return entry.state == "ready"
+
+    def _bitrate(self, quality: str) -> str:
+        """The ffmpeg bitrate for one rung.
+
+        ``AUDIO_BITRATE`` still wins for an operator who wants one number, but the
+        default is the pair: a low rung that starts fast on a weak connection and a
+        high rung that is worth the extra bytes.
+        """
+        configured = (self.settings.audio_bitrate or "").strip()
+        if configured and configured != "auto":
+            return configured
+        if quality == QUALITY_HIGH:
+            return (self.settings.audio_bitrate_high or "192k").strip() or "192k"
+        return (self.settings.audio_bitrate_low or "96k").strip() or "96k"
+
+    async def ensure_quality(
+        self,
+        track_id: str,
+        quality: str,
+        hls_url: str | None,
+        headers: dict[str, str] | None,
+        duration_ms: int = 0,
+    ) -> AudioEntry:
+        """Start (or join) the encode of one rung, from the source's HLS stream.
+
+        Used for the high rung: the low one is what ``ensure`` already does. Nothing
+        waits for it here; the caller gets the entry and the encode continues.
+        """
+        existing = self.stat(track_id, quality)
+        if existing is not None and existing.state in ("queued", "transcoding", "ready"):
+            return existing
+        async with self._lock:
+            existing = self._entries.get((track_id, quality))
+            if existing is not None and existing.state in ("queued", "transcoding", "ready"):
+                return existing
+            part_path, final_path = self._paths(track_id, quality)
+            entry = AudioEntry(
+                track_id=track_id, part_path=part_path, final_path=final_path,
+                duration_ms=duration_ms, quality=quality,
+            )
+            self._entries[(track_id, quality)] = entry
+            if hls_url:
+                entry.task = asyncio.create_task(self._run_transcode(entry, hls_url, headers or {}))
+            else:
+                entry.state = "error"
+                entry.error = "no_source"
+                self._entries.pop((track_id, quality), None)
+            return entry
+
+    def ensure_from_file(self, track_id: str, source_path: str, duration_ms: int = 0) -> AudioEntry:
+        """Encode the high rung from a file already on disk (the low copy).
+
+        No network, no second download: ffmpeg reads one local MP3 and writes the
+        other. Used for tracks whose source links are short-lived.
+        """
+        quality = QUALITY_HIGH
+        existing = self.stat(track_id, quality)
+        if existing is not None and existing.state in ("queued", "transcoding", "ready"):
+            return existing
+        part_path, final_path = self._paths(track_id, quality)
+        entry = AudioEntry(
+            track_id=track_id, part_path=part_path, final_path=final_path,
+            duration_ms=duration_ms, quality=quality,
+        )
+        self._entries[(track_id, quality)] = entry
+        entry.task = asyncio.create_task(self._run_encode_file(entry, source_path))
+        return entry
+
+    async def _run_encode_file(self, entry: AudioEntry, source_path: str) -> None:
+        acquired = False
+        try:
+            try:
+                await asyncio.wait_for(self._transcode_slots.acquire(), timeout=45.0)
+                acquired = True
+                entry.state = "transcoding"
+            except (TimeoutError, asyncio.TimeoutError):
+                entry.state = "error"
+                entry.error = "overloaded"
+                return
+            with contextlib.suppress(OSError):
+                os.remove(entry.part_path)
+            args = [
+                _ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-nostdin",
+                "-i", source_path, "-vn", "-map", "0:a:0",
+                "-c:a", "libmp3lame", "-b:a", self._bitrate(entry.quality),
+                "-ar", "44100", "-ac", "2", "-id3v2_version", "3",
+                "-write_xing", "0", "-fflags", "+bitexact", "-f", "mp3",
+                entry.part_path,
+            ]
+            entry.process = await asyncio.create_subprocess_exec(
+                *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+            )
+            stderr = await entry.process.stderr.read() if entry.process.stderr else b""
+            await entry.process.wait()
+            size = os.path.getsize(entry.part_path) if os.path.exists(entry.part_path) else 0
+            if entry.process.returncode == 0 and size > 2048:
+                _close_reader(entry.part_path)
+                os.replace(entry.part_path, entry.final_path)
+                entry.total_bytes = size
+                entry.state = "ready"
+                if entry.duration_ms <= 0:
+                    entry.duration_ms = await asyncio.to_thread(probe_duration_ms, entry.final_path)
+                log.info("high quality ready", extra={"extra_fields": {"track": entry.track_id, "bytes": size}})
+            else:
+                entry.state = "error"
+                entry.error = stderr.decode("utf-8", "ignore")[:400] or "encode_failed"
+                with contextlib.suppress(OSError):
+                    os.remove(entry.part_path)
+        except asyncio.CancelledError:
+            entry.state = "error"
+            entry.error = "cancelled"
+            if entry.process is not None and entry.process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    entry.process.kill()
+            with contextlib.suppress(OSError):
+                os.remove(entry.part_path)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            entry.state = "error"
+            entry.error = str(exc)[:300]
+            log.exception("high quality encode crashed", extra={"extra_fields": {"track": entry.track_id}})
+        finally:
+            if acquired:
+                self._transcode_slots.release()
+            if entry.state == "error":
+                self._entries.pop((entry.track_id, entry.quality), None)
+            await self._maybe_trim()
+
+    async def ensure_uploaded(
+        self, track_id: str, source_path: str, quality: str = QUALITY_LOW
+    ) -> AudioEntry:
+        """Adopt a finished file (a direct download) as one rung of the cache.
+
+        The caller downloaded it; this only moves it into place atomically and
+        marks the rung ready, so a download and a transcode end up identical to
+        every reader.
+        """
+        part_path, final_path = self._paths(track_id, quality)
+        os.replace(source_path, final_path)
+        size = os.path.getsize(final_path)
+        _close_reader(final_path)
+        entry = self._entries.get((track_id, quality))
+        if entry is None:
+            entry = AudioEntry(
+                track_id=track_id, part_path=part_path, final_path=final_path,
+                state="ready", total_bytes=size, quality=quality,
+            )
+            self._entries[(track_id, quality)] = entry
+        else:
+            entry.state = "ready"
+            entry.total_bytes = size
+            entry.final_path = final_path
+            entry.part_path = part_path
+        return entry
 
     async def _run_transcode(self, entry: AudioEntry, hls_url: str, headers: dict[str, str]) -> None:
         acquired = False
@@ -441,7 +634,7 @@ class AudioCache:
                 "-vn",
                 "-map", "0:a:0",
                 "-c:a", "libmp3lame",
-                "-b:a", self.settings.audio_bitrate,
+                "-b:a", self._bitrate(entry.quality),
                 "-ar", "44100",
                 "-ac", "2",
                 "-id3v2_version", "3",
@@ -498,17 +691,19 @@ class AudioCache:
             if acquired:
                 self._transcode_slots.release()
             if entry.state == "error":
-                self._entries.pop(entry.track_id, None)
+                self._entries.pop((entry.track_id, entry.quality), None)
             await self._maybe_trim()
 
     # ------------------------------------------------------------------ reading
-    async def stream_range(self, track_id: str, start: int, end: int | None) -> AsyncIterator[bytes]:
+    async def stream_range(
+        self, track_id: str, start: int, end: int | None, quality: str = QUALITY_LOW
+    ) -> AsyncIterator[bytes]:
         """Yield bytes ``[start, end]`` inclusive (to EOF when ``end`` is None).
 
         While transcoding, waits for the frontier instead of failing, so first
         audio arrives as soon as the first frames are encoded.
         """
-        entry = self.stat(track_id)
+        entry = self.stat(track_id, quality)
         if entry is None:
             raise UpstreamError("Audio is not available for this track.")
 
@@ -552,9 +747,9 @@ class AudioCache:
             entry.listeners = max(0, entry.listeners - 1)
             entry.last_access = time.time()
 
-    async def read_head(self, track_id: str, nbytes: int = 512 * 1024) -> bytes:
+    async def read_head(self, track_id: str, nbytes: int = 512 * 1024, quality: str = QUALITY_LOW) -> bytes:
         """First bytes of a track's audio — used for ID3 lyric extraction."""
-        entry = self.stat(track_id)
+        entry = self.stat(track_id, quality)
         if entry is None:
             return b""
         if entry.state == "transcoding" and entry.current_size() < 4096:
@@ -580,11 +775,14 @@ class AudioCache:
                 info = os.stat(path)
             except OSError:
                 continue
-            files.append((path, info.st_size, info.st_mtime, name.rsplit(".", 1)[0]))
+            # Both rungs of one track share its play count and recency, so the
+            # ranking stays per track: the high copy rides on the low one.
+            track_id = name[:-7] if name.endswith(".hi.mp3") else name.rsplit(".", 1)[0]
+            files.append((path, info.st_size, info.st_mtime, track_id))
 
         protected = {
             track_id
-            for track_id, entry in self._entries.items()
+            for (_track_id, _quality), entry in self._entries.items()
             if entry.listeners > 0 or entry.state in ("transcoding", "queued")
         }
         planned = plan_eviction(
@@ -617,21 +815,25 @@ class AudioCache:
             )
         # Leave a ready entry alone: its file may be re-created by the next play,
         # and keeping the record means the ranking still applies to it.
-        entry = self._entries.get(item.track_id)
-        if entry is not None and entry.state == "ready" and entry.listeners == 0:
-            self._entries.pop(item.track_id, None)
+        for key in [key for key in self._entries if key[0] == item.track_id]:
+            entry = self._entries[key]
+            if entry.state == "ready" and entry.listeners == 0 and entry.final_path == item.path:
+                self._entries.pop(key, None)
         self.usage.flush()
 
     def stats(self) -> dict[str, object]:
         ready = [e for e in self._entries.values() if e.ready]
         bytes_cached = sum(e.total_bytes for e in ready)
+        tracks_ready = {e.track_id for e in ready}
         top = sorted(
             ((track_id, plays) for track_id, plays in self.usage.plays.items() if plays > 1),
             key=lambda item: item[1],
             reverse=True,
         )[:5]
         return {
-            "tracks_cached": len(ready),
+            "tracks_cached": len(tracks_ready),
+            "files_cached": len(ready),
+            "high_quality_cached": len([e for e in ready if e.quality == QUALITY_HIGH]),
             "tracks_transcoding": len([e for e in self._entries.values() if e.state == "transcoding"]),
             "bytes_cached": bytes_cached,
             "max_bytes": self.settings.audio_cache_max_bytes,
