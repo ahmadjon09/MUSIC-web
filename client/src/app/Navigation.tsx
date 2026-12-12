@@ -3,6 +3,7 @@ import {
   Activity,
   CircleUser,
   Compass,
+  Gauge,
   House,
   Languages,
   Library,
@@ -19,6 +20,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigation } from 'react-router';
 import { cn } from '../lib/cn';
+import { PingBadge } from '../ui/PingBadge';
 import { TABS } from '../lib/nav';
 import { preloadRoute } from './routes';
 import { useModals } from '../modals/useModals';
@@ -190,12 +192,25 @@ export function SideNav() {
         <Languages size={22} aria-hidden className="shrink-0" />
         {expanded ? <span>{t("Language")}</span> : <span className="sr-only">{t("Language")}</span>}
       </button>
+      <div className="mt-2 flex shrink-0 justify-center border-t border-line pt-2">
+        {expanded ? (
+          <PingBadge className="w-full justify-start" />
+        ) : (
+          <PingBadge compact />
+        )}
+      </div>
       <ul className="mt-2 shrink-0 space-y-1 border-t border-line pt-2">
         <li>
           <NavLink to="/profile" title={user ? user.display_name : t("Sign in")} className={({ isActive }) => cn('flex min-h-12 items-center gap-4 rounded-lg px-3 text-[15px] font-semibold', expanded ? 'justify-start' : 'justify-center', isActive ? 'bg-surface-3' : 'text-ink-1 hover:bg-surface-2')}>
             <Avatar size={26} />
             {expanded ? <span className="truncate">{user ? user.display_name : t("Sign in")}</span> : <span className="sr-only">{user ? user.display_name : t("Sign in")}</span>}
           </NavLink>
+        </li>
+        <li>
+          <button type="button" onClick={() => open('quality')} title={t("Audio quality")} className={cn('flex min-h-11 w-full items-center gap-4 rounded-lg px-3 text-[14px] font-medium text-ink-1 hover:bg-surface-2', expanded ? 'justify-start' : 'justify-center')}>
+            <Gauge size={22} aria-hidden className="shrink-0" />
+            {expanded ? <span>{t("Audio quality")}</span> : <span className="sr-only">{t("Audio quality")}</span>}
+          </button>
         </li>
         <li>
           <NavLink to="/status" title={t("Status")} className={({ isActive }) => cn('flex min-h-11 items-center gap-4 rounded-lg px-3 text-[14px] font-medium', expanded ? 'justify-start' : 'justify-center', isActive ? 'bg-surface-3' : 'text-ink-1 hover:bg-surface-2')}>

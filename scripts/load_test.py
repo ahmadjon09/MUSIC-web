@@ -9,14 +9,8 @@ signed stream URL, warms up with one request, then hammers fixed 64 KB windows
 at random offsets — the access pattern of listeners seeking around a track.
 Reports throughput, latency percentiles and errors; exits 1 on any error.
 
-`--stream-base` resolves against `--base` but plays from another origin, which
-is how the same test targets the streamer while the API stays on the origin:
-
-    python3 scripts/load_test.py --base http://127.0.0.1:7861 \
-        --stream-base http://127.0.0.1:7870
-
-Standard library only, so it runs anywhere the server runs: locally, in CI,
-against this process or against the streamer.
+Standard library only, so it runs anywhere the server runs: locally or against
+the deployed API.
 """
 
 from __future__ import annotations
@@ -30,7 +24,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 WINDOW = 64 * 1024
 
@@ -66,7 +60,7 @@ def pick_track(base: str, token: str, explicit: str | None) -> str:
     return str(items[0]["id"])
 
 
-def resolve(base: str, token: str, track: str, stream_base: str) -> str:
+def resolve(base: str, token: str, track: str) -> str:
     status, ticket = json_call(
         "GET", f"{base}/api/v1/resolve/{track}", headers={"X-Session-Token": token}
     )
@@ -75,14 +69,6 @@ def resolve(base: str, token: str, track: str, stream_base: str) -> str:
     stream_url = ticket["stream_url"]
     if stream_url.startswith("/"):
         stream_url = base.rstrip("/") + stream_url
-    if stream_base:
-        parts = urlsplit(stream_url)
-        target = urlsplit(stream_base if "://" in stream_base else f"http://{stream_base}")
-        # The streamer's own route is /stream/{id}; the origin's is /api/v1/stream/{id}.
-        path = parts.path
-        if path.startswith("/api/v1/stream/"):
-            path = "/stream/" + path[len("/api/v1/stream/") :]
-        stream_url = urlunsplit((target.scheme, target.netloc, path, parts.query, ""))
     return stream_url
 
 
@@ -108,11 +94,11 @@ def probe_size(stream_url: str) -> int:
     return size
 
 
-def worker(base: str, stream_base: str, track: str, total: int, count: int, seed: int, results: list, barrier: threading.Barrier) -> None:
+def worker(base: str, track: str, total: int, count: int, seed: int, results: list, barrier: threading.Barrier) -> None:
     rng = random.Random(seed)
     try:
         token = open_session(base)
-        stream_url = resolve(base, token, track, stream_base)
+        stream_url = resolve(base, token, track)
     except SystemExit as exc:
         results.append((0.0, 0, 0, str(exc)))
         barrier.wait()
@@ -143,7 +129,6 @@ def worker(base: str, stream_base: str, track: str, total: int, count: int, seed
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="http://127.0.0.1:7861", help="API base URL (sessions, charts, resolve)")
-    parser.add_argument("--stream-base", default="", help="play from this origin instead of --base (the streamer)")
     parser.add_argument("--track", default=None, help="track id; default: first chart track")
     parser.add_argument("--concurrency", type=int, default=32)
     parser.add_argument("--requests", type=int, default=256, help="total requests across all workers")
@@ -152,7 +137,7 @@ def main() -> None:
 
     base = args.base.rstrip("/")
     track = pick_track(base, open_session(base), args.track)
-    probe_url = resolve(base, open_session(base), track, args.stream_base)
+    probe_url = resolve(base, open_session(base), track)
     total = probe_size(probe_url)
 
     workers = max(1, args.concurrency)
@@ -160,14 +145,14 @@ def main() -> None:
     warmup = args.warmup if args.warmup is not None else workers
 
     print(f"api         : {base}")
-    print(f"playing from: {args.stream_base or base}")
+    print(f"playing from: {base}")
     print(f"track       : {track} ({total} bytes)")
     print(f"workers     : {workers} × {per_worker} requests (+{warmup} warm-up)")
 
     # Warm-up: first requests are cache misses (a fill) or a cold origin.
     for i in range(warmup):
         try:
-            url = resolve(base, open_session(base), track, args.stream_base)
+            url = resolve(base, open_session(base), track)
             call("GET", url, headers={"Range": f"bytes={i * WINDOW % total}-"}, timeout=60.0)
         except Exception:  # noqa: BLE001
             pass
@@ -176,7 +161,7 @@ def main() -> None:
     barrier = threading.Barrier(workers)
     threads = [
         threading.Thread(
-            target=worker, args=(base, args.stream_base, track, total, per_worker, 1000 + i, results, barrier)
+            target=worker, args=(base, "", track, total, per_worker, 1000 + i, results, barrier)
         )
         for i in range(workers)
     ]

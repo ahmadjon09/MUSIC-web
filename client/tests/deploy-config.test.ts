@@ -21,11 +21,11 @@ describe('generated headers', () => {
     expect(localCsp).toContain("connect-src 'self'; ");
     expect(localCsp).not.toContain('worker-src');
     expect(contentSecurityPolicy([], SPACE_ORIGIN)).toContain(`connect-src 'self' ${SPACE_ORIGIN}`);
-    expect(contentSecurityPolicy([], SPACE_ORIGIN)).toContain(`media-src 'self' blob: ${SPACE_ORIGIN} https://dns.vebox.uz`);
-    expect(preconnectTag('')).toContain('rel="dns-prefetch"');
-    expect(preconnectTag('')).not.toContain('rel="preconnect"');
-    expect(preconnectTag(SPACE_ORIGIN)).toContain('rel="preconnect"');
-    expect(preconnectTag('')).toContain('//dns.vebox.uz');
+    // The API serves audio too, so media-src names exactly the API origin.
+    expect(contentSecurityPolicy([], SPACE_ORIGIN)).toContain(`media-src 'self' blob: ${SPACE_ORIGIN}`);
+    expect(contentSecurityPolicy([], SPACE_ORIGIN)).not.toContain('dns.vebox');
+    expect(preconnectTag('')).toBe('');
+    expect(preconnectTag(SPACE_ORIGIN)).toBe(`<link rel="preconnect" href="${SPACE_ORIGIN}" crossorigin />`);
   });
 
   it('lets the app use the microphone for song recognition and caches immutable Next.js chunks', () => {

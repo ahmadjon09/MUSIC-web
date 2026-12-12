@@ -169,19 +169,22 @@ class FakeAudio:
             duration_ms=200_000,
         )
 
-    def stat(self, track_id: str) -> AudioEntry | None:
+    def stat(self, track_id: str, quality: str = "low") -> AudioEntry | None:
         return self.entry if track_id in ("111", "222", "1000") else None
 
-    def peek(self, track_id: str) -> AudioEntry | None:
-        return self.stat(track_id)
+    def peek(self, track_id: str, quality: str = "low") -> AudioEntry | None:
+        return self.stat(track_id, quality)
 
-    def is_cached(self, track_id: str) -> bool:
-        return self.stat(track_id) is not None
+    def best_ready(self, track_id: str, wanted: str = "low") -> AudioEntry | None:
+        return self.stat(track_id, wanted)
+
+    def is_cached(self, track_id: str, quality: str = "low") -> bool:
+        return self.stat(track_id, quality) is not None
 
     async def ensure(self, track_id: str, hls_url: str, headers: dict[str, str], duration_ms: int = 0) -> AudioEntry:
         return self.entry
 
-    async def read_head(self, track_id: str, nbytes: int = 512 * 1024) -> bytes:
+    async def read_head(self, track_id: str, nbytes: int = 512 * 1024, quality: str = "low") -> bytes:
         return b""
 
     async def wait_ready(self, track_id: str, timeout: float = 120.0) -> bool:
@@ -193,7 +196,7 @@ class FakeAudio:
     async def shutdown(self) -> None:
         return None
 
-    async def stream_range(self, track_id: str, start: int, end: int | None) -> AsyncIterator[bytes]:
+    async def stream_range(self, track_id: str, start: int, end: int | None, quality: str = "low") -> AsyncIterator[bytes]:
         stop = len(self.payload) if end is None else end + 1
         chunk = 1024
         for offset in range(start, min(stop, len(self.payload)), chunk):
@@ -410,58 +413,12 @@ class TestCatalog:
         assert body["lines"][0]["text"] == "hello"
 
 
-class TestStreamerTickets:
-    """A healthy streamer gets the audio; a sick one must not stop playback."""
+class TestResolveTicket:
+    """One server serves JSON and audio: the ticket always points at this process."""
 
-    @staticmethod
-    def _attach(client: TestClient, handler) -> None:
-        from src.services.streamer import StreamerClient
-
-        services = client.app.state.services
-        settings = replace(
-            services.settings,
-            streamer_base_url="http://streamer.internal:7861",
-            streamer_public_url="https://stream.example",
-        )
-        services.streamer = StreamerClient(settings, http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-
-    WARM = {
-        "status": "ok",
-        "version": "0.2.0",
-        "cache": {"tracks": 4, "bytes": 2_000_000, "max_bytes": 2_000_000_000},
-    }
-
-    def test_resolve_points_at_a_healthy_streamer(self, client: TestClient, auth: dict[str, str]) -> None:
-        self._attach(client, lambda request: httpx.Response(200, json=self.WARM))
-        try:
-            body = client.get("/api/v1/resolve/111", headers=auth).json()
-            assert body["stream_url"].startswith("https://stream.example/stream/111?")
-            assert "sig=" in body["stream_url"] and "exp=" in body["stream_url"]
-        finally:
-            client.app.state.services.streamer = None
-
-    def test_resolve_uses_a_healthy_streamer_even_when_its_cache_is_empty(
-        self, client: TestClient, auth: dict[str, str]
-    ) -> None:
-        """A cold miss streams through and starts filling the streamer's cache."""
-        cold = {**self.WARM, "cache": {"tracks": 0, "bytes": 0, "max_bytes": 2_000_000_000}}
-        self._attach(client, lambda request: httpx.Response(200, json=cold))
-        try:
-            body = client.get("/api/v1/resolve/111", headers=auth).json()
-            assert body["stream_url"].startswith("https://stream.example/stream/111?")
-        finally:
-            client.app.state.services.streamer = None
-
-    def test_resolve_falls_back_when_the_streamer_is_down(self, client: TestClient, auth: dict[str, str]) -> None:
-        def refuse(request: httpx.Request) -> httpx.Response:
-            raise httpx.ConnectError("refused", request=request)
-
-        self._attach(client, refuse)
-        try:
-            body = client.get("/api/v1/resolve/111", headers=auth).json()
-            assert "/api/v1/stream/111" in body["stream_url"]
-        finally:
-            client.app.state.services.streamer = None
+    def test_resolve_points_at_this_process(self, client: TestClient, auth: dict[str, str]) -> None:
+        body = client.get("/api/v1/resolve/111", headers=auth).json()
+        assert body["stream_url"].startswith("/api/v1/stream/111?")
 
 
 class TestStreaming:
@@ -518,8 +475,12 @@ class TestStreaming:
         assert response.json()["error"]["code"] == "stream_link_invalid"
 
     def test_tampered_signature_rejected(self, client: TestClient, auth: dict[str, str]) -> None:
-        url = self._signed(client, auth)
-        response = client.get(url[:-3] + "AAA")
+        from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+        parts = urlsplit(self._signed(client, auth))
+        query = dict(parse_qsl(parts.query))
+        query["sig"] = query["sig"][:-3] + "AAA"
+        response = client.get(urlunsplit((*parts[:3], urlencode(query), parts.fragment)))
         assert response.status_code == 403
 
     def test_expired_link_rejected(self, client: TestClient, auth: dict[str, str]) -> None:

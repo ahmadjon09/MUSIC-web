@@ -1,6 +1,6 @@
 // Cloudflare Workers Builds (the `auralis-client` project) reads this file.
 // Client deployment stays static-assets-only: no app Worker entrypoint or proxy.
-// Audio uses a separate stream-worker/ deployment on the /stream/* route only.
+// The API streams its own audio; there is no separate audio Worker.
 // `client/` is a Next.js static export (`output: 'export'` -> `client/dist/client`)
 // and Cloudflare serves those files as-is, exactly like Pages does.
 {

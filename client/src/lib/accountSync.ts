@@ -17,6 +17,7 @@ function snapshot(): Record<string, unknown> {
   const library = useLibrary.getState();
   const result: Record<string, unknown> = {
     'preference:sort': usePrefs.getState().librarySort,
+    'preference:quality': usePrefs.getState().highQuality,
     'preference:theme': useTheme.getState().choice,
     'preference:language': useLocale.getState().language,
   };
@@ -69,6 +70,8 @@ function apply(documents: Documents): void {
       if (value) interests.add(id); else interests.delete(id);
     } else if (key === 'preference:sort' && (value === 'recent' || value === 'title' || value === 'artist')) {
       usePrefs.getState().setLibrarySort(value);
+    } else if (key === 'preference:quality' && typeof value === 'boolean') {
+      usePrefs.getState().setHighQuality(value);
     } else if (key === 'preference:theme' && (value === 'light' || value === 'dark' || value === 'system')) {
       useTheme.getState().setChoice(value);
     } else if (key === 'preference:volume' && typeof value === 'number' && Number.isFinite(value)) {

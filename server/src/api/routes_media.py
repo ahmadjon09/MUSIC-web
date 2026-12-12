@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response, StreamingResponse
 
-from ..core.errors import InvalidRequest, Overloaded, RateLimited, StreamLinkInvalid, UpstreamError
+from ..core.errors import InvalidRequest, NotFound, Overloaded, RateLimited, StreamLinkInvalid, UpstreamError
 from ..core.security import verify_stream_link
 from ..models.schemas import RecognitionResponse, RecognitionResult, Track
 from ..services.catalog.ids import validate_track_id
@@ -28,6 +28,14 @@ _MAX_BLOCK_BYTES = 1024 * 1024
 # Keep a larger playback buffer between Range requests. The first byte still streams
 # immediately; fewer follow-up requests reduce audible stalls on slow connections.
 _CHUNK_SECONDS = 15
+
+
+_QUALITY_PARAM = re.compile(r"^(low|high)$")
+
+
+def _rung(q: str) -> str:
+    """A `q=` selector that can only mean one of the two rungs."""
+    return "high" if _QUALITY_PARAM.match((q or "").strip().lower() or "low") and q.strip().lower() == "high" else "low"
 
 
 def _stream_block_bytes(entry: Any, total: int) -> int:
@@ -89,6 +97,7 @@ async def stream(
     s: str = "",
     exp: str = "",
     sig: str = "",
+    q: str = "low",
 ) -> Response:
     """Serve MP3 bytes for a track, honouring Range.
 
@@ -96,9 +105,13 @@ async def stream(
     and expiry, so the URL cannot be edited, shared beyond its expiry, or reused
     after the session ends. ``<audio>`` cannot send custom headers, which is why
     this endpoint does not use the session header like the JSON endpoints do.
+
+    ``q`` picks the rung: ``high`` is the 192 kb/s copy when it exists, and the
+    low copy otherwise, so a stale link never turns into an error.
     """
     track_id = validate_track_id(track_id)
     verify_stream_link(services.settings, track_id, s, exp, sig)
+    quality = _rung(q)
 
     if services.settings.require_session and s not in services.sessions._sessions:  # noqa: SLF001
         raise StreamLinkInvalid("Stream link belongs to an ended session.")
@@ -111,11 +124,25 @@ async def stream(
     try:
         services.stream_limiter.check(f"stream:{link_key}", cost=0.2)
 
-        entry = services.audio.stat(track_id)
+        entry = services.audio.stat(track_id, quality)
+        if quality == "high" and (entry is None or entry.state == "error"):
+            ready_high = services.audio.best_ready(track_id, "high")
+            if ready_high is not None and ready_high.quality == "high":
+                entry = ready_high
+            else:
+                quality = "low"
+                entry = services.audio.stat(track_id, quality)
         if entry is None or entry.state == "error":
             # ``ensure_audio`` picks the cheapest route for the track (direct file,
             # or the HLS remux) and falls back between sources without telling us.
             entry = await catalog.ensure_audio(services.audio, track_id)
+            quality = "low"
+        elif quality == "high" and not entry.ready and not services.audio.is_cached(track_id, "high"):
+            # A high rung that is still encoding streams its own frontier; one that
+            # nobody started falls back to the low copy that is already there.
+            low = services.audio.best_ready(track_id, "low")
+            if low is not None:
+                entry, quality = low, "low"
 
         # Wait for the first encoded frames. A track still queued behind the
         # transcode semaphore fails fast with 503 + Retry-After rather than
@@ -166,7 +193,7 @@ async def stream(
                 status = 200
             headers["Content-Length"] = str(end - start + 1)
             headers["Cache-Control"] = "private, max-age=300"
-            body = services.audio.stream_range(track_id, start, end if end < total - 1 else None)
+            body = services.audio.stream_range(track_id, start, end if end < total - 1 else None, quality)
         else:
             # Still downloading / transcoding. Stream 5-second blocks so playback starts at once.
             known_total = entry.total_bytes if entry.total_bytes > 0 else 0
@@ -208,13 +235,13 @@ async def stream(
                 headers["X-Auralis-Chunk-Seconds"] = str(_CHUNK_SECONDS)
                 status = 206
                 headers["Cache-Control"] = "no-store"
-                body = services.audio.stream_range(track_id, start, end)
+                body = services.audio.stream_range(track_id, start, end, quality)
             else:
                 status = 200
                 if known_total:
                     headers["Content-Length"] = str(known_total)
                 headers["Cache-Control"] = "no-store"
-                body = services.audio.stream_range(track_id, 0, None)
+                body = services.audio.stream_range(track_id, 0, None, quality)
         handed_off = True
 
         async def _wrapped() -> Any:
@@ -228,6 +255,75 @@ async def stream(
     finally:
         if not handed_off:
             services.stream_concurrency.release(link_key)
+
+
+@router.get("/download/{track_id}")
+async def download(
+    services: ServicesDep,
+    catalog: CatalogDep,
+    track_id: str,
+    s: str = "",
+    exp: str = "",
+    sig: str = "",
+    q: str = "low",
+) -> Response:
+    """The whole track as one attachment, under a filename a person can read.
+
+    Same signed link and same session check as ``/stream``; the difference is the
+    response: no Range, the whole (finished) file, and ``Content-Disposition``.
+    A track that is not encoded yet is prepared first rather than served as a
+    half-written file, because a partial download is not a smaller download.
+    """
+    track_id = validate_track_id(track_id)
+    verify_stream_link(services.settings, track_id, s, exp, sig)
+    if services.settings.require_session and s not in services.sessions._sessions:  # noqa: SLF001
+        raise StreamLinkInvalid("Stream link belongs to an ended session.")
+    if services.blocklist.blocks(track_id):
+        raise NotFound("Track not found.")
+
+    quality = _rung(q)
+    track = await catalog.get_track(track_id)
+    name = {
+        "title": str(track.get("title") or ""),
+        "artist": str((track.get("artist") or {}).get("username") or ""),
+    }
+    entry = services.audio.best_ready(track_id, quality)
+    if entry is None:
+        entry = await catalog.ensure_audio(services.audio, track_id)
+        if entry.state != "ready" and not await services.audio.wait_ready(track_id, timeout=90.0):
+            raise Overloaded(5)
+        entry = services.audio.stat(track_id)
+    if entry is None or not entry.ready:
+        raise Overloaded(5)
+    # The rung actually served, not the one asked for; the low copy is a valid answer.
+    serving = entry.quality
+
+    filename = _download_name(track_id, serving, name)
+    body = services.audio.stream_range(track_id, 0, None, quality)
+    return StreamingResponse(
+        body,
+        media_type="audio/mpeg",
+        headers={
+            "Content-Type": "audio/mpeg",
+            "Content-Length": str(entry.total_bytes),
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+            "X-Auralis-Quality": serving,
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+def _download_name(track_id: str, quality: str, meta: dict[str, str]) -> str:
+    """``artist - title [high].mp3`` when the track is known, the id otherwise.
+
+    Safe in a header: path separators, quotes and control characters collapse to
+    spaces, and the result stays ASCII so no client has to guess an encoding.
+    """
+    stem = f"{meta.get('artist', '')} - {meta.get('title', '')}".strip(" -") or track_id
+    safe = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", stem)
+    safe = safe.encode("ascii", "ignore").decode().strip() or track_id
+    return f"{safe[:120]} [{quality}].mp3"
 
 
 @router.get("/stream/{track_id}/status", response_model=dict)

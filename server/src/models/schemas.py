@@ -131,6 +131,12 @@ class StreamTicket(BaseModel):
     duration_ms: int
     format: str = "audio/mpeg"
     prefetch_url: str | None = None
+    #: The rung the URL plays: ``low`` while only the fast copy exists, ``high`` once
+    #: it does. ``quality_ready`` says whether the rung the listener asked for was
+    #: the one handed back, so the player can tell "high for now" from "high later".
+    quality: str = "low"
+    quality_ready: bool = True
+    download_url: str | None = None
 
 
 class SessionResponse(BaseModel):

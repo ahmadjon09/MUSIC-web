@@ -76,7 +76,25 @@ events until the new source reports metadata. On top of that:
 * the lock-screen card gets title, artist, a cover handed over as a `blob:` URL (the OS
   fetches artwork without our headers), position, and every transport control;
 * real listening time is measured from the playhead (seeks and stalls add nothing) and
-  reported once per play under a stable id.
+  reported once per play under a stable id;
+* quality adapts instead of stalling. `src/lib/network.ts` decides how good the connection
+  is from the browser's hint (`navigator.connection`, `saveData`) and from what the app
+  measures itself: the round trip of every API call, and a `waiting` event before a track
+  ever plays, which means bytes are not arriving fast enough. Dropping a level takes one
+  bad sample, climbing back takes two good ones. The player then asks for the rung that
+  profile allows (`preferredQuality()`: high unless the link is slow or the listener
+  turned it off in Settings → Audio quality), and covers follow the same profile: the 600,
+  300 or 120 px size, `srcset` dropped entirely on a slow link, covers past the first
+  screen not fetched at all, and at most two to six decoding at once.
+* the connection badge (`ui/PingBadge.tsx`, `lib/ping.ts`) shows the live round trip next
+  to the player and in the sidebar. One timer for the app: every 10 s while visible, every
+  60 s hidden, backing off when the API stops answering, and it works before sign-in
+  because `HEAD /api/v1/ping` needs no session. Tapping it measures again; Settings →
+  Audio quality turns it off.
+* a track can be saved as an MP3 (`lib/download.ts`, the row in the track sheet). The
+  ticket's signed `download_url` is followed through an `<a download>` click, so the
+  browser's own download manager owns progress and destination — no blob, no service
+  worker cache, no memory spike on a phone.
 
 The queue and position are saved as they change and restored paused on the next launch.
 

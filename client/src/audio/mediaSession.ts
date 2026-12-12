@@ -11,6 +11,7 @@
  * cover ourselves and handing over a `blob:` URL sidesteps that, and means the card
  * works offline for a track that has already played.
  */
+import { networkProfile } from '../lib/network';
 import type { Track } from '../lib/types';
 
 export interface SessionHandlers {
@@ -73,7 +74,11 @@ export class MediaSessionBridge {
     const base = { title: track.title, artist: track.artist.username, album: track.album ?? track.genre ?? 'KYUM' };
     this.apply(base, []);
 
-    const source = track.artwork.large ?? track.artwork.medium ?? track.artwork.crop ?? track.artwork.small;
+    // The lock screen is a thumbnail: its own size follows the connection, like every
+    // other cover, instead of pulling the 600 px one over a weak link.
+    const source = networkProfile().artworkSize === 600
+      ? track.artwork.large ?? track.artwork.medium ?? track.artwork.crop ?? track.artwork.small
+      : track.artwork.medium ?? track.artwork.crop ?? track.artwork.small ?? track.artwork.large;
     if (!source) return;
     const cover = await this.coverFor(source);
     if (generation !== this.generation) {

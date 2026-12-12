@@ -37,11 +37,11 @@ class CorsMiddleware:
 
     PREFLIGHT_HEADERS = (
         "authorization,content-type,x-session-token,x-turnstile-token,"
-        "x-auth-token,x-device-id,if-none-match,range,if-range"
+        "x-auth-token,x-device-id,x-auralis-quality,if-none-match,range,if-range"
     )
     EXPOSE_HEADERS = (
         "content-range,accept-ranges,content-length,etag,retry-after,"
-        "x-request-id,x-auralis-source"
+        "x-request-id,x-auralis-source,x-auralis-quality"
     )
 
     def __init__(self, app: ASGIApp, *, settings: Settings) -> None:

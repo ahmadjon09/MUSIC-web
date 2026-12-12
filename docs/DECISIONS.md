@@ -263,7 +263,26 @@ More than one replica would need a shared store.
 
 The app streams audio that is published publicly through a layer that may conflict with
 the terms of the services it draws from, and with copyright law in some places.
-Mitigations: stream-only (no download affordance in the UI or API), no permanent audio
-storage beyond a temporary playback cache, a blocklist that refuses to resolve or stream a
-blocked track or artist, a copyright page with a notice and counter-notice process, and no
-claim of rights over any of it.
+Mitigations: no permanent audio storage beyond the bounded playback cache, a blocklist
+that refuses to resolve, stream or download a blocked track or artist, a copyright page
+with a notice and counter-notice process, and no claim of rights over any of it.
+
+**Downloading is allowed, and the earlier stream-only stance is gone.** A listener can
+save one track as an MP3 from its options sheet. The reasons the stance changed:
+
+- A browser could always save the stream — the bytes are on the device by definition.
+  Refusing to offer a button only hid the feature while a devtools panel or a screen
+  recorder got the same file, so the earlier rule bought no protection and cost a real
+  feature (offline listening on a commute, a lower-data copy for a data cap).
+- The file is the same encode the player already served, at the same two bitrates, so a
+  download adds no storage the app did not already keep, and none of it is permanent:
+  the cache evicts by play count.
+- What actually protects rights here is the blocklist and the notice process, and both
+  now cover downloads: `/download/{id}` checks the session, the blocklist and the same
+  signed link as the stream, so a blocked track cannot be downloaded by a link that
+  worked yesterday.
+
+The download is a signed `/api/v1/download/{id}` request answered with
+`Content-Disposition: attachment`; the browser's own download manager owns the file,
+progress and destination. No blob is built in memory and no service worker caches an
+audio response.

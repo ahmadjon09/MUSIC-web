@@ -7,6 +7,7 @@ import { formatDateTime, formatDay, formatSpan, timeAgo } from '../lib/format';
 import type { ComponentState, DayState, UptimeComponent, UptimeIncident, UptimeSnapshot } from '../lib/types';
 import { DetailBar } from '../ui/DetailBar';
 import { usePageTitle } from '../ui/Page';
+import { PingRow } from '../ui/PingBadge';
 import { PullToRefresh } from '../ui/PullToRefresh';
 import { ErrorState } from '../ui/States';
 import { Skeleton } from '../ui/Spinner';
@@ -224,6 +225,13 @@ export default function StatusPage() {
       </header>
 
       <div className="space-y-6 px-4 pb-4">
+        <section aria-labelledby="connection-title" className="overflow-hidden rounded-xl bg-surface-1 shadow-1">
+          <h2 id="connection-title" className="sr-only">{t('Your connection')}</h2>
+          <PingRow />
+          <p className="border-t border-line px-4 py-2 text-[12px] leading-snug text-ink-2">
+            {t('This is the round trip from this device to the server, measured here, not a server-side average.')}
+          </p>
+        </section>
         {query.isPending && (
           <div aria-busy className="space-y-4">
             <Skeleton className="h-24 rounded-2xl" />

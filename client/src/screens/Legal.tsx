@@ -95,7 +95,7 @@ export function Terms() {
       </Section>
       <Section title={t("Your side of it")}>
         <ul>
-          <li>{t("Do not use KYUM to download, redistribute or re-upload audio. It streams; it does not authorise copying.")}</li>
+          <li>{t("You may save a track for your own listening, including offline. Do not redistribute or re-upload what you save, or use it commercially.")}</li>
           <li>{t("Do not try to bypass rate limits, sessions or signed links, or scrape the service automatically.")}</li>
           <li>{t("Do not use song recognition to record people who have not agreed to it.")}</li>
           <li>{t("Keep your sign-in private. You are responsible for what happens under your account.")}</li>

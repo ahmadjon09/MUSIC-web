@@ -34,12 +34,12 @@ run blind on files that contain tool names.
 
 ## Invariants worth not breaking
 
-1. **Static client, dedicated single-purpose Workers.** Build the Next.js export to
-   `client/dist/client` and serve it as static assets. `stream-worker/` handles only
-   `https://dns.vebox.uz/stream/*`, and `seo-worker/` handles only SEO (`/og/*`,
+1. **Static client, one SEO-only Worker, one API.** Build the Next.js export to
+   `client/dist/client` and serve it as static assets. `seo-worker/` handles only SEO (`/og/*,
    `/share/*`, `/sitemap.xml`, `/robots.txt`, and crawler User-Agents); human
-   navigation, search, metadata, accounts and every other API call continue directly
-   to the static assets and API. The API domain connects through Cloudflare Tunnel.
+   navigation, search, metadata, accounts, audio and every other API call continue directly
+   to the static assets and the one API, which streams its own audio. The API domain
+   connects through Cloudflare Tunnel.
 2. **Nothing session- or account-bound may be cached.** The API middleware marks private
    endpoints and authenticated requests `no-store` for the CDN. Edge cache rules must
    respect these headers and bypass streams, sessions, accounts and mutations.

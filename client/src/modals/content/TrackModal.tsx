@@ -1,5 +1,7 @@
 import { t } from '../../lib/i18n';
-import { Disc3, Heart, Image as ImageIcon, ListEnd, ListPlus, ListStart, Share2, UserRound } from 'lucide-react';
+import { Disc3, Download, Heart, Image as ImageIcon, ListEnd, ListPlus, ListStart, Share2, UserRound } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
+import { downloadState, downloadTrack, subscribeDownloads } from '../../lib/download';
 import { artistPath, trackPath } from '../../lib/nav';
 import { useLibrary } from '../../stores/library';
 import { usePlayer } from '../../stores/player';
@@ -17,6 +19,12 @@ export default function TrackModal({ args }: ModalContentProps) {
   const { track, loading } = useKnownTrack(id);
   const { replaceTop, open, goTo, close } = useModals();
   const liked = useLibrary((state) => Boolean(id && state.liked[id]));
+  // Subscribed, not read once: the row has to become "Saving…" and then say it worked.
+  const saving = useSyncExternalStore(
+    (notify) => subscribeDownloads((trackId) => (trackId === id ? notify() : undefined)),
+    () => downloadState(id ?? ''),
+    () => 'idle' as const,
+  );
 
   if (loading) return <div className="grid flex-1 place-items-center p-10"><Spinner /></div>;
   if (!track) {
@@ -62,6 +70,19 @@ export default function TrackModal({ args }: ModalContentProps) {
         <MenuRow role="menuitem" icon={ListPlus} label={t("Add to a playlist")} onClick={() => replaceTop('add', track.id)} />
         <MenuRow role="menuitem" icon={UserRound} label={t("Go to artist")} hint={track.artist.username} onClick={() => goTo(artistPath(track.artist))} />
         <MenuRow role="menuitem" icon={Disc3} label={t("Go to track page")} onClick={() => goTo(trackPath(track))} />
+        <MenuRow
+          role="menuitem"
+          icon={Download}
+          label={saving === 'saved' ? t("Saved to this device") : t("Download")}
+          hint={saving === 'starting' ? t("Starting…") : t("MP3 file")}
+          disabled={saving === 'starting'}
+          onClick={() => {
+            void downloadTrack({ track }).then((ok) => {
+              if (ok) toast.success(t("Downloading {v0}", { v0: track.title }));
+              else toast.error(t("That download could not start. Try again."));
+            });
+          }}
+        />
         <MenuRow role="menuitem" icon={ImageIcon} label={t("View cover")} onClick={() => open('image', track.id)} />
         <MenuRow role="menuitem" icon={Share2} label={t("Share")} onClick={() => replaceTop('share', track.id)} />
       </div>

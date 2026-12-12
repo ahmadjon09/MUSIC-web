@@ -10,6 +10,8 @@ import { Switch } from '../../ui/shadcn/switch';
 import { ModalBody, ModalHeader } from '../ModalRoute';
 import { MenuRow } from '../parts';
 import { useModals } from '../useModals';
+import { networkLevel, networkProfile, subscribeNetwork } from '../../lib/network';
+import { useSyncExternalStore } from 'react';
 
 const tick = <Check size={22} className="text-accent-text" aria-hidden />;
 
@@ -83,6 +85,46 @@ export function SortModal() {
           {options.map((option) => (
             <MenuRow key={option.value} role="radio" checked={sort === option.value} label={option.label} trailing={sort === option.value ? tick : undefined} onClick={() => { setSort(option.value); close(); }} />
           ))}
+        </div>
+      </ModalBody>
+    </>
+  );
+}
+
+/**
+ * The audio rung: whether the app may ask the server for the high quality copy.
+ *
+ * The default is on, and "on" still means "when the connection can carry it" — the
+ * switch is there for data caps, not to force a stutter. A slow link always gets the
+ * low copy whatever this says, and the note under the switch says so.
+ */
+export function QualityModal() {
+  const { close } = useModals();
+  const high = usePrefs((s) => s.highQuality);
+  const setHigh = usePrefs((s) => s.setHighQuality);
+  const pingVisible = usePrefs((s) => s.pingVisible);
+  const setPingVisible = usePrefs((s) => s.setPingVisible);
+  const level = useSyncExternalStore(subscribeNetwork, networkLevel, () => 'fast' as const);
+  const rung = networkProfile(level).highQualityAudio && high ? t('High') : t('Low');
+  return (
+    <>
+      <ModalHeader title={t('Audio quality')} onClose={close} />
+      <ModalBody className="px-2">
+        <div role="radiogroup" aria-label={t('Audio quality')} className="px-1">
+          <MenuRow role="radio" checked={high} label={t('High when the connection allows')} trailing={high ? tick : undefined} onClick={() => { setHigh(true); close(); }} />
+          <MenuRow role="radio" checked={!high} label={t('Always save data')} trailing={!high ? tick : undefined} onClick={() => { setHigh(false); close(); }} />
+        </div>
+        <p className="px-1 pb-2 pt-1 text-[13px] leading-snug text-ink-2">
+          {t('Playing now at {v0} quality. A weak connection always gets the smaller copy.', { v0: rung })}
+        </p>
+        <div className="mt-1 border-t border-line px-1 pt-3">
+          <div className="flex items-center gap-4 py-1">
+            <span className="min-w-0 flex-1">
+              <span className="block text-[16px] font-medium">{t('Connection indicator')}</span>
+              <span className="block text-[13px] leading-snug text-ink-2">{t('Show the live server ping next to the player.')}</span>
+            </span>
+            <Switch checked={pingVisible} onCheckedChange={setPingVisible} label={t('Connection indicator')} />
+          </div>
         </div>
       </ModalBody>
     </>

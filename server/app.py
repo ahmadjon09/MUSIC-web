@@ -31,7 +31,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import ORJSONResponse, PlainTextResponse, Response
 
-from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_system, routes_seo, routes_admin, routes_social, routes_dm
+from src.api import routes_account, routes_art, routes_catalog, routes_media, routes_ping, routes_system, routes_seo, routes_admin, routes_social, routes_dm
 from src.core.config import get_settings
 from src.core.cors import CorsMiddleware
 from src.core.errors import register_error_handlers
@@ -261,8 +261,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await services.feeds.stop()
         if services.imgbb is not None:
             await services.imgbb.close()
-        if services.streamer is not None:
-            await services.streamer.close()
         if services.probes is not None:
             await services.probes.stop()
         await keeper.stop()
@@ -306,6 +304,7 @@ def create_app() -> FastAPI:
     app.include_router(routes_admin.router, prefix="/api/v1")
     app.include_router(routes_seo.router, prefix="/api/v1")
     app.include_router(routes_system.router, prefix="/api/v1", tags=["system"])
+    app.include_router(routes_ping.router, prefix="/api/v1", tags=["ping"])
     app.include_router(routes_catalog.router, prefix="/api/v1", tags=["catalog"])
     app.include_router(routes_media.router, prefix="/api/v1", tags=["media"])
     app.include_router(routes_art.router, prefix="/api/v1", tags=["art"])

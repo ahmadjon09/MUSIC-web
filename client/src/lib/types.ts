@@ -116,6 +116,12 @@ export interface StreamTicket {
   duration_ms: number;
   format: string;
   prefetch_url: string | null;
+  /** The audio rung this ticket actually points at (`high` only once it exists). */
+  quality: 'low' | 'high';
+  /** False while the high copy is still being encoded for a later resolve. */
+  quality_ready: boolean;
+  /** Signed path for the whole file, served as an attachment. */
+  download_url: string;
 }
 
 export interface Session {

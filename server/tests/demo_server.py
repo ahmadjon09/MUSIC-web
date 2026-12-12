@@ -319,7 +319,7 @@ async def backfill_status(store: StatusStore) -> None:
     """90 days of plausible probes, then a healthy present."""
     rng = random.Random(11)
     now = time.time()
-    base_ms = {"api": 38, "search": 420, "playback": 260, "discovery": 510, "artwork": 150, "accounts": 55, "streamer": 90}
+    base_ms = {"api": 38, "search": 420, "playback": 260, "discovery": 510, "artwork": 150, "accounts": 55}
     for component in COMPONENTS:
         for day in range(90, -1, -1):
             per_day = 48 if day <= 2 else 8

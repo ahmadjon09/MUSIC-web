@@ -132,8 +132,7 @@ actually is, a static-assets-only Worker, in the root `wrangler.jsonc`:
 ```
 
 The client assets project has no `main` script, no `functions/` and no request-time
-proxy. The separate Worker in `stream-worker/` is routed only to `/stream/*`; it does
-not intercept pages, search or API requests. `not_found_handling: single-page-application`
+proxy. `not_found_handling: single-page-application`
 provides the app fallback: `/track/:id`, `/artist/:id` and `/playlist/:id` answer `200`
 with `index.html`.
 `build.command` runs inside `wrangler deploy`, so the dashboard's build command can stay

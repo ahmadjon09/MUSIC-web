@@ -178,7 +178,7 @@ class TestFinishingUnderAReader:
         with open(part, "wb") as handle:
             handle.write(body)
         entry = audio_module.AudioEntry(track_id=track_id, part_path=part, final_path=final, state="transcoding", kind="direct")
-        cache._entries[track_id] = entry
+        cache._entries[(track_id, audio_module.QUALITY_LOW)] = entry
         return entry
 
     @staticmethod

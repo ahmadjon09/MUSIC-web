@@ -271,15 +271,18 @@ class FakeAudioStore:
 class FakeAudio:
     """The few ``AudioCache`` members the routes touch, for tests that never stream."""
 
-    def stat(self, track_id: str) -> None:
+    def stat(self, track_id: str, quality: str = "low") -> None:
         return None
 
     peek = stat
 
-    def is_cached(self, track_id: str) -> bool:
+    def is_cached(self, track_id: str, quality: str = "low") -> bool:
         return False
 
-    async def read_head(self, track_id: str, nbytes: int = 0) -> bytes:
+    def best_ready(self, track_id: str, wanted: str = "low") -> None:
+        return None
+
+    async def read_head(self, track_id: str, nbytes: int = 0, quality: str = "low") -> bytes:
         return b""
 
     def stats(self) -> dict[str, object]:

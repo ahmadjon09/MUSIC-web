@@ -5,19 +5,15 @@
 ```
 Browser: React player, one audio element, URL-backed overlays
   ├── auralis.vebox.uz → Cloudflare static assets
-  ├── dns.vebox.uz/stream/* → audio-only Cloudflare Worker
-  │                       Worker streams Range requests to the streamer Space
-  ├── ahmadjon09-jdsa8d.hf.space → FastAPI on a Space
-  │                                 ├── catalogue adapters / metadata / accounts
-  │                                 ├── PostgreSQL (DB_URL)
-  │                                 └── disk audio cache
-  └── johny7d-auralis2rustedit.hf.space → streamer Space (Python/Gradio):
-                                          HMAC-verified Range serving/cache;
-                                          misses proxy back to the FastAPI Space
+  └── ahmadjon09-jdsa8d.hf.space → FastAPI on a Space
+                                    ├── catalogue adapters / metadata / accounts
+                                    ├── PostgreSQL (DB_URL)
+                                    ├── signed stream URLs with Range support
+                                    └── disk audio cache
 ```
 
-The split between the two Spaces — where the line falls, how they fail, and
-how a deploy ships each side — is [ARCHITECTURE-SPLIT.md](ARCHITECTURE-SPLIT.md).
+One server answers both JSON and audio: `resolve` signs a URL on the API, and the
+same process serves the bytes with HTTP Range, from its own bounded audio cache.
 
 ## The browser
 
@@ -63,16 +59,24 @@ development and E2E runs, a same-origin proxy forwards API and share requests.
   real matches and never mixed into them, with the seed's genre pages and then the chart, so
   a track from an artist with six songs still has a list that goes on. Playlists get the
   same treatment.
-* **Playback.** `resolve` issues a short-lived signed URL; `stream` serves the cached
-  file with Range support. A direct file is downloaded once into the audio cache; when
-  its address is dead the API refreshes it once, then bridges to the other source. A
-  response is only as long as the bytes that exist when it starts, and a download that
-  finishes while it is being read cannot shorten it (see DECISIONS).
+* **Playback.** `resolve` issues a short-lived signed URL on this server; `stream`
+  serves the cached file with Range support. A direct file is downloaded once into the
+  audio cache; when its address is dead the API refreshes it once, then bridges to the
+  other source. A response is only as long as the bytes that exist when it starts, and a
+  download that finishes while it is being read cannot shorten it (see DECISIONS).
+* **Audio quality.** The audio cache keeps each track in two rungs, both MP3 written by
+  one ffmpeg remux: a *low* copy (96 kb/s) at `<id>.mp3`, and a *high* copy (192 kb/s) at
+  `<id>.hi.mp3` that is only encoded when a listener has chosen high quality — or after
+  the track has been played a few times. `resolve` takes `?quality=low|high|auto`, and a
+  high request for a track with no high copy yet starts one in the background while the
+  low copy keeps streaming. On a slow connection the player drops to the low copy by
+  itself rather than stalling (see DECISIONS).
 * **Recommendations.** Affinity is built from plays (weighted by how much was heard, with
   a 14-day half-life), likes and searches. A share of every list is kept for the primary
   source so it stays visible. A listener with no history gets the chart, never nothing.
-* **Status.** Probes of seven components, including the streamer Space, are recorded. Raw samples are kept 48 hours and
-  daily rollups 90 days, from which the public `/uptime` snapshot is built.
+* **Status.** Probes of six components — the API itself, search, playback, discovery, artwork
+  and accounts — are recorded. Raw samples are kept 48 hours and daily rollups 90 days, from
+  which the public `/uptime` snapshot is built.
 
 ## Persistence
 

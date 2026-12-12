@@ -13,7 +13,7 @@ import re
 import time
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from ..core.errors import InvalidRequest, NotFound
 from ..models.schemas import (
@@ -315,22 +315,38 @@ async def recommendations(
 # --------------------------------------------------------------------------- #
 # stream tickets + prefetch
 # --------------------------------------------------------------------------- #
+_QUALITY_RE = re.compile(r"^(low|high|auto)$")
+
+
 @router.get("/resolve/{track_id}", response_model=StreamTicket)
 async def resolve_ticket(
-    services: ServicesDep, client: ClientDep, catalog: CatalogDep, track_id: str,
+    request: Request,
+    services: ServicesDep,
+    client: ClientDep,
+    catalog: CatalogDep,
+    track_id: str,
+    quality: Annotated[str, Query(pattern="^(low|high|auto)$")] = "auto",
 ) -> StreamTicket:
     """Turn a track id into a short-lived, session-bound playback URL.
 
-    With a healthy streamer configured the ticket points at it (same signature,
-    different address); otherwise — or whenever the streamer cannot be reached —
-    it points at this process, which serves the bytes either way.
+    The ticket always points at this process: one server serves both the JSON
+    and the audio, so there is no second address to choose between.
+
+    ``quality=high`` asks for the 192 kb/s copy. When it is not on disk yet the
+    ticket still answers at once with the 96 kb/s copy (``quality_ready: false``)
+    and the high one is encoded in the background; ``auto`` remembers the last
+    choice of the caller's player, which sends it on every resolve.
     """
-    from ..core.security import make_stream_url, stream_signature
+    from ..core.security import make_download_url, make_stream_url
 
     track_id = validate_track_id(track_id)
     services.stream_limiter.check(client.session.sid, cost=0.5)
     if services.blocklist.blocks(track_id):
         raise NotFound("Track not found.")
+    wanted = quality
+    if wanted == "auto":
+        header = (request.headers.get("x-auralis-quality") or "").strip().lower()
+        wanted = header if _QUALITY_RE.match(header or "") and header != "auto" else "low"
     track = await catalog.get_track(track_id)
     if services.blocklist.blocks(track_id, (track.get("artist") or {}).get("id")):
         raise NotFound("Track not found.")
@@ -338,16 +354,20 @@ async def resolve_ticket(
         raise InvalidRequest("This track cannot be streamed.")
     sid = client.session.sid
     expires = int(time.time()) + services.settings.stream_token_ttl_seconds
-    stream_url = make_stream_url(services.settings, track_id, sid, expires)
-    if services.streamer is not None and await services.streamer.available():
-        sig = stream_signature(services.settings.session_secret, track_id, sid, expires)
-        stream_url = services.streamer.stream_url(track_id, sid, expires, sig) or stream_url
+    # A high request that is not ready yet still gets the low copy now, so a
+    # listener never waits on an encode; the high copy is picked up next resolve.
+    high_ready = wanted == "high" and await catalog.ensure_high_quality(services.audio, track_id)
+    rung = "high" if high_ready else "low"
+    stream_url = make_stream_url(services.settings, track_id, sid, expires, quality=rung)
     return StreamTicket(
         track_id=track_id,
         stream_url=stream_url,
         expires_at=expires,
         duration_ms=int(track.get("duration_ms") or 0),
         prefetch_url=f"/api/v1/prefetch/{track_id}",
+        quality=rung,
+        quality_ready=wanted != "high" or high_ready,
+        download_url=make_download_url(services.settings, track_id, sid, expires, quality=rung),
     )
 
 
