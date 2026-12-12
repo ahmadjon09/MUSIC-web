@@ -19,6 +19,10 @@ name: Android
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - mobile/**
+      - .github/workflows/android.yml
   workflow_dispatch:
     inputs:
       variant:
