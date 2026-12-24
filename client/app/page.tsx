@@ -1,10 +1,11 @@
 import type { Metadata } from 'next';
 import { makeNextMetadata, staticOgImage, type StaticRouteMeta } from '../src/next/seoMeta';
-import { StaticRouteShell } from '../src/next/StaticRouteShell';
+import { PauseNotice } from '../src/app/PauseNotice';
 
 const ROUTE: StaticRouteMeta = {
-  title: 'KYUM — music, everywhere',
-  description: 'Stream music, identify songs and keep your library in sync. Installable, fast and free of clutter.',
+  title: 'KYUM — back soon as an app',
+  description:
+    'We have paused the KYUM website for now while we rethink everything. We will be back soon — this time as a mobile app.',
   path: '/',
   image: staticOgImage('site'),
 };
@@ -12,5 +13,5 @@ const ROUTE: StaticRouteMeta = {
 export const metadata: Metadata = makeNextMetadata(ROUTE);
 
 export default function HomePage() {
-  return <StaticRouteShell meta={ROUTE} />;
+  return <PauseNotice />;
 }
